@@ -1,29 +1,26 @@
-# Builds the bundled engine from its pinned wheels and runs every check on
-# Windows, which is the only platform the app targets.
-#
-# `CI=1` makes the engine checks fail instead of skipping: a job that cannot
-# build the engine must not report green (see `build.rs` and `vol.rs`).
-name: build
+# One workflow for every push: the frontend, the bundled engine and the Rust
+# tests. `CI` makes the engine checks fail instead of skipping, so a job that
+# could not build the engine never reports green.
+name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   windows:
+    name: Build and test (Windows)
     runs-on: windows-latest
     timeout-minutes: 40
 
     env:
       CARGO_TERM_COLOR: always
-      # engine checks fail rather than skip in CI
-      CI: "1"
+      CI: "true"
 
     steps:
       - uses: actions/checkout@v4
@@ -35,12 +32,12 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - uses: swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
 
-      # The engine is ~90 MB of wheels; rebuilding it on every run would waste
-      # minutes. The key changes only when a pin or the build script changes.
+      # ~90 MB of pinned wheels; the key changes only when a pin or the build
+      # script changes, so most runs restore this in seconds.
       - name: Cache the bundled engine
         uses: actions/cache@v4
         with:
@@ -62,10 +59,11 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      # Tauri embeds dist/ at compile time, so this must run before cargo.
       - name: Frontend typecheck and build
         run: npm run build
 
-      # Includes `bundled_engine_matches_its_manifest`, which compares every
-      # shipped file against the manifest (modified / missing / added).
-      - name: Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      # Includes the engine manifest check and the phase-3 engine tests.
+      - name: cargo test --locked
+        working-directory: src-tauri
+        run: cargo test --locked

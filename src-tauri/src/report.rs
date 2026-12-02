@@ -765,6 +765,15 @@ fn docx_document(data: &ReportData) -> String {
     let mut paragraphs: Vec<String> = Vec::new();
 
     docx_heading(&mut paragraphs, &format!("{title} — {}", case.id));
+    // A report is only trustworthy if it says which build produced it.
+    docx_line(
+        &mut paragraphs,
+        &format!(
+            "VEXORA {} — FORENSIC INTELLIGENCE STUDIO · تصدير {}",
+            env!("CARGO_PKG_VERSION"),
+            data.exported_utc
+        ),
+    );
     docx_line(&mut paragraphs, &format!("الصورة: {} · الحجم: {} بايت", case.image_name, case.image_size));
     docx_line(&mut paragraphs, &format!("المحلل: {}", if case.analyst.is_empty() { "—" } else { &case.analyst }));
     docx_line(&mut paragraphs, &format!(
@@ -1000,15 +1009,21 @@ fn zip_store(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
     out
 }
 
-fn edge_exe() -> Option<PathBuf> {
+/// Print-to-PDF engines, most likely first. Edge ships with Windows, but some
+/// builds and policies exit 0 without writing the file, so Chrome is a real
+/// fallback rather than a nicety.
+fn printing_engines() -> Vec<PathBuf> {
     let candidates = [
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
     ];
     candidates
         .iter()
         .map(PathBuf::from)
-        .find(|p| p.is_file())
+        .filter(|p| p.is_file())
+        .collect()
 }
 
 fn file_url(path: &Path) -> String {
@@ -1117,50 +1132,92 @@ pub fn export(
             std::fs::write(&path, &bytes).map_err(|e| format!("تعذر كتابة DOCX: {e}"))?;
         }
         _ => {
-            let edge = edge_exe().ok_or_else(|| {
-                "لم يُعثر على Microsoft Edge لإنتاج PDF. يمكن تصدير DOCX أو JSON.".to_string()
-            })?;
+            let engines = printing_engines();
+            if engines.is_empty() {
+                return Err(
+                    "لم يُعثر على Microsoft Edge أو Google Chrome لإنتاج PDF. يمكن تصدير DOCX أو JSON."
+                        .to_string(),
+                );
+            }
             let html_path = dir.join(format!("{stem}.html"));
             std::fs::write(&html_path, report_html(&data).as_bytes())
                 .map_err(|e| format!("تعذر كتابة نسخة HTML للطباعة: {e}"))?;
 
-            let profile = std::env::temp_dir().join(format!(
+            let profile_root = std::env::temp_dir().join(format!(
                 "fs-report-profile-{}-{}",
                 std::process::id(),
                 stamp(&data.exported_utc)
             ));
-            let _ = std::fs::remove_dir_all(&profile);
-            let _ = std::fs::create_dir_all(&profile);
-            let mut cmd = std::process::Command::new(&edge);
-            cmd.args([
-                "--headless=new",
-                "--disable-gpu",
-                "--no-pdf-header-footer",
-                "--no-first-run",
-                &format!("--user-data-dir={}", profile.to_string_lossy()),
-                &format!("--print-to-pdf={}", path.to_string_lossy()),
-                &file_url(&html_path),
-            ]);
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-                cmd.creation_flags(CREATE_NO_WINDOW);
+            let mut failures: Vec<String> = Vec::new();
+            // One profile per engine: a directory that Chromium build A has written
+            // to is rejected by build B ("Settings version is not 1"), which quietly
+            // kills the fallback instead of falling back.
+            for (index, engine) in engines.iter().enumerate() {
+                let profile = profile_root.join(index.to_string());
+                let _ = std::fs::remove_dir_all(&profile);
+                let _ = std::fs::create_dir_all(&profile);
+                let args = vec![
+                    "--headless=new".to_string(),
+                    "--disable-gpu".to_string(),
+                    "--no-pdf-header-footer".to_string(),
+                    "--no-first-run".to_string(),
+                    format!("--user-data-dir={}", profile.to_string_lossy()),
+                    format!("--print-to-pdf={}", path.to_string_lossy()),
+                    file_url(&html_path),
+                ];
+                let mut cmd = std::process::Command::new(engine);
+                cmd.args(&args);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                    cmd.creation_flags(CREATE_NO_WINDOW);
+                }
+                let name = engine
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| engine.to_string_lossy().to_string());
+                // Pipes deadlock here: Chromium's helper processes keep the inherited
+                // handles open long after the print finishes, so `output()` never
+                // returns. Send the chatter to a file and wait for the process only.
+                let log_path = profile_root.join(format!("{index}.log"));
+                if let Ok(log) = std::fs::File::create(&log_path) {
+                    let out = log
+                        .try_clone()
+                        .map(std::process::Stdio::from)
+                        .unwrap_or_else(|_| std::process::Stdio::null());
+                    cmd.stdout(out).stderr(std::process::Stdio::from(log));
+                }
+                cmd.stdin(std::process::Stdio::null());
+                let status = cmd.status();
+                if status.is_ok() && !path.is_file() {
+                    // The printer may still be flushing the last bytes.
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                match status {
+                    Ok(_) if path.is_file() => break,
+                    Ok(status) => {
+                        let chatter = std::fs::read_to_string(&log_path).unwrap_or_default();
+                        let tail: String = chatter.trim().chars().rev().take(240).collect();
+                        let tail: String = tail.chars().rev().collect();
+                        failures.push(if tail.is_empty() {
+                            format!("{name}: خرج {status} دون إنتاج ملف [{}]", args.join(" "))
+                        } else {
+                            format!("{name}: خرج {status} — {tail}")
+                        });
+                    }
+                    Err(e) => failures.push(format!("{name}: {e}")),
+                }
             }
-            let out = cmd
-                .output()
-                .map_err(|e| format!("تعذر تشغيل محرك الطباعة: {e}"))?;
+            let _ = std::fs::remove_dir_all(&profile_root);
             if !path.is_file() {
-                let _ = std::fs::remove_file(&html_path);
-                let tail: String = String::from_utf8_lossy(&out.stderr)
-                    .chars()
-                    .rev()
-                    .take(300)
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                    .collect();
-                return Err(format!("لم يُنتج محرك الطباعة ملف PDF. {tail}"));
+                // Kept on purpose: the printable HTML is a usable fallback for the
+                // examiner when no browser will print on this machine.
+                return Err(format!(
+                    "لم يُنتج محرك الطباعة ملف PDF. {} — نسخة HTML جاهزة للطباعة: {}",
+                    failures.join(" · "),
+                    html_path.display()
+                ));
             }
             let _ = std::fs::remove_file(&html_path);
         }
