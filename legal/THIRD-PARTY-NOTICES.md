@@ -53,6 +53,16 @@ YARA engine used by `yarascan.YaraScan` and `windows.vadyarascan.VadYaraScan`.
 Declared license: `License :: OSI Approved :: BSD License`. SBOM:
 `legal/licenses/yara_x-sbom/yara-x-py.cyclonedx.json`.
 
+## Code linked into the build
+
+The Rust crates and npm packages that are compiled into the application are
+listed, with their declared licences, in
+[LIBRARY-NOTICES.md](LIBRARY-NOTICES.md). That file is generated from the two
+lockfiles (`node scripts/notices.mjs`), so it cannot drift from what ships.
+
+VEXORA itself is distributed under the Volatility Software License 1.0 — the
+licence text is in [../LICENSE](../LICENSE).
+
 ## Reproducing the bundled engine
 
 ```
