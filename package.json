@@ -1,0 +1,33 @@
+{
+  "name": "forensic-studio",
+  "private": true,
+  "version": "2.0.1",
+  "type": "module",
+  "description": "VEXORA — FORENSIC INTELLIGENCE STUDIO: Windows memory forensics on Volatility 3",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "icon": "node scripts/make-icon.mjs && tauri icon app-icon.png",
+    "bump": "node scripts/bump-version.mjs",
+    "smoke:browserless": "node scripts/smoke-browserless.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.12.5",
+    "@tauri-apps/plugin-dialog": "^2.8.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-window": "^2.5.4"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.12.6",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "playwright-core": "1.65.1",
+    "sharp": "^0.35.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  }
+}

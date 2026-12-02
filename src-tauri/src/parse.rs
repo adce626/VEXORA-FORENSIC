@@ -1,0 +1,641 @@
+//! Row parsers for the plugins this phase runs.
+//!
+//! Shapes are the real Volatility 3 2.28.2 JSON rows:
+//! * pstree:  `PID, PPID, ImageFileName, CreateTime, ExitTime, Path, Cmd, __children[]`
+//! * cmdline: `PID, Process, Args`
+//! * netscan: `Owner, PID, Proto, LocalAddr, LocalPort, ForeignAddr, ForeignPort, State, Created`
+
+use crate::db;
+use serde::Serialize;
+use serde_json::Value;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProcNode {
+    pub pid: i64,
+    pub ppid: i64,
+    pub name: String,
+    pub path: Option<String>,
+    pub cmd: Option<String>,
+    pub created: Option<String>,
+    pub exited: Option<String>,
+    pub depth: i64,
+    pub source: Option<String>,
+    pub line: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NetConn {
+    pub owner: String,
+    pub pid: i64,
+    pub proto: String,
+    pub local_addr: String,
+    pub local_port: i64,
+    pub foreign_addr: String,
+    pub foreign_port: i64,
+    pub state: String,
+    pub created: Option<String>,
+    pub source: Option<String>,
+    pub line: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TimelineEvent {
+    pub utc: String,
+    pub kind: String,
+    pub label: String,
+    pub source: String,
+    pub tone: String,
+}
+
+/// One region from `windows.malfind.Malfind`. Keys differ slightly between
+/// Volatility builds, so the reader accepts both spaced and compact names.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemRegion {
+    pub pid: i64,
+    pub process: String,
+    pub protection: String,
+    pub start_vpn: String,
+    pub end_vpn: String,
+    pub source: Option<String>,
+    pub line: Option<usize>,
+}
+
+fn pick(obj: &serde_json::Map<String, Value>, keys: &[&str]) -> String {
+    for key in keys {
+        if let Some(value) = obj.get(*key) {
+            if let Some(text) = text(Some(value)) {
+                return text;
+            }
+        }
+    }
+    String::new()
+}
+
+pub fn parse_malfind(rows: &[Value]) -> Vec<MemRegion> {
+    rows.iter()
+        .filter_map(|row| {
+            let obj = row.as_object()?;
+            let pid = num(obj.get("PID"))?;
+            let process = pick(obj, &["Process", "ImageFileName"]);
+            let protection = pick(obj, &["Protection", "Tag"]);
+            let start_vpn = pick(obj, &["Start VPN", "StartVPN", "Start"]);
+            let end_vpn = pick(obj, &["End VPN", "EndVPN", "End"]);
+            Some(MemRegion {
+                pid,
+                process: if process.is_empty() {
+                    format!("PID {pid}")
+                } else {
+                    process
+                },
+                protection,
+                start_vpn,
+                end_vpn,
+                source: None,
+                line: None,
+            })
+        })
+        .take(500)
+        .collect()
+}
+
+fn num(v: Option<&Value>) -> Option<i64> {
+    match v? {
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
+fn text(v: Option<&Value>) -> Option<String> {
+    match v? {
+        Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn walk(value: &Value, depth: i64, out: &mut Vec<ProcNode>) {
+    let Some(obj) = value.as_object() else { return };
+    let pid = num(obj.get("PID")).unwrap_or(0);
+    let ppid = num(obj.get("PPID")).unwrap_or(0);
+    let name = text(obj.get("ImageFileName"))
+        .or_else(|| text(obj.get("Process")))
+        .unwrap_or_else(|| format!("PID {pid}"));
+
+    out.push(ProcNode {
+        pid,
+        ppid,
+        name,
+        path: text(obj.get("Path")),
+        cmd: text(obj.get("Cmd")),
+        created: text(obj.get("CreateTime")),
+        exited: text(obj.get("ExitTime")),
+        depth,
+        source: None,
+        line: None,
+    });
+
+    if let Some(children) = obj.get("__children").and_then(|c| c.as_array()) {
+        for child in children {
+            walk(child, depth + 1, out);
+        }
+    }
+}
+
+pub fn parse_pstree(rows: &[Value]) -> Vec<ProcNode> {
+    let mut out = Vec::new();
+    for row in rows {
+        walk(row, 0, &mut out);
+    }
+    out
+}
+
+/// Flat listings (pslist) have no nesting; used when pstree is not part of the scan.
+pub fn parse_pslist(rows: &[Value]) -> Vec<ProcNode> {
+    rows.iter()
+        .filter_map(|row| {
+            let obj = row.as_object()?;
+            let pid = num(obj.get("PID"))?;
+            Some(ProcNode {
+                pid,
+                ppid: num(obj.get("PPID")).unwrap_or(0),
+                name: text(obj.get("ImageFileName")).unwrap_or_else(|| format!("PID {pid}")),
+                path: text(obj.get("Path")),
+                cmd: text(obj.get("Cmd")),
+                created: text(obj.get("CreateTime")),
+                exited: text(obj.get("ExitTime")),
+                depth: 0,
+                source: None,
+                line: None,
+            })
+        })
+        .collect()
+}
+
+/// Fill missing command lines from `windows.cmdline.CmdLine`.
+pub fn merge_cmdlines(procs: &mut [ProcNode], rows: &[Value]) -> usize {
+    let mut filled = 0usize;
+    for row in rows {
+        let Some(obj) = row.as_object() else { continue };
+        let (Some(pid), Some(args)) = (num(obj.get("PID")), text(obj.get("Args"))) else {
+            continue;
+        };
+        for proc in procs.iter_mut().filter(|p| p.pid == pid) {
+            if proc.cmd.is_none() {
+                proc.cmd = Some(args.clone());
+                filled += 1;
+            }
+        }
+    }
+    filled
+}
+
+pub fn parse_netscan(rows: &[Value]) -> Vec<NetConn> {
+    rows.iter()
+        .filter_map(|row| {
+            let obj = row.as_object()?;
+            Some(NetConn {
+                owner: text(obj.get("Owner")).unwrap_or_else(|| "—".to_string()),
+                pid: num(obj.get("PID")).unwrap_or(0),
+                proto: text(obj.get("Proto")).unwrap_or_default(),
+                local_addr: text(obj.get("LocalAddr")).unwrap_or_default(),
+                local_port: num(obj.get("LocalPort")).unwrap_or(0),
+                foreign_addr: text(obj.get("ForeignAddr")).unwrap_or_default(),
+                foreign_port: num(obj.get("ForeignPort")).unwrap_or(0),
+                state: text(obj.get("State")).unwrap_or_default(),
+                created: text(obj.get("Created")),
+                source: None,
+                line: None,
+            })
+        })
+        .collect()
+}
+
+/// Timeline built only from timestamps Volatility actually returned.
+pub fn build_timeline(procs: &[ProcNode]) -> Vec<TimelineEvent> {
+    let mut events: Vec<TimelineEvent> = Vec::new();
+    for proc in procs {
+        if let Some(created) = &proc.created {
+            events.push(TimelineEvent {
+                utc: created.clone(),
+                kind: "start".into(),
+                label: format!("{} · PID {}", proc.name, proc.pid),
+                source: "windows.pstree.PsTree".into(),
+                tone: "accent".into(),
+            });
+        }
+        if let Some(exited) = &proc.exited {
+            events.push(TimelineEvent {
+                utc: exited.clone(),
+                kind: "exit".into(),
+                label: format!("{} · PID {}", proc.name, proc.pid),
+                source: "windows.pstree.PsTree".into(),
+                tone: "warn".into(),
+            });
+        }
+    }
+    events.sort_by(|a, b| a.utc.cmp(&b.utc));
+    events.truncate(400);
+    events
+}
+
+/// Parse `windows.psscan.PsScan` rows into process nodes.
+pub fn parse_psscan(rows: &[Value]) -> Vec<ProcNode> {
+    rows.iter()
+        .filter_map(|row| {
+            let obj = row.as_object()?;
+            let pid = num(obj.get("PID"))?;
+            let name = text(obj.get("ImageFileName")).unwrap_or_else(|| format!("PID {pid}"));
+            Some(ProcNode {
+                pid,
+                ppid: num(obj.get("PPID")).unwrap_or(0),
+                name,
+                path: None,
+                cmd: None,
+                created: text(obj.get("CreateTime")),
+                exited: text(obj.get("ExitTime")),
+                depth: 0,
+                source: None,
+                line: None,
+            })
+        })
+        .collect()
+}
+
+/// One row from `windows.malware.psxview.PsXView`.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PsxEntry {
+    pub pid: i64,
+    pub name: String,
+    pub pslist: bool,
+    pub psscan: bool,
+    pub thrdscan: bool,
+    pub csrss: bool,
+}
+
+fn bool_field(obj: &serde_json::Map<String, Value>, key: &str) -> bool {
+    match obj.get(key) {
+        Some(Value::Bool(v)) => *v,
+        Some(Value::String(s)) => s.eq_ignore_ascii_case("true"),
+        Some(Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
+        _ => false,
+    }
+}
+
+pub fn parse_psxview(rows: &[Value]) -> Vec<PsxEntry> {
+    rows.iter()
+        .filter_map(|row| {
+            let obj = row.as_object()?;
+            let pid = num(obj.get("PID"))?;
+            let name = pick(obj, &["Name", "ImageFileName", "Process"]);
+            Some(PsxEntry {
+                pid,
+                name: if name.is_empty() {
+                    format!("PID {pid}")
+                } else {
+                    name
+                },
+                pslist: bool_field(obj, "pslist"),
+                psscan: bool_field(obj, "psscan"),
+                thrdscan: bool_field(obj, "thrdscan"),
+                csrss: bool_field(obj, "csrss"),
+            })
+        })
+        .collect()
+}
+
+/// Annotate process nodes with their raw JSON line number and source plugin.
+pub fn annotate_proc_lines(raw: &str, procs: &mut [ProcNode]) {
+    let mut cursor = 0usize;
+    for proc in procs.iter_mut() {
+        let needle = format!("\"PID\": {}", proc.pid);
+        if let Some(line) = find_line(raw, &needle, &mut cursor) {
+            proc.line = Some(line);
+        }
+    }
+}
+
+pub fn annotate_net_lines(raw: &str, conns: &mut [NetConn]) {
+    let mut cursor = 0usize;
+    for conn in conns.iter_mut() {
+        let needle = format!("\"PID\": {}", conn.pid);
+        if let Some(line) = find_line(raw, &needle, &mut cursor) {
+            conn.line = Some(line);
+        }
+    }
+}
+
+pub fn annotate_mem_lines(raw: &str, regions: &mut [MemRegion]) {
+    let mut cursor = 0usize;
+    for region in regions.iter_mut() {
+        let needle = format!("\"PID\": {}", region.pid);
+        if let Some(line) = find_line(raw, &needle, &mut cursor) {
+            region.line = Some(line);
+        }
+    }
+}
+
+fn find_line(raw: &str, needle: &str, cursor: &mut usize) -> Option<usize> {
+    let search_from = *cursor;
+    let idx = raw[search_from..]
+        .find(needle)
+        .or_else(|| raw.find(needle))?;
+    let abs = if idx + search_from < raw.len() && raw[search_from..].find(needle).is_some() {
+        search_from + idx
+    } else {
+        raw.find(needle)?
+    };
+    *cursor = abs + needle.len();
+    Some(raw[..abs].bytes().filter(|b| *b == b'\n').count() + 1)
+}
+
+/// One file object from `windows.filescan.FileScan`.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct FileEntry {
+    pub name: String,
+    pub line: Option<usize>,
+}
+
+pub fn parse_filescan(rows: &[Value]) -> Vec<FileEntry> {
+    rows.iter()
+        .filter_map(|row| {
+            let obj = row.as_object()?;
+            let name = pick(obj, &["Name"]);
+            if name.is_empty() {
+                None
+            } else {
+                Some(FileEntry { name, line: None })
+            }
+        })
+        .collect()
+}
+
+pub fn annotate_file_lines(raw: &str, entries: &mut [FileEntry]) {
+    let mut cursor = 0usize;
+    for entry in entries.iter_mut() {
+        let escaped = serde_json::to_string(&entry.name).unwrap_or_else(|_| format!("\"{}\"", entry.name));
+        let needle = format!("\"Name\": {}", escaped);
+        if let Some(line) = find_line(raw, &needle, &mut cursor) {
+            entry.line = Some(line);
+        }
+    }
+}
+
+/// One scheduled task from `windows.registry.scheduled_tasks.ScheduledTasks`.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct TaskEntry {
+    pub name: String,
+    pub action: Option<String>,
+    pub args: Option<String>,
+    pub principal: Option<String>,
+    pub last_run: Option<String>,
+    pub line: Option<usize>,
+}
+
+pub fn parse_scheduled_tasks(rows: &[Value]) -> Vec<TaskEntry> {
+    rows.iter()
+        .filter_map(|row| {
+            let obj = row.as_object()?;
+            let name = pick(obj, &["Task Name", "Name"]);
+            if name.is_empty() {
+                return None;
+            }
+            Some(TaskEntry {
+                name,
+                action: text(obj.get("Action")),
+                args: text(obj.get("Action Arguments")),
+                principal: text(obj.get("Principal ID")).or_else(|| text(obj.get("Action Context"))),
+                last_run: text(obj.get("Last Run Time")),
+                line: None,
+            })
+        })
+        .collect()
+}
+
+pub fn annotate_task_lines(raw: &str, entries: &mut [TaskEntry]) {
+    let mut cursor = 0usize;
+    for entry in entries.iter_mut() {
+        let escaped = serde_json::to_string(&entry.name).unwrap_or_else(|_| format!("\"{}\"", entry.name));
+        let needle = format!("\"Task Name\": {}", escaped);
+        if let Some(line) = find_line(raw, &needle, &mut cursor) {
+            entry.line = Some(line);
+        }
+    }
+}
+
+/// Compare process listings. Differences are review items, never proof of hiding.
+pub fn detect_contradictions(
+    pslist_raw: Option<&str>,
+    psscan_raw: Option<&str>,
+    psxview_raw: Option<&str>,
+) -> Vec<db::ContradictionRow> {
+    use std::collections::BTreeMap;
+    let mut out: Vec<db::ContradictionRow> = Vec::new();
+
+    let pslist_rows = pslist_raw
+        .and_then(|r| vol_parse_rows(r).ok())
+        .unwrap_or_default();
+    let psscan_rows = psscan_raw
+        .and_then(|r| vol_parse_rows(r).ok())
+        .unwrap_or_default();
+    let psxview_rows = psxview_raw
+        .and_then(|r| vol_parse_rows(r).ok())
+        .unwrap_or_default();
+
+    let pslist: BTreeMap<i64, String> = parse_pslist(&pslist_rows)
+        .into_iter()
+        .map(|p| (p.pid, p.name))
+        .collect();
+    let psscan: BTreeMap<i64, (String, Option<String>)> = parse_psscan(&psscan_rows)
+        .into_iter()
+        .map(|p| (p.pid, (p.name, p.exited)))
+        .collect();
+
+    if !pslist.is_empty() && !psscan.is_empty() {
+        for (pid, name) in &pslist {
+            if !psscan.contains_key(pid) {
+                out.push(db::ContradictionRow {
+                    kind: "pslist_only".into(),
+                    pid: *pid,
+                    name: name.clone(),
+                    detail: "Present in pslist, absent from psscan.".into(),
+                    source: "windows.pslist.PsList vs windows.psscan.PsScan".into(),
+                });
+            }
+        }
+        for (pid, (name, exited)) in &psscan {
+            if !pslist.contains_key(pid) {
+                let terminated = exited.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false);
+                let detail = if terminated {
+                    "Present in psscan with an exit time, absent from pslist (terminated process).".into()
+                } else {
+                    "Present in psscan, absent from pslist (possible unlinked or hidden process).".into()
+                };
+                out.push(db::ContradictionRow {
+                    kind: if terminated {
+                        "psscan_terminated".into()
+                    } else {
+                        "psscan_only".into()
+                    },
+                    pid: *pid,
+                    name: name.clone(),
+                    detail,
+                    source: "windows.psscan.PsScan vs windows.pslist.PsList".into(),
+                });
+            } else if let Some(pslist_name) = pslist.get(pid) {
+                if pslist_name != name {
+                    out.push(db::ContradictionRow {
+                        kind: "name_mismatch".into(),
+                        pid: *pid,
+                        name: name.clone(),
+                        detail: format!("Name differs: pslist=\"{pslist_name}\", psscan=\"{name}\"."),
+                        source: "windows.pslist.PsList vs windows.psscan.PsScan".into(),
+                    });
+                }
+            }
+        }
+    }
+
+    for entry in parse_psxview(&psxview_rows) {
+        let mut missing: Vec<&str> = Vec::new();
+        if !entry.pslist {
+            missing.push("pslist");
+        }
+        if !entry.psscan {
+            missing.push("psscan");
+        }
+        if !entry.thrdscan {
+            missing.push("thrdscan");
+        }
+        if !missing.is_empty() {
+            out.push(db::ContradictionRow {
+                kind: "psxview_method_mismatch".into(),
+                pid: entry.pid,
+                name: entry.name.clone(),
+                detail: format!("Not visible in: {}.", missing.join(", ")),
+                source: "windows.malware.psxview.PsXView".into(),
+            });
+        }
+    }
+
+    out.sort_by(|a, b| (a.pid, a.kind.as_str()).cmp(&(b.pid, b.kind.as_str())));
+    out
+}
+
+/// Read raw plugin output for a case and detect contradictions.
+pub fn read_case_contradictions(case_dir: &str) -> Vec<db::ContradictionRow> {
+    let base = std::path::Path::new(case_dir).join("raw");
+    let read = |name: &str| std::fs::read_to_string(base.join(name)).ok();
+    detect_contradictions(
+        read("windows.pslist.PsList.txt").as_deref(),
+        read("windows.psscan.PsScan.txt").as_deref(),
+        read("windows.malware.psxview.PsXView.txt").as_deref(),
+    )
+}
+
+/// Small helper to avoid importing vol.rs into parse.rs.
+fn vol_parse_rows(raw: &str) -> Result<Vec<Value>, String> {
+    // Reuse the same fallback strategy as vol::parse_rows by trying JSON first.
+    let text = raw.trim_start_matches('\u{feff}').trim();
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    if let Ok(v) = serde_json::from_str::<Value>(text) {
+        return Ok(match v {
+            Value::Array(items) => items,
+            other => vec![other],
+        });
+    }
+    for (idx, ch) in text.char_indices() {
+        if ch == '[' || ch == '{' {
+            let mut stream = serde_json::Deserializer::from_str(&text[idx..]).into_iter::<Value>();
+            if let Some(Ok(v)) = stream.next() {
+                return Ok(match v {
+                    Value::Array(items) => items,
+                    other => vec![other],
+                });
+            }
+        }
+    }
+    Err("invalid json".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn sample_tree() -> Vec<Value> {
+        serde_json::from_str(
+            r#"[
+              {"PID":4,"PPID":0,"ImageFileName":"System","CreateTime":"2022-07-18T23:09:54+00:00","ExitTime":null,
+               "Path":null,"Cmd":null,"__children":[
+                 {"PID":376,"PPID":4,"ImageFileName":"smss.exe","CreateTime":"2022-07-18T23:09:54+00:00",
+                  "Path":"\\SystemRoot\\System32\\smss.exe","Cmd":"\\SystemRoot\\System32\\smss.exe","__children":[]},
+                 {"PID":124,"PPID":4,"ImageFileName":"Registry","CreateTime":"2022-07-18T23:09:53+00:00",
+                  "Path":null,"Cmd":null,"__children":[]}
+               ]}
+            ]"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn pstree_walks_children_with_depth() {
+        let procs = parse_pstree(&sample_tree());
+        assert_eq!(procs.len(), 3);
+        assert_eq!(procs[0].name, "System");
+        assert_eq!(procs[0].depth, 0);
+        assert_eq!(procs[1].name, "smss.exe");
+        assert_eq!(procs[1].depth, 1);
+        assert_eq!(procs[2].ppid, 4);
+    }
+
+    #[test]
+    fn cmdline_fills_missing_args_only() {
+        let mut procs = parse_pstree(&sample_tree());
+        let rows = vec![
+            json!({"PID": 376, "Process": "smss.exe", "Args": "smss.exe new"}),
+            json!({"PID": 124, "Process": "Registry", "Args": null}),
+        ];
+        let filled = merge_cmdlines(&mut procs, &rows);
+        assert_eq!(filled, 0, "existing Cmd must not be overwritten");
+        assert_eq!(procs[2].cmd, None);
+    }
+
+    #[test]
+    fn netscan_maps_ports() {
+        let rows = vec![json!({
+            "Owner": "svchost.exe", "PID": 5104, "Proto": "UDPv4",
+            "LocalAddr": "10.0.2.15", "LocalPort": 1900,
+            "ForeignAddr": "*", "ForeignPort": 0, "State": "", "Created": "2022-07-18T23:11:14+00:00"
+        })];
+        let conns = parse_netscan(&rows);
+        assert_eq!(conns.len(), 1);
+        assert_eq!(conns[0].local_port, 1900);
+        assert_eq!(conns[0].owner, "svchost.exe");
+    }
+
+    #[test]
+    fn timeline_is_sorted_and_real() {
+        let procs = parse_pstree(&sample_tree());
+        let events = build_timeline(&procs);
+        assert_eq!(events.len(), 3);
+        assert!(events[0].utc <= events[2].utc);
+        assert!(events.iter().all(|e| e.utc.contains('T')));
+    }
+
+    #[test]
+    fn malfind_accepts_spaced_keys() {
+        let rows = vec![json!({
+            "PID": 7236, "Process": "powershell.exe",
+            "Start VPN": "0x1a0000", "End VPN": "0x1a0fff",
+            "Tag": "VadS", "Protection": "PAGE_EXECUTE_READWRITE",
+            "CommitCharge": 1, "PrivateMemory": 1, "Hexdump": []
+        })];
+        let regions = parse_malfind(&rows);
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].protection, "PAGE_EXECUTE_READWRITE");
+        assert_eq!(regions[0].start_vpn, "0x1a0000");
+    }
+}

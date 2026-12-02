@@ -1,0 +1,151 @@
+import { pick, t } from "../i18n";
+import { useState } from "react";
+import { useStore } from "../state/store";
+import { CATS, PLUGINS, PROFILES, type PluginCat, type ProfileId } from "../data/plugins";
+import { isEnabled, pluginsFor, togglePlugin, useProfileOverrides } from "../data/profileStore";
+import { YaraPanel } from "../components/YaraPanel";
+
+export function PluginsPage() {
+  const { lang } = useStore();
+  const [cat, setCat] = useState<PluginCat | "all">("all");
+  const [profile, setProfile] = useState<ProfileId>("malware");
+  const overrides = useProfileOverrides();
+
+  const activeCount = pluginsFor(profile, overrides).length;
+  const shown = PLUGINS.filter((p) => cat === "all" || p.cat === cat);
+  const catMeta = (id: PluginCat) => CATS.find((c) => c.id === id) ?? CATS[0];
+
+  return (
+    <div className="fs-page">
+      <header className="fs-between">
+        <div>
+          <h1 className="fs-h1">{t(lang, "plugin-library")}</h1>
+          <p className="fs-sub">
+            {t(lang, "volatility-3-plugins-found-on-this-machine")}
+          </p>
+        </div>
+        <span
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            minHeight: 44,
+            padding: "0 18px",
+            borderRadius: 12,
+            background: "var(--accent-soft)",
+            color: "var(--accent-text)",
+          }}
+        >
+          {t(lang, "enabled-in-profile")}
+          <b style={{ marginInlineStart: 8 }}>{activeCount}</b>
+        </span>
+      </header>
+
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+        <span style={{ fontSize: 13, color: "var(--ink-3)" }}>{t(lang, "profile")}</span>
+        {PROFILES.map((p) => {
+          const on = profile === p.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              aria-pressed={on}
+              onClick={() => setProfile(p.id)}
+              style={{
+                minHeight: 40,
+                padding: "0 16px",
+                borderRadius: 99,
+                border: `1px solid ${on ? p.tint : "var(--line-3)"}`,
+                background: on ? "var(--accent-soft)" : "var(--card)",
+                color: on ? "var(--ink)" : "var(--ink-2)",
+                fontWeight: on ? 600 : 400,
+              }}
+            >
+              {pick(lang, p)}
+            </button>
+          );
+        })}
+      </div>
+
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        {CATS.map((c) => {
+          const on = cat === c.id;
+          return (
+            <button
+              key={c.id}
+              type="button"
+              aria-pressed={on}
+              onClick={() => setCat(c.id)}
+              style={{
+                minHeight: 44,
+                padding: "0 18px",
+                borderRadius: 99,
+                border: `1px solid ${on ? "var(--accent)" : "var(--line-3)"}`,
+                background: on ? "var(--accent-soft)" : "var(--card)",
+                color: "var(--ink)",
+              }}
+            >
+              {pick(lang, c)}
+            </button>
+          );
+        })}
+      </div>
+
+      <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))", gap: 12 }}>
+        {shown.map((p) => {
+          const on = isEnabled(profile, p.id, overrides);
+          const meta = catMeta(p.cat);
+          return (
+            <article
+              key={p.id}
+              className="card"
+              style={{
+                padding: 16,
+                borderRadius: 18,
+                borderColor: on ? "#2F4A63" : "var(--line-2)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 9,
+                animation: "rise .45s both",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 12, padding: "3px 10px", borderRadius: 99, background: "#1A2443", color: meta.tint }}>
+                    {pick(lang, meta)}
+                  </span>
+                  {p.heavy ? (
+                    <span style={{ fontSize: 12, padding: "3px 10px", borderRadius: 99, background: "var(--warn-bg)", color: "var(--amber-2)" }}>
+                      {t(lang, "heavy")}
+                    </span>
+                  ) : null}
+                </span>
+                <span style={{ width: 9, height: 9, borderRadius: "50%", background: meta.tint, animation: "blink 2.4s infinite" }} />
+              </div>
+              <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 13, fontWeight: 600, textAlign: "right", overflowWrap: "anywhere" }}>
+                {p.id}
+              </div>
+              <div style={{ fontSize: 14, color: "#BDC8E5", flexGrow: 1 }}>{pick(lang, p)}</div>
+              <button
+                type="button"
+                aria-pressed={on}
+                onClick={() => togglePlugin(profile, p.id)}
+                style={{
+                  minHeight: 44,
+                  borderRadius: 12,
+                  border: `1px solid ${on ? "var(--accent-line)" : "var(--line-4)"}`,
+                  background: on ? "var(--accent-soft)" : "transparent",
+                  color: on ? "var(--accent-text)" : "var(--ink)",
+                  fontWeight: 700,
+                }}
+              >
+                {on ? (t(lang, "enabled")) : t(lang, "enable")}
+              </button>
+            </article>
+          );
+        })}
+      </section>
+
+      <YaraPanel />
+    </div>
+  );
+}

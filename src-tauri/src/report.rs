@@ -1,0 +1,1239 @@
+//! Report export: JSON, DOCX and PDF, every export written into the case
+//! folder and recorded in the audit trail with the hash of the produced file.
+//!
+//! PDF is produced by the installed Edge in headless print mode, so Arabic
+//! shaping and the local fonts come from the same engine the app renders with.
+//! DOCX is written here as a stored-entry OOXML package, with no extra crate.
+
+use crate::db::{
+    self, AssessmentRow, AuditRow, CaseRecord, FindingRow, InfoRow, NetRow, NoteRow, PluginRunRow,
+    ProcRow, TimelineRow,
+};
+use crate::{hash, parse, timefmt};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// Upper bound for the stored lists a report renders (YARA matches and
+/// extracted files). The per-case counts block still reports the real totals,
+/// so a longer list is visibly summarised rather than silently shortened.
+const REPORT_LIST_LIMIT: i64 = 20_000;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportRequest {
+    pub case_id: String,
+    /// json | docx | pdf
+    pub format: String,
+    /// exec | tech | custody
+    pub template: String,
+    #[serde(default)]
+    pub include_tree: bool,
+    #[serde(default)]
+    pub include_mitre: bool,
+    #[serde(default)]
+    pub include_ioc: bool,
+    #[serde(default)]
+    pub include_yara: bool,
+    #[serde(default)]
+    pub include_files: bool,
+    /// Re-hashes the whole image at export time (slow, but proves the bytes are unchanged).
+    #[serde(default)]
+    pub verify_image: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportResult {
+    pub path: String,
+    pub bytes: u64,
+    pub sha256: String,
+    pub format: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AttackSummary {
+    id: String,
+    name: String,
+    tactic: String,
+    status: String,
+    evidence: Vec<String>,
+}
+
+/// Everything an exported report may cite, all of it read from the case DB.
+struct ReportData {
+    case: CaseRecord,
+    info: Vec<InfoRow>,
+    runs: Vec<PluginRunRow>,
+    procs: Vec<ProcRow>,
+    net: Vec<NetRow>,
+    timeline: Vec<TimelineRow>,
+    findings: Vec<FindingRow>,
+    notes: Vec<NoteRow>,
+    contradictions: Vec<db::ContradictionRow>,
+    assessment: Option<AssessmentRow>,
+    audit: Vec<AuditRow>,
+    attack: Vec<AttackSummary>,
+    exported_utc: String,
+    template: String,
+    include_tree: bool,
+    include_mitre: bool,
+    include_ioc: bool,
+    include_yara: bool,
+    yara: Vec<db::YaraMatchRow>,
+    yara_counts: Vec<db::YaraRuleCount>,
+    include_files: bool,
+    verify_image: bool,
+    image_sha256_now: Option<String>,
+    files: Vec<db::FileHashRow>,
+    image_size_now: Option<u64>,
+}
+
+fn level_ar(level: &str) -> &'static str {
+    match level {
+        "high" => "خطر عالٍ",
+        "sus" => "مشبوه",
+        _ => "لا مؤشرات",
+    }
+}
+
+fn collect(
+    conn: &rusqlite::Connection,
+    req: &ExportRequest,
+    on_progress: &mut dyn FnMut(u64, u64),
+) -> Result<ReportData, String> {
+    let case = db::get_case(conn, &req.case_id)?
+        .ok_or_else(|| format!("القضية غير موجودة: {}", req.case_id))?;
+    let findings = db::findings(conn, &req.case_id)?;
+    let notes = db::notes(conn, &req.case_id)?;
+    let contradictions = parse::read_case_contradictions(&case.case_dir);
+
+    let mut attack: Vec<AttackSummary> = Vec::new();
+    for finding in &findings {
+        let (Some(id), Some(name), Some(tactic)) = (
+            finding.attack_id.as_ref(),
+            finding.attack_name.as_ref(),
+            finding.attack_tactic.as_ref(),
+        ) else {
+            continue;
+        };
+        let evidence = format!("{} · {}", finding.rule_id, finding.evidence);
+        match attack.iter_mut().find(|a| &a.id == id) {
+            Some(card) => {
+                if card.evidence.len() < 4 && !card.evidence.contains(&evidence) {
+                    card.evidence.push(evidence);
+                }
+            }
+            None => attack.push(AttackSummary {
+                id: id.clone(),
+                name: name.clone(),
+                tactic: tactic.clone(),
+                status: "candidate".to_string(),
+                evidence: vec![evidence],
+            }),
+        }
+    }
+
+    // Only read the stored matches when the report asks for them.
+    let (yara, yara_counts) = if req.include_yara {
+        (
+            db::yara_matches(conn, &req.case_id, REPORT_LIST_LIMIT)?,
+            db::yara_counts(conn, &req.case_id)?,
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    };
+
+    let files = if req.include_files {
+        db::file_hashes(conn, &req.case_id, REPORT_LIST_LIMIT)?
+    } else {
+        Vec::new()
+    };
+
+    let image_sha256_now = if req.verify_image {
+        hash::sha256_file(Path::new(&case.image_path), |done, total| {
+            on_progress(done, total);
+        })
+        .ok()
+    } else {
+        None
+    };
+
+    let image_size_now = std::fs::metadata(Path::new(&case.image_path))
+        .ok()
+        .map(|m| m.len());
+
+    Ok(ReportData {
+        info: db::info_rows(conn, &req.case_id)?,
+        runs: db::runs(conn, &req.case_id)?,
+        procs: db::procs(conn, &req.case_id)?,
+        net: db::net(conn, &req.case_id)?,
+        timeline: db::timeline(conn, &req.case_id)?,
+        assessment: db::assessment(conn, &req.case_id)?,
+        audit: db::audit_rows(conn, &req.case_id)?,
+        findings,
+        notes,
+        contradictions,
+        attack,
+        exported_utc: timefmt::now_utc(),
+        template: req.template.clone(),
+        include_tree: req.include_tree,
+        include_mitre: req.include_mitre,
+        include_ioc: req.include_ioc,
+        include_yara: req.include_yara,
+        yara,
+        yara_counts,
+        include_files: req.include_files,
+        verify_image: req.verify_image,
+        image_sha256_now,
+        files,
+        image_size_now,
+        case,
+    })
+}
+
+fn esc(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+fn human_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
+fn is_tech(data: &ReportData) -> bool {
+    data.template == "tech"
+}
+
+fn is_custody(data: &ReportData) -> bool {
+    data.template == "custody"
+}
+
+fn source_suffix(finding: &FindingRow, evidence: &str) -> String {
+    match &finding.source_plugin {
+        Some(plugin) => format!(
+            "{} [{}:{}]",
+            evidence,
+            plugin,
+            finding.source_line.map(|n| n.to_string()).unwrap_or_else(|| "-".into())
+        ),
+        None => evidence.to_string(),
+    }
+}
+
+fn ioc_targets(data: &ReportData) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for finding in &data.findings {
+        if finding.kind == "net" && finding.tone == "danger" {
+            if let Some(target) = &finding.target {
+                let line = format!("{target} · {}", finding.evidence);
+                if !out.contains(&line) {
+                    out.push(line);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn html_table(headers: &[&str], rows: Vec<Vec<String>>) -> String {
+    if rows.is_empty() {
+        return "<p class=\"empty\">لا صفوف لعرضها.</p>".to_string();
+    }
+    let mut out = String::from("<table><thead><tr>");
+    for header in headers {
+        out.push_str(&format!("<th>{}</th>", esc(header)));
+    }
+    out.push_str("</tr></thead><tbody>");
+    for row in rows {
+        out.push_str("<tr>");
+        for cell in row {
+            out.push_str(&format!("<td>{}</td>", esc(&cell)));
+        }
+        out.push_str("</tr>");
+    }
+    out.push_str("</tbody></table>");
+    out
+}
+
+fn report_html(data: &ReportData) -> String {
+    let case = &data.case;
+    let score = data.assessment.as_ref().map(|a| a.score);
+    let level = data
+        .assessment
+        .as_ref()
+        .map(|a| level_ar(&a.level))
+        .unwrap_or("—");
+    let title = match data.template.as_str() {
+        "exec" => "تقرير تنفيذي",
+        "custody" => "سجل حيازة الدليل",
+        _ => "التقرير الجنائي التقني",
+    };
+    let size_changed = match data.image_size_now {
+        Some(now) if now != case.image_size => true,
+        None => true,
+        _ => false,
+    };
+
+    let mut body = String::new();
+
+    // Summary
+    body.push_str("<section><h2>الملخص</h2>");
+    match &data.assessment {
+        Some(a) => body.push_str(&format!(
+            "<p>طُبّقت <b>{}</b> قاعدة استكشافية على صفوف Volatility المخزّنة: <b>{}</b> ملاحظة بأدلة، بلغ <b>{}</b> منها وزن الخطر، والدرجة <b>{}/100</b> ({}).</p><p class=\"muted\">البطاقات والقواعد استكشافية مرشّحة تحتاج مراجعة المحلل، وليست تأكيداً.</p>",
+            a.rules_count,
+            data.findings.len(),
+            a.matched,
+            a.score,
+            level_ar(&a.level)
+        )),
+        None => body.push_str("<p>لم يُقيَّم هذا الدليل بعد بقواعد الكشف.</p>"),
+    }
+    body.push_str("</section>");
+
+    // Coverage
+    body.push_str("<section><h2>حالة التغطية</h2>");
+    let failed_runs = data.runs.iter().filter(|r| !r.ok).count();
+    let run_ids: std::collections::HashSet<&str> = data.runs.iter().map(|r| r.plugin.as_str()).collect();
+    const KNOWN_PLUGINS: &[&str] = &[
+        "windows.info.Info", "windows.svcscan.SvcScan", "windows.pslist.PsList", "windows.psscan.PsScan",
+        "windows.pstree.PsTree", "windows.cmdline.CmdLine", "windows.handles.Handles",
+        "windows.malware.malfind.Malfind", "windows.malware.psxview.PsXView", "windows.malware.ldrmodules.LdrModules",
+        "windows.netscan.NetScan", "windows.netstat.NetStat", "windows.registry.userassist.UserAssist",
+        "windows.registry.scheduled_tasks.ScheduledTasks", "windows.filescan.FileScan", "timeliner.Timeliner",
+        "windows.dumpfiles.DumpFiles",
+    ];
+    let not_run: Vec<&str> = KNOWN_PLUGINS.iter().copied().filter(|p| !run_ids.contains(p)).collect();
+    body.push_str(&format!(
+        "<p>شُغّلت <b>{}</b> إضافة، فشلت <b>{}</b>، لم تُشغّل <b>{}</b> (من {} إضافة في المكتبة). «لا مؤشرات» تعني: ضمن ما فُحص فقط — غياب الدليل ليس دليلاً على سلامة الجهاز.</p>",
+        data.runs.len(),
+        failed_runs,
+        not_run.len(),
+        KNOWN_PLUGINS.len()
+    ));
+    if failed_runs > 0 {
+        body.push_str("<p style=\"font-size:12px\"><b>فشلت:</b></p><ul class=\"mono\" style=\"font-size:11px\">");
+        for run in data.runs.iter().filter(|r| !r.ok) {
+            body.push_str(&format!(
+                "<li>{} · {}</li>",
+                esc(&run.plugin),
+                esc(run.error.as_deref().unwrap_or("—"))
+            ));
+        }
+        body.push_str("</ul>");
+    }
+    if !not_run.is_empty() {
+        body.push_str(&format!(
+            "<p style=\"font-size:12px\"><b>لم تُشغّل:</b> <span class=\"mono\">{}</span></p>",
+            esc(&not_run.join(", "))
+        ));
+    }
+    body.push_str("</section>");
+
+    // Case metadata
+    body.push_str("<section><h2>بيانات القضية</h2><dl class=\"meta\">");
+    for (label, value) in [
+        ("رقم القضية", case.id.clone()),
+        ("الصورة", case.image_name.clone()),
+        ("المسار", case.image_path.clone()),
+        (
+            "الحجم المقدّر",
+            format!("{} ({})", case.image_size, human_size(case.image_size)),
+        ),
+        ("أُنشئت", case.created_utc.clone()),
+        ("المحلل", if case.analyst.is_empty() { "—".to_string() } else { case.analyst.clone() }),
+        ("نظام التشغيل", case.os_name.clone().unwrap_or_else(|| "—".into())),
+        ("إصدار Volatility", case.vol_version.clone().unwrap_or_else(|| "—".into())),
+    ] {
+        body.push_str(&format!(
+            "<div><dt>{}</dt><dd>{}</dd></div>",
+            esc(label),
+            esc(&value)
+        ));
+    }
+    body.push_str("</dl></section>");
+
+    // Evidence integrity
+    body.push_str("<section><h2>سلامة الدليل</h2><dl class=\"meta\">");
+    body.push_str(&format!(
+        "<div><dt>SHA-256</dt><dd class=\"mono\">{}</dd></div>",
+        esc(&case.sha256)
+    ));
+    body.push_str(&format!(
+        "<div><dt>الحجم المحفوظ</dt><dd class=\"mono\">{} بايت</dd></div>",
+        case.image_size
+    ));
+    body.push_str(&format!(
+        "<div><dt>حالة الصورة الآن (الحجم)</dt><dd>{}</dd></div>",
+        if size_changed {
+            "تعذّر قراءة الحجم الحالي أو تغيّر — راجع الصورة قبل الاعتماد"
+        } else {
+            "الحجم الحالي مطابق للحجم المحفوظ — مقارنة حجم فقط، ولا تثبت سلامة البايتات"
+        }
+    ));
+    body.push_str(&format!(
+        "<div><dt>بصمة الصورة الآن (SHA-256)</dt><dd>{}</dd></div>",
+        match &data.image_sha256_now {
+            Some(digest) if digest.eq_ignore_ascii_case(&case.sha256) => format!(
+                "<span class=\"mono\">{}</span> — مطابقة للبصمة المحفوظة (تحقق كامل)",
+                esc(digest)
+            ),
+            Some(digest) => format!(
+                "<span class=\"mono\">{}</span> — غير مطابقة للبصمة المحفوظة (تحقق كامل) — أوقف الاعتماد وراجع الصورة",
+                esc(digest)
+            ),
+            None => "لم يُطلب تحقق كامل عند التصدير؛ المقارنة أعلاه بالحجم فقط.".to_string(),
+        }
+    ));
+    body.push_str("<div><dt>التعامل</dt><dd>قُرئت الصورة للقراءة فقط؛ لم تُكتب أي تغييرات عليها.</dd></div>");
+    body.push_str(&format!(
+        "<div><dt>وقت التصدير</dt><dd class=\"mono\">{}</dd></div>",
+        esc(&data.exported_utc)
+    ));
+    body.push_str("</dl></section>");
+
+    if is_custody(data) || data.include_tree {
+        body.push_str("<section><h2>سلسلة العمليات</h2>");
+        let depth_names: Vec<String> = data
+            .procs
+            .iter()
+            .take(if is_custody(data) { 40 } else { 300 })
+            .map(|p| format!("{} (PID {})", p.name, p.pid))
+            .collect();
+        body.push_str(&format!(
+            "<p class=\"mono chain\">{}</p>",
+            esc(&if depth_names.is_empty() {
+                "—".to_string()
+            } else {
+                depth_names.join(" → ")
+            })
+        ));
+        body.push_str("</section>");
+    }
+
+    if is_custody(data) {
+        body.push_str("<section><h2>تشغيل الإضافات</h2>");
+        body.push_str(&html_table(
+            &["الإضافة", "البدء (UTC)", "الانتهاء (UTC)", "الصفوف", "الخروج", "الحالة"],
+            data.runs
+                .iter()
+                .map(|r| {
+                    vec![
+                        r.plugin.clone(),
+                        r.started_utc.clone(),
+                        r.finished_utc.clone().unwrap_or_else(|| "—".into()),
+                        r.rows.map(|n| n.to_string()).unwrap_or_else(|| "—".into()),
+                        r.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "—".into()),
+                        if r.ok { "ok".into() } else { "failed".into() },
+                    ]
+                })
+                .collect(),
+        ));
+        body.push_str("</section>");
+    }
+
+    if is_tech(data) || (data.include_tree && !is_custody(data)) {
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        for finding in data.findings.iter().filter(|f| f.kind == "proc") {
+            let evidence = source_suffix(finding, &finding.evidence);
+            rows.push(vec![
+                finding.pid.to_string(),
+                finding.rule_id.clone(),
+                finding.tone.clone(),
+                evidence,
+            ]);
+        }
+        body.push_str("<section><h2>نتائج قواعد العمليات</h2>");
+        body.push_str(&html_table(&["PID", "القاعدة", "الدرجة", "الدليل"], rows));
+        body.push_str("</section>");
+    }
+
+    if is_tech(data) {
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        for region in data.findings.iter().filter(|f| f.kind == "mem") {
+            let evidence = source_suffix(region, &region.evidence);
+            rows.push(vec![
+                region.pid.to_string(),
+                region.rule_id.clone(),
+                "mem".into(),
+                evidence,
+            ]);
+        }
+        body.push_str("<section><h2>مناطق الذاكرة (malfind)</h2>");
+        body.push_str(&html_table(&["PID", "القاعدة", "النوع", "الدليل"], rows));
+        body.push_str("</section>");
+    }
+
+    if is_tech(data) {
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        for conn in data.net.iter().take(300) {
+            rows.push(vec![
+                conn.owner.clone(),
+                conn.proto.clone(),
+                if conn.state == "LISTENING" || conn.state.is_empty() {
+                    conn.local_addr.clone()
+                } else {
+                    conn.foreign_addr.clone()
+                },
+                if conn.state == "LISTENING" || conn.state.is_empty() {
+                    conn.local_port.to_string()
+                } else {
+                    conn.foreign_port.to_string()
+                },
+                conn.state.clone(),
+            ]);
+        }
+        body.push_str("<section><h2>اتصالات الشبكة</h2>");
+        body.push_str(&html_table(&["العملية", "البروتوكول", "الطرف", "المنفذ", "الحالة"], rows));
+        body.push_str("</section>");
+
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        for row in data.info.iter().take(60) {
+            rows.push(vec![row.key.clone(), row.value.clone()]);
+        }
+        body.push_str("<section><h2>بيانات النظام (windows.info)</h2>");
+        body.push_str(&html_table(&["المتغير", "القيمة"], rows));
+        body.push_str("</section>");
+
+        body.push_str("<section><h2>الخط الزمني (UTC)</h2>");
+        if data.timeline.is_empty() {
+            body.push_str("<p class=\"muted\">لا أحداث لعرضها.</p>");
+        } else {
+            body.push_str("<ul class=\"mono\" style=\"font-size:11px\">");
+            for event in data.timeline.iter().take(200) {
+                body.push_str(&format!(
+                    "<li>{} · {} · {}</li>",
+                    esc(&event.utc),
+                    esc(&event.label),
+                    esc(&event.source)
+                ));
+            }
+            body.push_str("</ul>");
+        }
+        body.push_str("</section>");
+    }
+
+    if data.include_mitre {
+        body.push_str("<section><h2>تقنيات ATT&CK المرشّحة (بحاجة لمراجعة)</h2>");
+        if data.attack.is_empty() {
+            body.push_str("<p class=\"muted\">لا بطاقة بدون دليل من إحدى الإضافات.</p>");
+        } else {
+            body.push_str("<ul class=\"attack\">");
+            for card in &data.attack {
+                body.push_str(&format!(
+                    "<li><b class=\"mono\">{}</b> · {} · {}</li>",
+                    esc(&card.id),
+                    esc(&card.name),
+                    esc(&card.tactic)
+                ));
+                for evidence in &card.evidence {
+                    body.push_str(&format!("<div class=\"evidence\">{}</div>", esc(evidence)));
+                }
+            }
+            body.push_str("</ul>");
+        }
+        body.push_str("</section>");
+    }
+
+    if data.include_ioc {
+        body.push_str("<section><h2>مؤشرات الاختراق</h2>");
+        let targets = ioc_targets(data);
+        if targets.is_empty() {
+            body.push_str("<p class=\"muted\">لا مؤشرات شبكية بلغت وزن الخطر.</p>");
+        } else {
+            body.push_str("<ul class=\"ioc\">");
+            for target in targets {
+                body.push_str(&format!("<li class=\"mono\">{}</li>", esc(&target)));
+            }
+            body.push_str("</ul>");
+        }
+        body.push_str("</section>");
+    }
+
+    if data.include_yara {
+        body.push_str("<section><h2>مطابقات YARA</h2>");
+        if data.yara.is_empty() {
+            body.push_str("<p class=\"muted\">لا مطابقات YARA محفوظة لهذه القضية.</p>");
+        } else {
+            if let Some(first) = data.yara.first() {
+                body.push_str(&format!(
+                    "<p class=\"muted\">القواعد: <span class=\"mono\">{}</span> · SHA-256: <span class=\"mono\">{}</span> · وقت الفحص: <span class=\"mono\">{}</span> · الإضافة: <span class=\"mono\">{}</span></p>",
+                    esc(&first.rules_path),
+                    esc(&first.rules_sha256),
+                    esc(&first.scanned_utc),
+                    esc(&first.plugin)
+                ));
+            }
+            body.push_str("<ul class=\"ioc\">");
+            for count in &data.yara_counts {
+                body.push_str(&format!(
+                    "<li class=\"mono\">{} · {} · {}</li>",
+                    esc(&count.rule),
+                    esc(&count.plugin),
+                    count.count
+                ));
+            }
+            body.push_str("</ul>");
+            body.push_str(&html_table(
+                &["Rule", "Offset", "PID", "Process", "Component", "Value"],
+                data.yara
+                    .iter()
+                    .take(REPORT_LIST_LIMIT as usize)
+                    .map(|m| {
+                        vec![
+                            m.rule.clone(),
+                            m.offset.clone().unwrap_or_default(),
+                            m.pid.map(|p| p.to_string()).unwrap_or_default(),
+                            m.target.clone().unwrap_or_default(),
+                            m.component.clone().unwrap_or_default(),
+                            m.value.clone().unwrap_or_default(),
+                        ]
+                    })
+                    .collect(),
+            ));
+        }
+        body.push_str("</section>");
+    }
+
+    if data.include_files {
+        body.push_str("<section><h2>الملفات المستخرجة والبصمات</h2>");
+        if data.files.is_empty() {
+            body.push_str("<p class=\"muted\">لا ملفات مستخرجة من الذاكرة لهذه القضية.</p>");
+        } else {
+            body.push_str(&html_table(
+                &["File", "Size", "SHA-256", "Dumped (UTC)", "Path"],
+                data.files
+                    .iter()
+                    .take(REPORT_LIST_LIMIT as usize)
+                    .map(|f| {
+                        vec![
+                            f.name.clone(),
+                            f.size.to_string(),
+                            f.sha256.clone(),
+                            f.dumped_utc.clone(),
+                            f.path.clone(),
+                        ]
+                    })
+                    .collect(),
+            ));
+            body.push_str("<p class=\"muted\">البصمات محسوبة من البايتات المستخرجة من الذاكرة، وقد تختلف عن بصمة الملف الأصلي على القرص.</p>");
+        }
+        body.push_str("</section>");
+    }
+
+    if !data.contradictions.is_empty() {
+        body.push_str("<section><h2>مراجعة التناقضات (عناصر مراجعة، وليست دليلاً على إخفاء)</h2><ul>");
+        for c in &data.contradictions {
+            body.push_str(&format!(
+                "<li><b class=\"mono\">{}</b> · PID {} · {} <span class=\"muted\">· {}</span></li>",
+                esc(&c.kind),
+                c.pid,
+                esc(&c.detail),
+                esc(&c.source)
+            ));
+        }
+        body.push_str("</ul></section>");
+    }
+
+    if !data.notes.is_empty() {
+        body.push_str("<section><h2>دفتر المحلل</h2><ul>");
+        for note in &data.notes {
+            body.push_str(&format!(
+                "<li><b>[{}]</b> {} <span class=\"muted\">· {}</span></li>",
+                esc(&note.status),
+                esc(&note.text),
+                esc(&note.created_utc)
+            ));
+        }
+        body.push_str("</ul></section>");
+    }
+
+    if is_tech(data) || is_custody(data) {
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        for entry in &data.audit {
+            rows.push(vec![
+                entry.utc.clone(),
+                entry.action.clone(),
+                entry.detail.clone(),
+            ]);
+        }
+        body.push_str("<section><h2>سجل التدقيق (UTC)</h2>");
+        body.push_str(&html_table(&["الوقت", "الإجراء", "التفصيل"], rows));
+        body.push_str("</section>");
+    }
+
+    let badge_color = match data.assessment.as_ref().map(|a| a.level.as_str()) {
+        Some("high") => "#9C1530",
+        Some("sus") => "#8A5A08",
+        _ => "#0C6B58",
+    };
+
+    format!(
+        r#"<!doctype html>
+<html dir="rtl" lang="ar"><head><meta charset="utf-8">
+<title>{title} — {id}</title>
+<style>
+  @page {{ size: A4; margin: 16mm 14mm; }}
+  * {{ box-sizing: border-box; }}
+  body {{ font-family: "Segoe UI", "Tahoma", sans-serif; color: #121A33; margin: 0; font-size: 12.5px; line-height: 1.7; }}
+  header {{ border-bottom: 3px solid #121A33; padding-bottom: 8px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }}
+  h1 {{ font-size: 20px; margin: 0; }}
+  .sub {{ color: #4A5578; font-size: 11.5px; }}
+  .badge {{ padding: 4px 12px; border-radius: 99px; background: {badge_color}; color: #fff; font-weight: 700; white-space: nowrap; }}
+  section {{ margin: 0 0 16px; break-inside: avoid-page; }}
+  h2 {{ font-size: 14px; margin: 0 0 6px; padding-bottom: 3px; border-bottom: 1px solid #C5CDE3; }}
+  .meta {{ display: grid; grid-template-columns: 1fr 1fr; gap: 4px 18px; margin: 0; }}
+  .meta div {{ display: flex; gap: 8px; }}
+  .meta dt {{ color: #4A5578; min-width: 90px; }}
+  .meta dd {{ margin: 0; overflow-wrap: anywhere; }}
+  .mono {{ font-family: "Consolas", "Courier New", monospace; direction: ltr; unicode-bidi: embed; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 11px; }}
+  th, td {{ border: 1px solid #D5DCEB; padding: 4px 6px; text-align: start; vertical-align: top; overflow-wrap: anywhere; }}
+  th {{ background: #EDF1FA; }}
+  .muted, .empty {{ color: #4A5578; }}
+  .chain {{ background: #F2F5FC; padding: 8px; border-radius: 6px; }}
+  ul {{ margin: 0; padding-inline-start: 18px; }}
+  .evidence {{ font-family: "Consolas", monospace; direction: ltr; font-size: 10.5px; color: #33405F; }}
+  footer {{ margin-top: 18px; border-top: 1px solid #C5CDE3; padding-top: 6px; font-size: 11px; color: #4A5578; }}
+</style></head>
+<body>
+<header>
+  <div>
+    <h1>{title}</h1>
+    <div class="sub">{id} · {image}</div>
+  </div>
+  <span class="badge">{score_label}</span>
+</header>
+{body}
+<footer>VEXORA {version} · FORENSIC INTELLIGENCE STUDIO · سجل تدقيق UTC · الوقت: {exported} · SHA-256 للصورة: {sha}</footer>
+</body></html>"#,
+        title = esc(title),
+        id = esc(&case.id),
+        image = esc(&case.image_name),
+        badge_color = badge_color,
+        score_label = esc(&format!(
+            "{} · {}",
+            score.map(|s| s.to_string()).unwrap_or_else(|| "—".into()),
+            level
+        )),
+        body = body,
+        exported = esc(&data.exported_utc),
+        sha = esc(&case.sha256),
+        version = env!("CARGO_PKG_VERSION"),
+    )
+}
+
+fn docx_heading(out: &mut Vec<String>, text: &str) {
+    out.push(format!(
+        "<w:p><w:pPr><w:bidi/><w:spacing w:before=\"240\" w:after=\"80\"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"28\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+        esc(text)
+    ));
+}
+
+fn docx_line(out: &mut Vec<String>, text: &str) {
+    out.push(format!(
+        "<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+        esc(text)
+    ));
+}
+
+fn docx_mono(out: &mut Vec<String>, text: &str) {
+    out.push(format!(
+        "<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\"/><w:sz w:val=\"18\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+        esc(text)
+    ));
+}
+
+fn docx_document(data: &ReportData) -> String {
+    let case = &data.case;
+    let title = match data.template.as_str() {
+        "exec" => "تقرير تنفيذي",
+        "custody" => "سجل حيازة الدليل",
+        _ => "التقرير الجنائي التقني",
+    };
+    let mut paragraphs: Vec<String> = Vec::new();
+
+    docx_heading(&mut paragraphs, &format!("{title} — {}", case.id));
+    docx_line(&mut paragraphs, &format!("الصورة: {} · الحجم: {} بايت", case.image_name, case.image_size));
+    docx_line(&mut paragraphs, &format!("المحلل: {}", if case.analyst.is_empty() { "—" } else { &case.analyst }));
+    docx_line(&mut paragraphs, &format!(
+        "أُنشئت: {} · نظام: {} · Volatility: {}",
+        case.created_utc,
+        case.os_name.clone().unwrap_or_else(|| "—".into()),
+        case.vol_version.clone().unwrap_or_else(|| "—".into())
+    ));
+
+    docx_heading(&mut paragraphs, "سلامة الدليل");
+    docx_mono(&mut paragraphs, &format!("SHA-256: {}", case.sha256));
+    docx_line(&mut paragraphs, if data.image_size_now.map(|n| n == case.image_size).unwrap_or(false) {
+        "الحجم الحالي مطابق للحجم المحفوظ (مقارنة حجم فقط)."
+    } else {
+        "تعذّر التحقق من الحجم الحالي أو تغيّر — راجع الصورة قبل الاعتماد."
+    });
+    docx_line(&mut paragraphs, match &data.image_sha256_now {
+        Some(digest) if digest.eq_ignore_ascii_case(&case.sha256) => "بصمة SHA-256 الحالية مطابقة للمحفوظة (تحقق كامل).",
+        Some(_) => "بصمة SHA-256 الحالية غير مطابقة للمحفوظة — أوقف الاعتماد وراجع الصورة.",
+        None => "لم يُطلب تحقق كامل؛ المقارنة بالحجم فقط ولا تثبت سلامة البايتات.",
+    });
+    docx_line(&mut paragraphs, "الصورة قُرئت للقراءة فقط ولم تُكتب أي تغييرات عليها.");
+
+    docx_heading(&mut paragraphs, "التقييم");
+    match &data.assessment {
+        Some(a) => {
+            docx_line(&mut paragraphs, &format!(
+                "الدرجة {}/100 — {} · قواعد: {} · ملاحظات: {} · بلغ وزن الخطر: {}",
+                a.score,
+                level_ar(&a.level),
+                a.rules_count,
+                data.findings.len(),
+                a.matched
+            ));
+            docx_line(&mut paragraphs, "القواعد والبطاقات استكشافية مرشّحة تحتاج مراجعة المحلل.");
+        }
+        None => docx_line(&mut paragraphs, "لم يُقيَّم هذا الدليل بعد."),
+    }
+
+    if is_custody(data) || data.include_tree {
+        docx_heading(&mut paragraphs, "سلسلة العمليات");
+        let names: Vec<String> = data
+            .procs
+            .iter()
+            .take(if is_custody(data) { 40 } else { 200 })
+            .map(|p| format!("{} ({})", p.name, p.pid))
+            .collect();
+        docx_mono(&mut paragraphs, &if names.is_empty() { "—".to_string() } else { names.join(" -> ") });
+    }
+
+    if is_tech(data) || (data.include_tree && !is_custody(data)) {
+        docx_heading(&mut paragraphs, "نتائج قواعد العمليات");
+        for finding in data.findings.iter().filter(|f| f.kind == "proc").take(200) {
+            docx_mono(&mut paragraphs, &format!(
+                "[{}] PID {} · {} · {}",
+                finding.rule_id, finding.pid, finding.tone, finding.evidence
+            ));
+        }
+    }
+
+    if data.include_mitre {
+        docx_heading(&mut paragraphs, "تقنيات ATT&CK المرشّحة (بحاجة لمراجعة)");
+        if data.attack.is_empty() {
+            docx_line(&mut paragraphs, "لا بطاقة بدون دليل من إحدى الإضافات.");
+        }
+        for card in &data.attack {
+            docx_mono(&mut paragraphs, &format!("{} · {} · {}", card.id, card.name, card.tactic));
+            for evidence in &card.evidence {
+                docx_mono(&mut paragraphs, &format!("  {evidence}"));
+            }
+        }
+    }
+
+    if data.include_ioc {
+        docx_heading(&mut paragraphs, "مؤشرات الاختراق");
+        let targets = ioc_targets(data);
+        if targets.is_empty() {
+            docx_line(&mut paragraphs, "لا مؤشرات شبكية بلغت وزن الخطر.");
+        }
+        for target in targets {
+            docx_mono(&mut paragraphs, &target);
+        }
+    }
+
+    if data.include_yara {
+        docx_heading(&mut paragraphs, "مطابقات YARA");
+        if data.yara.is_empty() {
+            docx_line(&mut paragraphs, "لا مطابقات YARA محفوظة لهذه القضية.");
+        } else {
+            if let Some(first) = data.yara.first() {
+                docx_mono(&mut paragraphs, &format!("rules: {}", first.rules_path));
+                docx_mono(&mut paragraphs, &format!("rules_sha256: {}", first.rules_sha256));
+                docx_mono(&mut paragraphs, &format!("scanned_utc: {} · plugin: {}", first.scanned_utc, first.plugin));
+            }
+            for count in &data.yara_counts {
+                docx_mono(&mut paragraphs, &format!("{} · {} · {}", count.rule, count.plugin, count.count));
+            }
+            for m in data.yara.iter().take(REPORT_LIST_LIMIT as usize) {
+                docx_mono(&mut paragraphs, &format!(
+                    "{} · {} · PID {} · {} · {}",
+                    m.rule,
+                    m.offset.clone().unwrap_or_default(),
+                    m.pid.map(|p| p.to_string()).unwrap_or_else(|| "-".to_string()),
+                    m.target.clone().unwrap_or_default(),
+                    m.value.clone().unwrap_or_default()
+                ));
+            }
+        }
+    }
+
+    if data.include_files {
+        docx_heading(&mut paragraphs, "الملفات المستخرجة والبصمات");
+        if data.files.is_empty() {
+            docx_line(&mut paragraphs, "لا ملفات مستخرجة من الذاكرة لهذه القضية.");
+        }
+        for f in data.files.iter().take(REPORT_LIST_LIMIT as usize) {
+            docx_mono(&mut paragraphs, &format!("{} · {} B · {} · {}", f.name, f.size, f.sha256, f.path));
+        }
+    }
+
+    if !data.contradictions.is_empty() {
+        docx_heading(&mut paragraphs, "مراجعة التناقضات");
+        for c in &data.contradictions {
+            docx_mono(&mut paragraphs, &format!("[{}] PID {} · {} · {}", c.kind, c.pid, c.detail, c.source));
+        }
+    }
+
+    if is_tech(data) || is_custody(data) {
+        docx_heading(&mut paragraphs, "سجل التدقيق (UTC)");
+        for entry in &data.audit {
+            docx_mono(&mut paragraphs, &format!("{} · {} · {}", entry.utc, entry.action, entry.detail));
+        }
+    }
+
+    docx_heading(&mut paragraphs, "بيانات التصدير");
+    docx_mono(&mut paragraphs, &format!("exported_utc: {}", data.exported_utc));
+    docx_mono(&mut paragraphs, &format!("template: {}", data.template));
+
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr></w:body></w:document>"#,
+        paragraphs.join("")
+    )
+}
+
+fn docx_package(data: &ReportData) -> Vec<u8> {
+    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
+    let document = docx_document(data);
+    zip_store(&[
+        ("[Content_Types].xml", content_types.as_bytes().to_vec()),
+        ("_rels/.rels", rels.as_bytes().to_vec()),
+        ("word/document.xml", document.into_bytes()),
+    ])
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for byte in data {
+        crc ^= *byte as u32;
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+fn push_u16(out: &mut Vec<u8>, value: u16) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn push_u32(out: &mut Vec<u8>, value: u32) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+/// Minimal ZIP writer (stored entries) so DOCX needs no extra crate.
+fn zip_store(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut central: Vec<u8> = Vec::new();
+    const DOS_TIME: u16 = 0;
+    const DOS_DATE: u16 = 0x0021; // 1980-01-01
+
+    for (name, data) in entries {
+        let offset = out.len() as u32;
+        let crc = crc32(data);
+        push_u32(&mut out, 0x0403_4b50);
+        push_u16(&mut out, 20);
+        push_u16(&mut out, 0x0800); // UTF-8 names
+        push_u16(&mut out, 0); // stored
+        push_u16(&mut out, DOS_TIME);
+        push_u16(&mut out, DOS_DATE);
+        push_u32(&mut out, crc);
+        push_u32(&mut out, data.len() as u32);
+        push_u32(&mut out, data.len() as u32);
+        push_u16(&mut out, name.len() as u16);
+        push_u16(&mut out, 0);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+
+        push_u32(&mut central, 0x0201_4b50);
+        push_u16(&mut central, 20);
+        push_u16(&mut central, 20);
+        push_u16(&mut central, 0x0800);
+        push_u16(&mut central, 0);
+        push_u16(&mut central, DOS_TIME);
+        push_u16(&mut central, DOS_DATE);
+        push_u32(&mut central, crc);
+        push_u32(&mut central, data.len() as u32);
+        push_u32(&mut central, data.len() as u32);
+        push_u16(&mut central, name.len() as u16);
+        push_u16(&mut central, 0);
+        push_u16(&mut central, 0);
+        push_u16(&mut central, 0);
+        push_u16(&mut central, 0);
+        push_u32(&mut central, 0);
+        push_u32(&mut central, offset);
+        central.extend_from_slice(name.as_bytes());
+    }
+
+    let central_offset = out.len() as u32;
+    out.extend_from_slice(&central);
+    push_u32(&mut out, 0x0605_4b50);
+    push_u16(&mut out, 0);
+    push_u16(&mut out, 0);
+    push_u16(&mut out, entries.len() as u16);
+    push_u16(&mut out, entries.len() as u16);
+    push_u32(&mut out, central.len() as u32);
+    push_u32(&mut out, central_offset);
+    push_u16(&mut out, 0);
+    out
+}
+
+fn edge_exe() -> Option<PathBuf> {
+    let candidates = [
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    ];
+    candidates
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+}
+
+fn file_url(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let encoded: String = raw
+        .chars()
+        .map(|c| match c {
+            ' ' => "%20".to_string(),
+            other => other.to_string(),
+        })
+        .collect();
+    format!("file:///{encoded}")
+}
+
+fn stamp(utc: &str) -> String {
+    utc.chars()
+        .filter(|c| c.is_ascii_digit() || *c == 'T')
+        .collect::<String>()
+        .replace('T', "-")
+}
+
+pub fn export(
+    conn: &mut rusqlite::Connection,
+    req: &ExportRequest,
+    mut on_progress: impl FnMut(u64, u64),
+) -> Result<ExportResult, String> {
+    let format = req.format.to_ascii_lowercase();
+    if !matches!(format.as_str(), "json" | "docx" | "pdf") {
+        return Err(format!("صيغة تقرير غير مدعومة: {}", req.format));
+    }
+    let data = collect(conn, req, &mut on_progress)?;
+    let dir = PathBuf::from(&data.case.case_dir).join("reports");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("تعذر إنشاء مجلد التقارير: {e}"))?;
+
+    let stem = format!(
+        "{}-{}-{}",
+        data.case.id,
+        data.template,
+        stamp(&data.exported_utc)
+    );
+    let path = dir.join(format!("{stem}.{format}"));
+
+    match format.as_str() {
+        "json" => {
+            let payload = serde_json::json!({
+                "tool": format!(
+                    "VEXORA {} — FORENSIC INTELLIGENCE STUDIO",
+                    env!("CARGO_PKG_VERSION")
+                ),
+                "exportedUtc": data.exported_utc,
+                "template": data.template,
+                "case": &data.case,
+                "assessment": &data.assessment,
+                "findings": &data.findings,
+                "yara": {
+                    "rulesPath": data.yara.first().map(|m| &m.rules_path),
+                    "rulesSha256": data.yara.first().map(|m| &m.rules_sha256),
+                    "scannedUtc": data.yara.first().map(|m| &m.scanned_utc),
+                    "plugin": data.yara.first().map(|m| &m.plugin),
+                    "counts": &data.yara_counts,
+                    "matches": &data.yara,
+                },
+                "contradictions": &data.contradictions,
+                "attack": data.attack.iter().map(|a| serde_json::json!({
+                    "id": a.id, "name": a.name, "tactic": a.tactic,
+                    "status": a.status, "evidence": a.evidence
+                })).collect::<Vec<_>>(),
+                "files": {
+                    "included": data.include_files,
+                    "extracted": data.files.iter().map(|f| serde_json::json!({
+                        "name": f.name,
+                        "size": f.size,
+                        "sha256": f.sha256,
+                        "dumpedUtc": f.dumped_utc,
+                        "path": f.path,
+                    })).collect::<Vec<_>>(),
+                },
+                "integrity": {
+                    "imageSha256": data.case.sha256,
+                    "imageSha256Now": data.image_sha256_now,
+                    "imageSize": data.case.image_size,
+                    "imageSizeNow": data.image_size_now,
+                    "sizeUnchanged": data.image_size_now.map(|n| n == data.case.image_size).unwrap_or(false),
+                    "hashVerified": data.verify_image && data.image_sha256_now.is_some(),
+                    "hashUnchanged": data
+                        .image_sha256_now
+                        .as_ref()
+                        .map(|digest| digest.eq_ignore_ascii_case(&data.case.sha256)),
+                    "readOnly": true,
+                },
+                "includes": {
+                    "tree": data.include_tree,
+                    "mitre": data.include_mitre,
+                    "ioc": data.include_ioc,
+                    "yara": data.include_yara,
+                    "files": data.include_files,
+                },
+            });
+            let text = serde_json::to_string_pretty(&payload)
+                .map_err(|e| format!("تعذر توليد JSON: {e}"))?;
+            std::fs::write(&path, text.as_bytes())
+                .map_err(|e| format!("تعذر كتابة التقرير: {e}"))?;
+        }
+        "docx" => {
+            let bytes = docx_package(&data);
+            std::fs::write(&path, &bytes).map_err(|e| format!("تعذر كتابة DOCX: {e}"))?;
+        }
+        _ => {
+            let edge = edge_exe().ok_or_else(|| {
+                "لم يُعثر على Microsoft Edge لإنتاج PDF. يمكن تصدير DOCX أو JSON.".to_string()
+            })?;
+            let html_path = dir.join(format!("{stem}.html"));
+            std::fs::write(&html_path, report_html(&data).as_bytes())
+                .map_err(|e| format!("تعذر كتابة نسخة HTML للطباعة: {e}"))?;
+
+            let profile = std::env::temp_dir().join(format!(
+                "fs-report-profile-{}-{}",
+                std::process::id(),
+                stamp(&data.exported_utc)
+            ));
+            let _ = std::fs::remove_dir_all(&profile);
+            let _ = std::fs::create_dir_all(&profile);
+            let mut cmd = std::process::Command::new(&edge);
+            cmd.args([
+                "--headless=new",
+                "--disable-gpu",
+                "--no-pdf-header-footer",
+                "--no-first-run",
+                &format!("--user-data-dir={}", profile.to_string_lossy()),
+                &format!("--print-to-pdf={}", path.to_string_lossy()),
+                &file_url(&html_path),
+            ]);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+            let out = cmd
+                .output()
+                .map_err(|e| format!("تعذر تشغيل محرك الطباعة: {e}"))?;
+            if !path.is_file() {
+                let _ = std::fs::remove_file(&html_path);
+                let tail: String = String::from_utf8_lossy(&out.stderr)
+                    .chars()
+                    .rev()
+                    .take(300)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
+                return Err(format!("لم يُنتج محرك الطباعة ملف PDF. {tail}"));
+            }
+            let _ = std::fs::remove_file(&html_path);
+        }
+    }
+
+    let bytes = std::fs::metadata(&path)
+        .map_err(|e| format!("تعذر قراءة التقرير بعد الكتابة: {e}"))?
+        .len();
+    let sha256 = hash::sha256_file(&path, |_, _| {})?;
+    let shown = path.to_string_lossy().to_string();
+
+    // The export-time re-hash belongs in the audit trail, not only in the report.
+    if data.verify_image {
+        let now = data.image_sha256_now.clone().unwrap_or_default();
+        let same = !now.is_empty() && now.eq_ignore_ascii_case(&data.case.sha256);
+        let action = if same { "image.verified" } else { "image.changed" };
+        let detail = format!(
+            "state={} stored={} now={}",
+            if same { "match" } else { "changed" },
+            &data.case.sha256[..data.case.sha256.len().min(16)],
+            if now.is_empty() {
+                "-".to_string()
+            } else {
+                now[..now.len().min(16)].to_string()
+            }
+        );
+        db::audit(conn, Some(&data.case.id), action, &detail)?;
+        let _ = db::append_audit_file(
+            Path::new(&data.case.case_dir),
+            &timefmt::now_utc(),
+            &data.case.id,
+            action,
+            &detail,
+        );
+    }
+
+    let detail = format!("format={format} template={} bytes={bytes} sha256={sha256}", data.template);
+    db::audit(conn, Some(&data.case.id), "report.export", &detail)?;
+    let _ = db::append_audit_file(
+        Path::new(&data.case.case_dir),
+        &timefmt::now_utc(),
+        &data.case.id,
+        "report.export",
+        &format!("{detail} path={shown}"),
+    );
+
+    Ok(ExportResult {
+        path: shown,
+        bytes,
+        sha256,
+        format,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zip_store_is_a_valid_package() {
+        let bytes = zip_store(&[("a.txt", b"hello".to_vec())]);
+        assert_eq!(&bytes[0..4], b"PK\x03\x04");
+        assert_eq!(&bytes[bytes.len() - 22..bytes.len() - 18], b"PK\x05\x06");
+        assert_eq!(crc32(b"hello"), 0x3610_A686);
+    }
+
+    #[test]
+    fn html_escapes_evidence() {
+        assert_eq!(esc("a<b>&\"c\""), "a&lt;b&gt;&amp;&quot;c&quot;");
+    }
+
+    #[test]
+    fn private_addresses_are_not_urls() {
+        assert!(file_url(Path::new(r"C:\a b\c.html")).ends_with("a%20b/c.html"));
+    }
+}

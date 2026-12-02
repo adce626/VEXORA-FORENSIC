@@ -1,0 +1,20 @@
+# Bundled engine: rebuilt by scripts/fetch-engine.ps1, never committed.
+engine/
+target/
+
+# Dependencies and build output
+node_modules/
+dist/
+
+# Evidence files never belong in Git
+*.raw
+*.vmem
+*.dmp
+*.mem
+secrets/
+
+# Case folders and local run artifacts
+cases/
+screenshots/
+dev-run.log
+*.log

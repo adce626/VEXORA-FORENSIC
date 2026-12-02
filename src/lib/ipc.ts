@@ -1,0 +1,535 @@
+/**
+ * Typed bridge to the Rust commands. Everything here is a no-op in a plain
+ * browser (the design preview), so the UI never fakes a forensic result.
+ */
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+export type { UnlistenFn };
+import { open } from "@tauri-apps/plugin-dialog";
+
+export const isDesktop = (): boolean =>
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export type ImageMeta = { path: string; name: string; size: number };
+export type VolProbe = {
+  path: string;
+  version: string;
+  sha256: string;
+  supported: boolean;
+  warning: string | null;
+};
+export type InfoRow = { key: string; value: string };
+
+export type CaseRecord = {
+  id: string;
+  imagePath: string;
+  imageName: string;
+  imageSize: number;
+  sha256: string;
+  createdUtc: string;
+  analyst: string;
+  caseDir: string;
+  status: string;
+  volVersion: string | null;
+  osName: string | null;
+};
+
+export type CaseListItem = {
+  id: string;
+  imageName: string;
+  imageSize: number;
+  sha256: string;
+  createdUtc: string;
+  status: string;
+  osName: string | null;
+  score: number | null;
+  level: string | null;
+};
+
+export type PluginRun = {
+  id: number;
+  plugin: string;
+  startedUtc: string;
+  finishedUtc: string | null;
+  exitCode: number | null;
+  rows: number | null;
+  durationMs: number | null;
+  ok: boolean;
+  error: string | null;
+};
+
+export type ProcRow = {
+  pid: number;
+  ppid: number;
+  name: string;
+  path: string | null;
+  cmd: string | null;
+  createdUtc: string | null;
+  exitedUtc: string | null;
+  depth: number;
+  sourcePlugin: string | null;
+  sourceLine: number | null;
+};
+
+export type NetRow = {
+  owner: string;
+  pid: number;
+  proto: string;
+  localAddr: string;
+  localPort: number;
+  foreignAddr: string;
+  foreignPort: number;
+  state: string;
+  createdUtc: string | null;
+  sourcePlugin: string | null;
+  sourceLine: number | null;
+};
+
+export type TimelineRow = { utc: string; kind: string; label: string; source: string; tone: string };
+
+export type MemRow = {
+  pid: number;
+  process: string;
+  protection: string;
+  startVpn: string;
+  endVpn: string;
+  sourcePlugin: string | null;
+  sourceLine: number | null;
+};
+
+/** A rule match with the bytes that produced it. */
+export type FindingRow = {
+  kind: "proc" | "net" | "mem";
+  pid: number;
+  ruleId: string;
+  tone: "danger" | "warn" | "review" | "info";
+  state: string;
+  weight: number;
+  evidence: string;
+  target: string | null;
+  sourcePlugin: string | null;
+  sourceLine: number | null;
+  attackId: string | null;
+  attackName: string | null;
+  attackTactic: string | null;
+};
+
+export type AssessmentRow = {
+  score: number;
+  level: "high" | "sus" | "clean";
+  matched: number;
+  evaluatedUtc: string;
+  rulesCount: number;
+  warning: string | null;
+};
+
+export type RulesInfo = { path: string; count: number; warning: string | null };
+
+export type ContradictionRow = {
+  kind: string;
+  pid: number;
+  name: string;
+  detail: string;
+  source: string;
+};
+
+export type SearchHit = {
+  kind: string;
+  caseId: string;
+  title: string;
+  detail: string;
+  pid: number | null;
+};
+
+export type CaseDetail = {
+  record: CaseRecord;
+  info: InfoRow[];
+  runs: PluginRun[];
+  procs: ProcRow[];
+  net: NetRow[];
+  timeline: TimelineRow[];
+  mem: MemRow[];
+  findings: FindingRow[];
+  assessment: AssessmentRow | null;
+  contradictions: ContradictionRow[];
+};
+
+export type SettingsSnapshot = {
+  volPath: string;
+  symbolsPath: string;
+  offline: boolean;
+  parallelism: string;
+  caseDir: string;
+  analyst: string;
+};
+
+const IMAGE_EXT = ["raw", "mem", "dmp", "vmem", "lime", "bin"];
+
+/** Native picker; returns null in the browser preview. */
+export async function pickImage(): Promise<ImageMeta | null> {
+  if (!isDesktop()) return null;
+  const picked = await open({
+    multiple: false,
+    directory: false,
+    title: "VEXORA — memory image",
+    filters: [
+      { name: "Memory image", extensions: IMAGE_EXT },
+      { name: "All files", extensions: ["*"] },
+    ],
+  });
+  if (typeof picked !== "string") return null;
+  return invoke<ImageMeta>("image_meta", { path: picked });
+}
+
+export async function pickFolder(title: string): Promise<string | null> {
+  if (!isDesktop()) return null;
+  const picked = await open({ multiple: false, directory: true, title });
+  return typeof picked === "string" ? picked : null;
+}
+
+export const imageMeta = (path: string) => invoke<ImageMeta>("image_meta", { path });
+export const hashImage = (path: string) => invoke<string>("hash_image", { path });
+/** Result of re-hashing the evidence image against the digest stored with the case. */
+export type ImageVerdict = {
+  state: "match" | "changed" | "missing" | "unreadable";
+  storedSha256: string;
+  currentSha256: string | null;
+  storedSize: number;
+  currentSize: number | null;
+  durationMs: number;
+  detail: string;
+};
+
+export const probeVol = (configured: string) => invoke<VolProbe>("probe_vol", { configured });
+export const verifyCaseImage = (caseId: string) =>
+  invoke<ImageVerdict>("verify_image", { caseId });
+
+export type EngineIntegrity = {
+  state: "verified" | "failed" | "pending" | "missing";
+  checked: number;
+  modified: string[];
+  missing: string[];
+  added: string[];
+  detail: string;
+};
+
+export const engineIntegrity = () => invoke<EngineIntegrity>("engine_integrity");
+
+export type SymbolPrep = {
+  dir: string;
+  files: number;
+  bytes: number;
+  kernel: string | null;
+};
+
+/** Downloads this image's kernel symbols into a folder later runs reuse offline. */
+export const prepareSymbols = (input: {
+  image: string;
+  volPath: string;
+  symbolsDir: string;
+  timeoutSecs?: number | null;
+}) =>
+  invoke<SymbolPrep>("prepare_symbols", {
+    image: input.image,
+    volPath: input.volPath,
+    symbolsDir: input.symbolsDir,
+    timeoutSecs: input.timeoutSecs ?? null,
+  });
+export const listCases = () => invoke<CaseListItem[]>("list_cases");
+export const getCase = (id: string) => invoke<CaseDetail>("get_case", { id });
+export const rulesInfo = () => invoke<RulesInfo>("rules_info");
+
+export type ExportFormat = "json" | "docx" | "pdf";
+export type ExportResult = { path: string; bytes: number; sha256: string; format: string };
+
+export const exportReport = (input: {
+  caseId: string;
+  format: ExportFormat;
+  template: string;
+  includeTree: boolean;
+  includeMitre: boolean;
+  includeIoc: boolean;
+  includeYara: boolean;
+  includeFiles: boolean;
+  verifyImage: boolean;
+}) => invoke<ExportResult>("export_report", { input });
+
+export type NoteRow = {
+  id: number;
+  caseId: string;
+  targetKind: string;
+  targetId: string | null;
+  text: string;
+  tag: string | null;
+  status: string;
+  createdUtc: string;
+};
+
+export const addNote = (input: {
+  caseId: string;
+  targetKind: string;
+  targetId?: string | null;
+  text: string;
+  tag?: string | null;
+  status: string;
+}) => invoke<number>("add_note", { input });
+export const listNotes = (caseId: string) => invoke<NoteRow[]>("list_notes", { caseId });
+export const setNoteStatus = (id: number, status: string) => invoke<void>("set_note_status", { id, status });
+export const deleteNote = (id: number) => invoke<void>("delete_note", { id });
+
+export const detectContradictions = (caseId: string) =>
+  invoke<ContradictionRow[]>("detect_contradictions", { caseId });
+export const globalSearch = (query: string, limit?: number) =>
+  invoke<SearchHit[]>("global_search", { query, limit });
+
+export const readRawOutput = (caseId: string, plugin: string) =>
+  invoke<string>("read_raw_output", { caseId, plugin });
+
+export type GraphNode = {
+  id: string;
+  kind: string;
+  label: string;
+  detail: string;
+  pid: number | null;
+};
+
+export type GraphEdge = {
+  from: string;
+  to: string;
+  kind: string;
+  verified: boolean;
+  evidence: string;
+  sourcePlugin: string | null;
+  sourceLine: number | null;
+};
+
+export type GraphData = {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+};
+
+export const fetchGraph = (caseId: string) =>
+  invoke<GraphData>("graph_data", { caseId });
+
+export type DiffItem = {
+  key: string;
+  label: string;
+  detail: string;
+  status: "added" | "removed" | "changed";
+  baselinePid: number | null;
+  targetPid: number | null;
+  baselineValue: string | null;
+  targetValue: string | null;
+};
+
+export type CompareResult = {
+  baselineCaseId: string;
+  targetCaseId: string;
+  baselineImage: string;
+  targetImage: string;
+  processes: DiffItem[];
+  connections: DiffItem[];
+  tasks: DiffItem[];
+};
+
+export const compareCases = (baselineCaseId: string, targetCaseId: string) =>
+  invoke<CompareResult>("compare_cases", { baselineCaseId, targetCaseId });
+
+export type IocHit = {
+  ioc: string;
+  iocType: string;
+  caseId: string;
+  kind: string;
+  title: string;
+  detail: string;
+  pid: number | null;
+  sourcePlugin: string | null;
+  sourceLine: number | null;
+};
+
+export type IocSearchResult = {
+  iocs: string[];
+  hits: IocHit[];
+  casesScanned: number;
+  truncated: boolean;
+  hashedFiles: number;
+  note: string;
+};
+
+export const iocSearch = (caseIds: string[], iocsText: string) =>
+  invoke<IocSearchResult>("ioc_search", { caseIds, iocsText });
+
+export const iocExportCsv = (hits: IocHit[], path: string) =>
+  invoke<number>("ioc_export_csv", { hits, path });
+
+export const readTextFile = (path: string) => invoke<string>("read_text_file", { path });
+
+export type YaraStatus = { available: boolean; reason: string; raw: string };
+
+export const yaraStatus = (volPath: string) => invoke<YaraStatus>("yara_status", { volPath });
+
+export type YaraScanInput = {
+  caseId: string;
+  plugin: string;
+  rulesPath: string;
+  volPath: string;
+  symbolsPath: string;
+  offline: boolean;
+  parallelism: string;
+  timeoutSecs?: number | null;
+};
+
+export type YaraRuleCount = { rule: string; plugin: string; count: number };
+
+export type YaraScanResult = {
+  plugin: string;
+  rulesPath: string;
+  rows: Record<string, unknown>[];
+  rawPath: string;
+  rulesSha256: string;
+  stored: number;
+  truncated: boolean;
+  counts: YaraRuleCount[];
+  note: string;
+};
+
+export const yaraScan = (input: YaraScanInput) => invoke<YaraScanResult>("yara_scan", { input });
+
+export type YaraMatchRow = {
+  rule: string;
+  component: string | null;
+  target: string | null;
+  pid: number | null;
+  offset: string | null;
+  value: string | null;
+  plugin: string;
+  rulesPath: string;
+  rulesSha256: string;
+  scannedUtc: string;
+};
+
+export type YaraStored = {
+  rows: YaraMatchRow[];
+  counts: YaraRuleCount[];
+  total: number;
+};
+
+export const yaraMatches = (caseId: string, limit?: number) =>
+  invoke<YaraStored>("yara_matches", { caseId, limit });
+
+/** Rows written, matches the case holds, and whether the export cap was hit. */
+export type YaraExport = { rows: number; total: number; truncated: boolean };
+
+export const yaraExportCsv = (caseId: string, path: string) =>
+  invoke<YaraExport>("yara_export_csv", { caseId, path });
+
+export type YaraProgress = { caseId: string; plugin: string; percent: number; line: string };
+
+export function onYaraProgress(cb: (p: YaraProgress) => void): Promise<UnlistenFn> {
+  return listen<YaraProgress>("fs://yara", (event) => cb(event.payload));
+}
+
+export type FileHashRow = {
+  name: string;
+  path: string;
+  size: number;
+  sha256: string;
+  dumpedUtc: string;
+};
+
+export type DumpFilesInput = {
+  caseId: string;
+  volPath: string;
+  symbolsPath: string;
+  offline: boolean;
+  parallelism: string;
+  pid?: number | null;
+  filter?: string | null;
+  timeoutSecs?: number | null;
+};
+
+export type DumpFilesResult = {
+  dir: string;
+  files: number;
+  bytes: number;
+  skipped: number;
+  rows: FileHashRow[];
+  note: string;
+};
+
+export const dumpFiles = (input: DumpFilesInput) =>
+  invoke<DumpFilesResult>("dump_files", { input });
+
+export type CaseStorage = {
+  caseDir: string;
+  rawBytes: number;
+  dumpBytes: number;
+  reportsBytes: number;
+  totalBytes: number;
+  dumpFiles: number;
+  yaraMatches: number;
+  fileHashes: number;
+};
+
+export const caseStorage = (caseId: string) => invoke<CaseStorage>("case_storage", { caseId });
+export const clearDumps = (caseId: string) => invoke<CaseStorage>("clear_dumps", { caseId });
+export const deleteCase = (caseId: string, confirmId: string) =>
+  invoke<void>("delete_case", { caseId, confirmId });
+
+export type CreateCaseInput = {
+  imagePath: string;
+  sha256: string;
+  caseDir: string;
+  analyst: string;
+  volVersion: string | null;
+};
+
+export const createCase = (input: CreateCaseInput) => invoke<CaseRecord>("create_case", { input });
+
+export type RunInput = {
+  caseId: string;
+  plugin: string;
+  volPath: string;
+  symbolsPath: string;
+  offline: boolean;
+  parallelism: string;
+  timeoutSecs?: number | null;
+};
+
+export const runInfo = (input: RunInput) => invoke<CaseDetail>("run_info", { input });
+
+export const auditNote = (caseId: string, action: string, detail: string) =>
+  invoke<void>("audit_note", { caseId, action, detail });
+
+export type ScanInput = {
+  caseId: string;
+  plugins: string[];
+  volPath: string;
+  symbolsPath: string;
+  offline: boolean;
+  parallelism: string;
+  timeoutSecs?: number | null;
+};
+
+export const runScan = (input: ScanInput) => invoke<CaseDetail>("run_scan", { input });
+export const stopScan = () => invoke<void>("stop_scan");
+
+export type ScanProgress = {
+  caseId: string;
+  plugin: string;
+  index: number;
+  done: number;
+  total: number;
+  state: string;
+};
+
+export function onScanProgress(cb: (p: ScanProgress) => void): Promise<UnlistenFn> {
+  return listen<ScanProgress>("fs://scan", (event) => cb(event.payload));
+}
+
+export type HashProgress = { done: number; total: number; percent: number };
+
+export function onHashProgress(cb: (p: HashProgress) => void): Promise<UnlistenFn> {
+  return listen<HashProgress>("fs://hash", (event) => cb(event.payload));
+}

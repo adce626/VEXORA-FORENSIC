@@ -1,0 +1,251 @@
+{
+  "version": 1,
+  "note": "Editable detection rules. Evaluation only ever cites bytes that a plugin actually returned. 'weight' is added once per matched rule to the case score (capped at 100) and only rules with tone 'danger' contribute; tone 'review' findings are listed as observations and never raise the score. Disable a rule with \"enabled\": false. Kinds: cmd_contains, name_in, name_in_and_cmd_contains, masquerade, name_path_mismatch, user_writable_path, parent_name_in, public_remote, suspicious_port, listen_all, owner_flagged, injected_region.",
+  "processRules": [
+    {
+      "id": "PS-001",
+      "kind": "cmd_contains",
+      "title": "Encoded or download cradle in a command line",
+      "tone": "danger",
+      "weight": 30,
+      "params": {
+        "needles": [
+          "-encodedcommand",
+          " -enc ",
+          "frombase64string",
+          "iex(",
+          "invoke-expression",
+          "downloadstring",
+          "-windowstyle hidden",
+          "-w hidden",
+          "bypass -nop"
+        ]
+      },
+      "evidence": "cmdline of {name} (PID {pid}) contains \"{needle}\"",
+      "attack": {
+        "id": "T1059.001",
+        "name": "Command and Scripting Interpreter: PowerShell",
+        "tactic": "Execution"
+      }
+    },
+    {
+      "id": "PS-002",
+      "kind": "name_in_and_cmd_contains",
+      "title": "Script host with remote or staging argument",
+      "tone": "danger",
+      "weight": 25,
+      "params": {
+        "names": [
+          "powershell.exe",
+          "pwsh.exe",
+          "cmd.exe",
+          "wscript.exe",
+          "cscript.exe",
+          "mshta.exe",
+          "rundll32.exe",
+          "regsvr32.exe",
+          "certutil.exe",
+          "bitsadmin.exe"
+        ],
+        "needles": ["http://", "https://", "\\\\", "\\temp\\", "\\appdata\\", "\\downloads\\", "ftp://"]
+      },
+      "evidence": "{name} (PID {pid}) was started with \"{needle}\" in its command line",
+      "attack": {
+        "id": "T1218",
+        "name": "System Binary Proxy Execution",
+        "tactic": "Defense Evasion"
+      }
+    },
+    {
+      "id": "PS-003",
+      "kind": "masquerade",
+      "title": "System binary name outside the Windows directory",
+      "tone": "danger",
+      "weight": 35,
+      "params": {
+        "names": [
+          "smss.exe",
+          "csrss.exe",
+          "wininit.exe",
+          "winlogon.exe",
+          "services.exe",
+          "lsass.exe",
+          "svchost.exe",
+          "explorer.exe",
+          "spoolsv.exe",
+          "taskhostw.exe",
+          "dwm.exe",
+          "conhost.exe",
+          "fontdrvhost.exe",
+          "sihost.exe",
+          "ctfmon.exe"
+        ]
+      },
+      "evidence": "{name} (PID {pid}) runs from {path}, outside the Windows directory",
+      "attack": {
+        "id": "T1036.005",
+        "name": "Masquerading: Match Legitimate Name or Location",
+        "tactic": "Defense Evasion"
+      }
+    },
+    {
+      "id": "PS-004",
+      "kind": "name_path_mismatch",
+      "title": "Process name does not match its executable path",
+      "tone": "danger",
+      "weight": 30,
+      "params": {},
+      "evidence": "process name is {name} but its path ends with {file}",
+      "attack": {
+        "id": "T1036.005",
+        "name": "Masquerading: Match Legitimate Name or Location",
+        "tactic": "Defense Evasion"
+      }
+    },
+    {
+      "id": "PS-005",
+      "kind": "user_writable_path",
+      "title": "Executable in a user-writable directory (observation)",
+      "tone": "review",
+      "weight": 0,
+      "params": {
+        "roots": ["\\users\\", "\\temp\\", "\\programdata\\", "\\downloads\\", "\\appdata\\", "\\recycle"]
+      },
+      "evidence": "{name} (PID {pid}) executes from {path}",
+      "note": "Updaters (OneDrive, Defender) legitimately live here, so this is context for the analyst and never raises the score on its own."
+    },
+    {
+      "id": "PS-006",
+      "kind": "parent_name_in",
+      "title": "Office or document reader spawned a child process",
+      "tone": "danger",
+      "weight": 30,
+      "params": {
+        "names": [
+          "winword.exe",
+          "excel.exe",
+          "powerpnt.exe",
+          "outlook.exe",
+          "acrord32.exe",
+          "acrobat.exe",
+          "wps.exe",
+          "soffice.bin"
+        ]
+      },
+      "evidence": "{name} (PID {pid}) was spawned by {parent} (PID {ppid})",
+      "attack": {
+        "id": "T1566",
+        "name": "Phishing",
+        "tactic": "Initial Access"
+      }
+    },
+    {
+      "id": "PS-007",
+      "kind": "name_in",
+      "title": "Known offensive tool name",
+      "tone": "danger",
+      "weight": 45,
+      "params": {
+        "names": [
+          "mimikatz.exe",
+          "procdump.exe",
+          "procdump64.exe",
+          "psexec.exe",
+          "psexesvc.exe",
+          "nc.exe",
+          "ncat.exe",
+          "cobaltstrike.exe",
+          "beacon.exe",
+          "rubeus.exe",
+          "sharphound.exe"
+        ]
+      },
+      "evidence": "a process named {name} was found (PID {pid})",
+      "attack": {
+        "id": "T1003",
+        "name": "OS Credential Dumping",
+        "tactic": "Credential Access"
+      }
+    },
+    {
+      "id": "PS-008",
+      "kind": "cmd_contains",
+      "title": "Command line references a temporary or download directory",
+      "tone": "review",
+      "weight": 0,
+      "params": {
+        "needles": ["\\temp\\", "\\downloads\\", "\\appdata\\local\\temp"]
+      },
+      "evidence": "cmdline of {name} (PID {pid}) references \"{needle}\""
+    }
+  ],
+  "networkRules": [
+    {
+      "id": "NS-001",
+      "kind": "public_remote",
+      "title": "Established connection to a public address",
+      "tone": "review",
+      "weight": 0,
+      "params": {},
+      "evidence": "{owner} (PID {pid}) has {proto} {foreign}:{port} in state {state}"
+    },
+    {
+      "id": "NS-002",
+      "kind": "suspicious_port",
+      "title": "Remote port used by common backdoors",
+      "tone": "danger",
+      "weight": 35,
+      "params": {
+        "ports": [4444, 4445, 1337, 31337, 6667, 6697, 5555, 9001, 8888, 1080]
+      },
+      "evidence": "{owner} (PID {pid}) connects to {foreign}:{port} over {proto}",
+      "attack": {
+        "id": "T1571",
+        "name": "Non-Standard Port",
+        "tactic": "Command and Control"
+      }
+    },
+    {
+      "id": "NS-003",
+      "kind": "listen_all",
+      "title": "Listener on every interface above port 1024",
+      "tone": "review",
+      "weight": 0,
+      "params": {
+        "minPort": 1024
+      },
+      "evidence": "{owner} (PID {pid}) listens on {local}:{localPort} ({proto})"
+    },
+    {
+      "id": "NS-004",
+      "kind": "owner_flagged",
+      "title": "Connection owned by a flagged process",
+      "tone": "danger",
+      "weight": 20,
+      "params": {},
+      "evidence": "{owner} (PID {pid}) already has a process finding and holds {proto} {foreign}:{port}",
+      "attack": {
+        "id": "T1071",
+        "name": "Application Layer Protocol",
+        "tactic": "Command and Control"
+      }
+    }
+  ],
+  "memoryRules": [
+    {
+      "id": "MS-001",
+      "kind": "injected_region",
+      "title": "Executable and writable memory region (lead, needs validation)",
+      "tone": "review",
+      "weight": 0,
+      "params": {},
+      "evidence": "malfind reported {protection} at {start}–{end} inside {process} (PID {pid})",
+      "note": "JIT engines and antivirus keep RWX pages legitimately, so a misfind hit is a lead for the analyst and never raises the score by itself.",
+      "attack": {
+        "id": "T1055",
+        "name": "Process Injection",
+        "tactic": "Defense Evasion"
+      }
+    }
+  ]
+}

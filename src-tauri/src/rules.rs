@@ -1,0 +1,577 @@
+//! JSON rule engine.
+//!
+//! Every finding is derived from a row a plugin actually returned: a process
+//! from pstree/pslist, a connection from netscan, or a region from malfind.
+//! The rules file is plain JSON so an analyst can change weights, add a known
+//! tool name or disable a rule without recompiling; the matchers themselves
+//! stay in code so a typo can never invent evidence.
+
+use crate::db::{FindingRow, MemRow, NetRow, ProcRow};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+pub const DEFAULT_RULES: &str = include_str!("../rules.default.json");
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RulesFile {
+    #[serde(default)]
+    pub version: u32,
+    #[serde(default)]
+    pub process_rules: Vec<Rule>,
+    #[serde(default)]
+    pub network_rules: Vec<Rule>,
+    #[serde(default)]
+    pub memory_rules: Vec<Rule>,
+}
+
+fn enabled_default() -> bool {
+    true
+}
+
+fn tone_default() -> String {
+    "review".to_string()
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Rule {
+    pub id: String,
+    pub kind: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default = "enabled_default")]
+    pub enabled: bool,
+    #[serde(default = "tone_default")]
+    pub tone: String,
+    #[serde(default)]
+    pub weight: i64,
+    #[serde(default)]
+    pub evidence: String,
+    #[serde(default)]
+    pub params: Params,
+    #[serde(default)]
+    pub attack: Option<Attack>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Params {
+    #[serde(default)]
+    pub names: Vec<String>,
+    #[serde(default)]
+    pub needles: Vec<String>,
+    #[serde(default)]
+    pub roots: Vec<String>,
+    #[serde(default)]
+    pub ports: Vec<i64>,
+    #[serde(default)]
+    pub min_port: Option<i64>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Attack {
+    pub id: String,
+    pub name: String,
+    pub tactic: String,
+}
+
+pub struct Rules {
+    pub file: RulesFile,
+    pub path: PathBuf,
+    pub warning: Option<String>,
+}
+
+impl Rules {
+    pub fn count(&self) -> usize {
+        let all = |v: &Vec<Rule>| v.iter().filter(|r| r.enabled).count();
+        all(&self.file.process_rules) + all(&self.file.network_rules) + all(&self.file.memory_rules)
+    }
+
+    pub fn ids(&self) -> Vec<String> {
+        self.file
+            .process_rules
+            .iter()
+            .chain(self.file.network_rules.iter())
+            .chain(self.file.memory_rules.iter())
+            .filter(|r| r.enabled)
+            .map(|r| r.id.clone())
+            .collect()
+    }
+}
+
+/// Reads `rules.json` from the config folder, seeding the shipped defaults once.
+pub fn load(dir: &Path) -> Result<Rules, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("تعذر إنشاء مجلد القواعد: {e}"))?;
+    let path = dir.join("rules.json");
+    if !path.is_file() {
+        std::fs::write(&path, DEFAULT_RULES).map_err(|e| format!("تعذر كتابة rules.json: {e}"))?;
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("تعذر قراءة rules.json: {e}"))?;
+    match serde_json::from_str::<RulesFile>(&text) {
+        Ok(file) => Ok(Rules {
+            file,
+            path,
+            warning: None,
+        }),
+        Err(err) => {
+            // A broken edit must not silently fall back: the analyst has to see it.
+            let file: RulesFile = serde_json::from_str(DEFAULT_RULES)
+                .map_err(|e| format!("ملف القواعد المرفق غير صالح: {e}"))?;
+            Ok(Rules {
+                file,
+                path,
+                warning: Some(format!("rules.json غير صالح ({err}); استُخدمت القواعد المرفقة.")),
+            })
+        }
+    }
+}
+
+pub struct Evaluation {
+    pub score: i64,
+    pub level: String,
+    pub findings: Vec<FindingRow>,
+    pub rules_count: usize,
+    pub warning: Option<String>,
+}
+
+fn render(template: &str, values: &[(&str, String)]) -> String {
+    let mut out = template.to_string();
+    for (key, value) in values {
+        out = out.replace(&format!("{{{key}}}"), value);
+    }
+    out
+}
+
+fn base_name(path: &str) -> String {
+    path.rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(path)
+        .to_ascii_lowercase()
+}
+
+fn is_public(addr: &str) -> bool {
+    let a = addr.trim();
+    if a.is_empty() || a == "*" || a == "0.0.0.0" || a == "::" || a == "::1" {
+        return false;
+    }
+    if a.contains(':') {
+        let lower = a.to_ascii_lowercase();
+        return !(lower.starts_with("fe80")
+            || lower.starts_with("fc")
+            || lower.starts_with("fd")
+            || lower.starts_with("::ffff:10.")
+            || lower.starts_with("::ffff:192.168.")
+            || lower.starts_with("::ffff:172."));
+    }
+    let parts: Vec<u8> = a.split('.').filter_map(|p| p.parse::<u8>().ok()).collect();
+    match parts.as_slice() {
+        [10, ..] | [127, ..] | [0, ..] | [224, ..] | [239, ..] | [255, ..] => false,
+        [169, 254, ..] => false,
+        [172, second, ..] if (16..=31).contains(second) => false,
+        [192, 168, ..] => false,
+        [100, second, ..] if (64..=127).contains(second) => false,
+        [first, ..] if *first >= 1 && *first <= 223 => true,
+        _ => false,
+    }
+}
+
+fn first_hit<'a>(needles: &'a [String], haystack: &str) -> Option<&'a str> {
+    needles
+        .iter()
+        .find(|n| !n.is_empty() && haystack.contains(n.as_str()))
+        .map(|s| s.as_str())
+}
+
+fn finding(
+    kind: &str,
+    pid: i64,
+    rule: &Rule,
+    state: &str,
+    evidence: String,
+) -> FindingRow {
+    FindingRow {
+        kind: kind.to_string(),
+        pid,
+        rule_id: rule.id.clone(),
+        tone: rule.tone.clone(),
+        state: state.to_string(),
+        weight: if rule.tone == "danger" { rule.weight.max(0) } else { 0 },
+        evidence,
+        target: None,
+        source_plugin: None,
+        source_line: None,
+        attack_id: rule.attack.as_ref().map(|a| a.id.clone()),
+        attack_name: rule.attack.as_ref().map(|a| a.name.clone()),
+        attack_tactic: rule.attack.as_ref().map(|a| a.tactic.clone()),
+    }
+}
+
+pub fn evaluate(
+    rules: &Rules,
+    procs: &[ProcRow],
+    net: &[NetRow],
+    mem: &[MemRow],
+) -> Evaluation {
+    let file = &rules.file;
+    let by_pid: HashMap<i64, &ProcRow> = procs.iter().map(|p| (p.pid, p)).collect();
+    let mut findings: Vec<FindingRow> = Vec::new();
+    let mut scored: Vec<String> = Vec::new();
+
+    for proc in procs {
+        let name = proc.name.to_ascii_lowercase();
+        let path = proc.path.clone().unwrap_or_default();
+        let cmd = proc.cmd.clone().unwrap_or_default().to_ascii_lowercase();
+        let path_lower = path.to_ascii_lowercase();
+        let parent = by_pid.get(&proc.ppid).copied();
+        let parent_name = parent.map(|p| p.name.clone()).unwrap_or_default();
+        let file_part = base_name(&path);
+
+        for rule in file.process_rules.iter().filter(|r| r.enabled) {
+            let params = &rule.params;
+            let matched: Option<Vec<(&str, String)>> = match rule.kind.as_str() {
+                "cmd_contains" => first_hit(&params.needles, &cmd).map(|needle| {
+                    vec![
+                        ("name", proc.name.clone()),
+                        ("pid", proc.pid.to_string()),
+                        ("needle", needle.to_string()),
+                        ("cmd", proc.cmd.clone().unwrap_or_default()),
+                    ]
+                }),
+                "name_in" => params
+                    .names
+                    .iter()
+                    .any(|n| n.eq_ignore_ascii_case(&proc.name))
+                    .then(|| {
+                        vec![
+                            ("name", proc.name.clone()),
+                            ("pid", proc.pid.to_string()),
+                        ]
+                    }),
+                "name_in_and_cmd_contains" => {
+                    let named = params.names.iter().any(|n| n.eq_ignore_ascii_case(&proc.name));
+                    if !named {
+                        None
+                    } else {
+                        first_hit(&params.needles, &cmd).map(|needle| {
+                            vec![
+                                ("name", proc.name.clone()),
+                                ("pid", proc.pid.to_string()),
+                                ("needle", needle.to_string()),
+                            ]
+                        })
+                    }
+                }
+                "masquerade" => {
+                    let named = params.names.iter().any(|n| n.eq_ignore_ascii_case(&proc.name));
+                    // `\SystemRoot\System32\...` is how the kernel reports its own
+                    // files; explorer.exe and dwm.exe live directly in \Windows.
+                    // A user profile that happens to contain a "Windows" folder
+                    // must not count, hence the \users\ veto.
+                    let under_windows = (path_lower.contains("\\windows\\")
+                        || path_lower.starts_with("\\systemroot\\"))
+                        && !path_lower.contains("\\users\\");
+                    if named && !path.is_empty() && !under_windows {
+                        Some(vec![
+                            ("name", proc.name.clone()),
+                            ("pid", proc.pid.to_string()),
+                            ("path", path.clone()),
+                        ])
+                    } else {
+                        None
+                    }
+                }
+                "name_path_mismatch" => {
+                    let looks_exe = proc.name.to_ascii_lowercase().ends_with(".exe");
+                    if looks_exe && !file_part.is_empty() && file_part != name {
+                        Some(vec![
+                            ("name", proc.name.clone()),
+                            ("pid", proc.pid.to_string()),
+                            ("file", file_part.clone()),
+                            ("path", path.clone()),
+                        ])
+                    } else {
+                        None
+                    }
+                }
+                "user_writable_path" => {
+                    let hit = first_hit(&params.roots, &path_lower);
+                    hit.map(|_| {
+                        vec![
+                            ("name", proc.name.clone()),
+                            ("pid", proc.pid.to_string()),
+                            ("path", path.clone()),
+                        ]
+                    })
+                }
+                "parent_name_in" => {
+                    let named = params
+                        .names
+                        .iter()
+                        .any(|n| n.eq_ignore_ascii_case(&parent_name));
+                    named.then(|| {
+                        vec![
+                            ("name", proc.name.clone()),
+                            ("pid", proc.pid.to_string()),
+                            ("parent", parent_name.clone()),
+                            ("ppid", proc.ppid.to_string()),
+                        ]
+                    })
+                }
+                _ => None,
+            };
+
+            if let Some(values) = matched {
+                let evidence = if rule.evidence.trim().is_empty() {
+                    format!("{}: {}", rule.id, rule.title)
+                } else {
+                    render(&rule.evidence, &values)
+                };
+                let state = if rule.tone == "danger" {
+                    "flagged"
+                } else {
+                    "review"
+                };
+                if rule.tone == "danger" && !scored.contains(&rule.id) {
+                    scored.push(rule.id.clone());
+                }
+                findings.push(finding("proc", proc.pid, rule, state, evidence));
+            }
+        }
+    }
+
+    let flagged: Vec<i64> = findings
+        .iter()
+        .filter(|f| f.kind == "proc" && f.tone == "danger")
+        .map(|f| f.pid)
+        .collect();
+
+    for conn in net {
+        let foreign_port = conn.foreign_port;
+        for rule in file.network_rules.iter().filter(|r| r.enabled) {
+            let params = &rule.params;
+            let values: Option<Vec<(&str, String)>> = match rule.kind.as_str() {
+                "public_remote" => {
+                    let established = conn.state.to_ascii_uppercase().contains("ESTABLISHED");
+                    (established && is_public(&conn.foreign_addr)).then(|| {
+                        vec![
+                            ("owner", conn.owner.clone()),
+                            ("pid", conn.pid.to_string()),
+                            ("proto", conn.proto.clone()),
+                            ("foreign", conn.foreign_addr.clone()),
+                            ("port", foreign_port.to_string()),
+                            ("state", conn.state.clone()),
+                            ("local", conn.local_addr.clone()),
+                            ("localPort", conn.local_port.to_string()),
+                        ]
+                    })
+                }
+                "suspicious_port" => params.ports.contains(&foreign_port).then(|| {
+                    vec![
+                        ("owner", conn.owner.clone()),
+                        ("pid", conn.pid.to_string()),
+                        ("proto", conn.proto.clone()),
+                        ("foreign", conn.foreign_addr.clone()),
+                        ("port", foreign_port.to_string()),
+                        ("state", conn.state.clone()),
+                        ("local", conn.local_addr.clone()),
+                        ("localPort", conn.local_port.to_string()),
+                    ]
+                }),
+                "listen_all" => {
+                    let all_ifaces = conn.local_addr == "0.0.0.0" || conn.local_addr == "::";
+                    let listening = conn.state.to_ascii_uppercase().contains("LISTEN");
+                    let big_enough = conn.local_port >= params.min_port.unwrap_or(1024);
+                    (all_ifaces && listening && big_enough).then(|| {
+                        vec![
+                            ("owner", conn.owner.clone()),
+                            ("pid", conn.pid.to_string()),
+                            ("proto", conn.proto.clone()),
+                            ("local", conn.local_addr.clone()),
+                            ("localPort", conn.local_port.to_string()),
+                            ("foreign", conn.foreign_addr.clone()),
+                            ("port", foreign_port.to_string()),
+                            ("state", conn.state.clone()),
+                        ]
+                    })
+                }
+                "owner_flagged" => flagged.contains(&conn.pid).then(|| {
+                    vec![
+                        ("owner", conn.owner.clone()),
+                        ("pid", conn.pid.to_string()),
+                        ("proto", conn.proto.clone()),
+                        ("foreign", conn.foreign_addr.clone()),
+                        ("port", foreign_port.to_string()),
+                        ("local", conn.local_addr.clone()),
+                        ("localPort", conn.local_port.to_string()),
+                        ("state", conn.state.clone()),
+                    ]
+                }),
+                _ => None,
+            };
+
+            if let Some(values) = values {
+                let evidence = if rule.evidence.trim().is_empty() {
+                    format!("{}: {}", rule.id, rule.title)
+                } else {
+                    render(&rule.evidence, &values)
+                };
+                let state = if rule.tone == "danger" {
+                    "suspicious"
+                } else {
+                    "observed"
+                };
+                if rule.tone == "danger" && !scored.contains(&rule.id) {
+                    scored.push(rule.id.clone());
+                }
+                let mut row = finding("net", conn.pid, rule, state, evidence);
+                row.target = Some(format!("{}:{}", conn.foreign_addr, conn.foreign_port));
+                findings.push(row);
+            }
+        }
+    }
+
+    for region in mem {
+        let protection = region.protection.to_ascii_uppercase();
+        for rule in file.memory_rules.iter().filter(|r| r.enabled) {
+            let values: Option<Vec<(&str, String)>> = match rule.kind.as_str() {
+                "injected_region" => (protection.contains("EXECUTE")
+                    && (protection.contains("WRITE") || protection.contains("WRITECOPY")))
+                .then(|| {
+                    vec![
+                        ("pid", region.pid.to_string()),
+                        ("process", region.process.clone()),
+                        ("protection", region.protection.clone()),
+                        ("start", region.start_vpn.clone()),
+                        ("end", region.end_vpn.clone()),
+                    ]
+                }),
+                _ => None,
+            };
+            if let Some(values) = values {
+                let evidence = if rule.evidence.trim().is_empty() {
+                    format!("{}: {}", rule.id, rule.title)
+                } else {
+                    render(&rule.evidence, &values)
+                };
+                if rule.tone == "danger" && !scored.contains(&rule.id) {
+                    scored.push(rule.id.clone());
+                }
+                findings.push(finding("mem", region.pid, rule, "flagged", evidence));
+            }
+        }
+    }
+
+    let weights: HashMap<&str, i64> = file
+        .process_rules
+        .iter()
+        .chain(file.network_rules.iter())
+        .chain(file.memory_rules.iter())
+        .map(|r| (r.id.as_str(), r.weight.max(0)))
+        .collect();
+    let raw: i64 = scored
+        .iter()
+        .map(|id| weights.get(id.as_str()).copied().unwrap_or(0))
+        .sum();
+    let score = raw.clamp(0, 100);
+    let level = if score >= 70 {
+        "high"
+    } else if score > 0 {
+        "sus"
+    } else {
+        "clean"
+    };
+
+    Evaluation {
+        score,
+        level: level.to_string(),
+        findings,
+        rules_count: rules.count(),
+        warning: rules.warning.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rules() -> Rules {
+        Rules {
+            file: serde_json::from_str(DEFAULT_RULES).unwrap(),
+            path: PathBuf::from("rules.json"),
+            warning: None,
+        }
+    }
+
+    fn proc(pid: i64, ppid: i64, name: &str, path: Option<&str>, cmd: Option<&str>) -> ProcRow {
+        ProcRow {
+            pid,
+            ppid,
+            name: name.into(),
+            path: path.map(|s| s.into()),
+            cmd: cmd.map(|s| s.into()),
+            created_utc: None,
+            exited_utc: None,
+            depth: 0,
+            source_plugin: None,
+            source_line: None,
+        }
+    }
+
+    #[test]
+    fn encoded_powershell_is_flagged_with_byte_evidence() {
+        let procs = vec![proc(
+            4242,
+            1000,
+            "powershell.exe",
+            Some("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"),
+            Some("powershell.exe -nop -w hidden -enc SQBFAFgA"),
+        )];
+        let ev = evaluate(&rules(), &procs, &[], &[]);
+        assert_eq!(ev.level, "sus");
+        assert!(ev.score >= 30);
+        assert!(ev.findings.iter().any(|f| f.rule_id == "PS-001"));
+        assert!(ev.findings.iter().any(|f| f.evidence.contains("-enc")));
+    }
+
+    #[test]
+    fn missing_evidence_means_no_finding_and_no_score() {
+        let procs = vec![proc(4, 0, "System", None, None)];
+        let ev = evaluate(&rules(), &procs, &[], &[]);
+        assert_eq!(ev.score, 0);
+        assert_eq!(ev.level, "clean");
+        assert!(ev.findings.is_empty());
+    }
+
+    #[test]
+    fn public_connection_is_only_an_observation() {
+        let net = vec![NetRow {
+            owner: "svchost.exe".into(),
+            pid: 900,
+            proto: "TCPv4".into(),
+            local_addr: "10.0.2.15".into(),
+            local_port: 50000,
+            foreign_addr: "8.8.8.8".into(),
+            foreign_port: 443,
+            state: "ESTABLISHED".into(),
+            created_utc: None,
+            source_plugin: None,
+            source_line: None,
+        }];
+        let ev = evaluate(&rules(), &[], &net, &[]);
+        assert_eq!(ev.score, 0);
+        assert!(ev.findings.iter().any(|f| f.rule_id == "NS-001" && f.weight == 0));
+        assert!(evaluate(
+            &rules(),
+            &[],
+            &[NetRow {
+                foreign_addr: "192.168.1.10".into(),
+                ..net[0].clone()
+            }],
+            &[]
+        )
+        .findings
+        .is_empty());
+    }
+}
