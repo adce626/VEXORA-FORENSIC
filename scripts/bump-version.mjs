@@ -62,6 +62,10 @@ const changed = [
   rewrite(join("src-tauri", "Cargo.lock"), (text) =>
     text.replace(/(name = "forensic-studio"\nversion = ")[^"]+(")/, `$1${next}$2`),
   ),
+  // `npm ci` compares the lock with package.json, so both copies must move.
+  rewrite("package-lock.json", (text) =>
+    text.replace(/("name": "forensic-studio",\s*"version": ")[^"]+(")/g, `$1${next}$2`),
+  ),
   rewrite(join("src-tauri", "tauri.conf.json"), (text) =>
     text.replace(`"version": "${current}"`, `"version": "${next}"`),
   ),
