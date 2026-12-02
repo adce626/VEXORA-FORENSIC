@@ -8,7 +8,8 @@
  *   node scripts/bump-version.mjs 2.4.1     # exact version
  *
  * Files kept in step: package.json (also read by the UI), src-tauri/Cargo.toml,
- * src-tauri/Cargo.lock and src-tauri/tauri.conf.json (bundle + window version).
+ * src-tauri/Cargo.lock, package-lock.json (npm ci compares it) and
+ * src-tauri/tauri.conf.json (bundle + window version), plus the README badge.
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -69,6 +70,8 @@ const changed = [
   rewrite(join("src-tauri", "tauri.conf.json"), (text) =>
     text.replace(`"version": "${current}"`, `"version": "${next}"`),
   ),
+  // The README badge is the version a reader sees first; it must move too.
+  rewrite("README.md", (text) => text.replace(`badge/version-${current}-`, `badge/version-${next}-`)),
 ];
 
 console.log(`${current} → ${next}`);

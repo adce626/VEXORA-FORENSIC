@@ -31,6 +31,14 @@ The embeddable interpreter in `engine/python/`. License text:
 `engine/python/LICENSE.txt`. Archive verified against a pinned SHA-256 before
 extraction (`scripts/fetch-engine.ps1`).
 
+## pip 26.3 — MIT
+
+Ships inside the engine (`engine/python/Lib/site-packages/pip`) because the
+embeddable interpreter has no `ensurepip`. It is not used at analysis time; it
+exists so `scripts/fetch-engine.ps1` can install the pinned wheels with
+`--require-hashes`. The wheel it unpacks is itself pinned by SHA-256 in that
+script.
+
 ## capstone 5.0.6 — BSD 3-Clause
 
 Disassembly library used by Volatility's renderer and by three malware plugins

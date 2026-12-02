@@ -4,8 +4,8 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-engine.ps1
 #
-# The build refuses to continue if the Python archive or any wheel does not
-# match its pinned SHA-256, and it writes a per-file manifest that the app
+# The build refuses to continue if the Python archive, pip, or any wheel does
+# not match its pinned SHA-256, and it writes a per-file manifest that the app
 # verifies at startup.
 param(
     [string]$PyVersion = "3.12.10",
@@ -22,6 +22,19 @@ $manifest = Join-Path $Out "manifest.json"
 # without a pin is rejected instead of being downloaded unverified.
 $EmbeddedHashes = @{
     "3.12.10" = "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
+}
+
+# pip is the one tool that installs the engine's wheels, so it cannot install
+# itself: the embeddable build has no ensurepip, and get-pip.py is a script that
+# changes over time and would arrive unverified. Instead the pinned pip *wheel*
+# is downloaded from its immutable files.pythonhosted.org URL and unpacked — a
+# wheel is a zip, so nothing from the network is executed.
+$PipVersion = "26.3"
+$PipHashes = @{
+    "26.3" = "f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13"
+}
+$PipWheelUrls = @{
+    "26.3" = "https://files.pythonhosted.org/packages/07/25/ee8c38ae72d66b844ce8eb9711ba905dba21ca1a8a0c960057c41cd23337/pip-26.3-py3-none-any.whl"
 }
 
 function Get-Sha256([string]$Path) {
@@ -145,11 +158,24 @@ $site = Join-Path $Out "python\Lib\site-packages"
 $env:PYTHONNOUSERSITE = "1"
 
 if (-not (Test-Path (Join-Path $site "pip"))) {
-    # ensurepip is stripped from the embeddable build: bootstrap pip with get-pip.
-    $get = Join-Path $env:TEMP "get-pip.py"
-    Invoke-WebRequest -Uri "https://bootstrap.pypa.io/get-pip.py" -OutFile $get
-    & $py $get --no-warn-script-location
-    Remove-Item $get -Force
+    if (-not $PipHashes.ContainsKey($PipVersion)) {
+        throw "no pinned SHA-256 for pip $PipVersion; add it to PipHashes deliberately"
+    }
+    $pipWheel = Join-Path $env:TEMP "pip-$PipVersion-py3-none-any.whl"
+    $pipUrl = $PipWheelUrls[$PipVersion]
+    Write-Host "downloading $pipUrl"
+    Invoke-WebRequest -Uri $pipUrl -OutFile $pipWheel
+    $actual = Get-Sha256 $pipWheel
+    if ($actual -ne $PipHashes[$PipVersion]) {
+        Remove-Item $pipWheel -Force -ErrorAction SilentlyContinue
+        throw "pip wheel hash mismatch: got $actual, expected $($PipHashes[$PipVersion]). Refusing to unpack."
+    }
+    Write-Host "pip wheel sha256 verified: $actual"
+    # Unpacking the wheel installs pip without running any downloaded script.
+    # Expand-Archive refuses .whl by extension, so use the zip reader directly.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($pipWheel, $site)
+    Remove-Item $pipWheel -Force
 }
 
 # Every wheel is pinned with its SHA-256 in engine-requirements.txt; a changed
