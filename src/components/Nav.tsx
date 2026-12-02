@@ -1,0 +1,102 @@
+import { pick, t } from "../i18n";
+import { NavIcon, type IconName } from "./NavIcon";
+import { Logo } from "./Logo";
+import { useStore, type Route } from "../state/store";
+import { APP_NAME, APP_TAGLINE } from "../version";
+
+const ITEMS: { route: Route; icon: IconName; ar: string; en: string }[] = [
+  { route: "main", icon: "newCase", ar: "قضية جديدة", en: "New case" },
+  { route: "analysis", icon: "analysis", ar: "لوحة التحليل", en: "Analysis" },
+  { route: "archive", icon: "archive", ar: "أرشيف القضايا", en: "Archive" },
+  { route: "compare", icon: "archive", ar: "مقارنة صور", en: "Compare images" },
+  { route: "ioc", icon: "archive", ar: "بحث المؤشرات", en: "IOC search" },
+  { route: "plugins", icon: "plugins", ar: "مكتبة الإضافات", en: "Plugins" },
+  { route: "reports", icon: "reports", ar: "التقارير", en: "Reports" },
+  { route: "settings", icon: "settings", ar: "الإعدادات", en: "Settings" },
+];
+
+/** Full sidebar (232px) used on every screen except Analysis. */
+export function Sidebar({ engineVersion }: { engineVersion: string | null }) {
+  const { route, go, settings, lang } = useStore();
+
+  return (
+    <nav className="fs-nav" aria-label={t(lang, "main-menu")}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 10,
+          padding: "0 6px 18px",
+          fontFamily: "var(--display)",
+          fontWeight: 700,
+          direction: "ltr",
+        }}
+      >
+        <Logo size={34} />
+        {APP_NAME}
+      </div>
+
+      {ITEMS.map((item) => (
+        <button
+          key={item.route}
+          type="button"
+          className="fs-nav-item"
+          aria-current={route === item.route ? "page" : undefined}
+          onClick={() => go(item.route)}
+        >
+          <NavIcon name={item.icon} />
+          {pick(lang, item)}
+        </button>
+      ))}
+
+      <div className="fs-spacer" />
+
+      <section className="fs-engine" aria-label={t(lang, "engine-status")}>
+        <strong>{t(lang, "engine")}</strong>
+        <div className="fs-engine-row">
+          <span>Volatility</span>
+          <span style={{ color: engineVersion ? "var(--accent-text)" : "var(--ink-3)" }}>
+            {engineVersion ? (t(lang, "ready")) : t(lang, "not-detected")}
+          </span>
+        </div>
+        <div className="fs-engine-row">
+          <span>{t(lang, "mode")}</span>
+          <span>{settings.offline ? (t(lang, "offline")) : t(lang, "online")}</span>
+        </div>
+        <div className="fs-engine-row">
+          <span>{t(lang, "unloaded-plugins")}</span>
+          <span style={{ color: "var(--amber-2)" }}>—</span>
+        </div>
+        <button type="button" className="fs-engine-btn" onClick={() => go("settings")}>
+          {t(lang, "check-requirements")}
+        </button>
+      </section>
+    </nav>
+  );
+}
+
+/** 78px icon rail used on the Analysis screen. */
+export function Rail() {
+  const { route, go, lang } = useStore();
+  return (
+    <nav className="fs-rail" aria-label={t(lang, "main-menu")}>
+      <span style={{ marginBottom: 6 }}>
+        <Logo size={44} title={`${APP_NAME} — ${APP_TAGLINE}`} />
+      </span>
+      {ITEMS.map((item, i) => (
+        <button
+          key={item.route}
+          type="button"
+          className="fs-rail-item"
+          aria-label={pick(lang, item)}
+          title={pick(lang, item)}
+          aria-current={route === item.route ? "page" : undefined}
+          style={i === 0 ? { marginTop: 16 } : undefined}
+          onClick={() => go(item.route)}
+        >
+          <NavIcon name={item.icon} size={21} />
+        </button>
+      ))}
+    </nav>
+  );
+}

@@ -1,0 +1,71 @@
+# Builds the bundled engine from its pinned wheels and runs every check on
+# Windows, which is the only platform the app targets.
+#
+# `CI=1` makes the engine checks fail instead of skipping: a job that cannot
+# build the engine must not report green (see `build.rs` and `vol.rs`).
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+
+    env:
+      CARGO_TERM_COLOR: always
+      # engine checks fail rather than skip in CI
+      CI: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # The engine is ~90 MB of wheels; rebuilding it on every run would waste
+      # minutes. The key changes only when a pin or the build script changes.
+      - name: Cache the bundled engine
+        uses: actions/cache@v4
+        with:
+          path: engine
+          key: engine-${{ runner.os }}-${{ hashFiles('scripts/engine-requirements.txt') }}-${{ hashFiles('scripts/fetch-engine.ps1') }}
+
+      # Verifies the Python archive and every wheel against its pinned SHA-256,
+      # installs with --require-hashes, and writes engine/manifest.json.
+      - name: Build the bundled engine
+        shell: powershell
+        run: ./scripts/fetch-engine.ps1
+
+      - name: Engine sanity
+        shell: powershell
+        run: |
+          ./engine/python/python.exe ./engine/vol.py -q -h
+          if ($LASTEXITCODE -ne 0) { throw "the bundled engine did not start" }
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Frontend typecheck and build
+        run: npm run build
+
+      # Includes `bundled_engine_matches_its_manifest`, which compares every
+      # shipped file against the manifest (modified / missing / added).
+      - name: Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked

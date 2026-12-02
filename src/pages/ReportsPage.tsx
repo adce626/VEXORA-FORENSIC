@@ -1,0 +1,328 @@
+import { t } from "../i18n";
+import { useEffect, useState } from "react";
+import { useStore } from "../state/store";
+import { exportReport, onHashProgress, type ExportFormat, type ExportResult } from "../lib/ipc";
+import type { CaseData } from "../types";
+
+type Tpl = "exec" | "tech" | "custody";
+
+const TEMPLATES: { id: Tpl; ar: string; desc: string; title: string }[] = [
+  { id: "exec", ar: "تقرير تنفيذي", desc: "ملخص مختصر للإدارة", title: "التقرير التنفيذي" },
+  { id: "tech", ar: "تقرير تقني", desc: "الأدلة والتفاصيل للمحلل", title: "التقرير الجنائي التقني" },
+  { id: "custody", ar: "سلسلة حيازة الدليل", desc: "البصمات وسجل التعامل", title: "سجل حيازة الدليل" },
+];
+
+export function ReportsPage({ data }: { data: CaseData | null }) {
+  const { lang, settings } = useStore();
+  const [tpl, setTpl] = useState<Tpl>("tech");
+  const [tree, setTree] = useState(true);
+  const [mitre, setMitre] = useState(true);
+  const [ioc, setIoc] = useState(true);
+  const [yara, setYara] = useState(true);
+  const [files, setFiles] = useState(true);
+  // The "re-verify the hash" setting decides the default for every export.
+  const [verify, setVerify] = useState(settings.reverify);
+  const [exporting, setExporting] = useState<ExportFormat | null>(null);
+  const [exported, setExported] = useState<ExportResult | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [hashPercent, setHashPercent] = useState<number | null>(null);
+
+  // A full integrity check re-hashes the image; show that instead of a frozen spinner.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void onHashProgress((p) => setHashPercent(p.percent)).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
+  }, []);
+
+  const current = TEMPLATES.find((t) => t.id === tpl) ?? TEMPLATES[1];
+  const canExport = Boolean(data);
+
+  const run = async (format: ExportFormat) => {
+    if (!data) return;
+    setExporting(format);
+    setExportError(null);
+    setExported(null);
+    setHashPercent(verify ? 0 : null);
+    try {
+      const result = await exportReport({
+        caseId: data.id,
+        format,
+        template: tpl,
+        includeTree: tree,
+        includeMitre: mitre,
+        includeIoc: ioc,
+        includeYara: yara,
+        includeFiles: files,
+        verifyImage: verify,
+      });
+      setExported(result);
+    } catch (e) {
+      setExportError(String(e));
+    } finally {
+      setExporting(null);
+      setHashPercent(null);
+    }
+  };
+
+  return (
+    <div className="fs-page">
+      <header>
+        <h1 className="fs-h1">{t(lang, "reports")}</h1>
+        <p className="fs-sub">{data ? `${data.id} · ${data.image}` : t(lang, "no-open-case")}</p>
+      </header>
+
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 18, alignItems: "flex-start" }}>
+        <section style={{ flex: "1 1 290px", display: "flex", flexDirection: "column", gap: 12 }}>
+          <div className="card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <h2 className="fs-h2">{t(lang, "report-template")}</h2>
+            {TEMPLATES.map((t) => {
+              const on = tpl === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => setTpl(t.id)}
+                  style={{
+                    textAlign: "start",
+                    minHeight: 56,
+                    padding: "8px 14px",
+                    borderRadius: 12,
+                    border: `2px solid ${on ? "var(--accent)" : "var(--line-2)"}`,
+                    background: on ? "var(--accent-soft)" : "var(--well)",
+                    color: "var(--ink)",
+                  }}
+                >
+                  <b>{t.ar}</b>
+                  <br />
+                  <span style={{ fontSize: 12, color: "var(--ink-3)" }}>{t.desc}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <fieldset
+            style={{
+              margin: 0,
+              padding: 16,
+              borderRadius: 18,
+              background: "var(--card)",
+              border: "1px solid var(--line-2)",
+              display: "flex",
+              flexDirection: "column",
+            }}
+          >
+            <legend style={{ fontWeight: 700 }}>{t(lang, "sections")}</legend>
+            {[
+              { on: tree, set: setTree, label: t(lang, "process-chain") },
+              { on: mitre, set: setMitre, label: "MITRE ATT&CK" },
+              { on: ioc, set: setIoc, label: t(lang, "iocs-2") },
+              { on: yara, set: setYara, label: t(lang, "yara-matches") },
+              { on: files, set: setFiles, label: t(lang, "extracted-files-and-hashes") },
+            ].map((row) => (
+              <label key={row.label} style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 44 }}>
+                <input
+                  type="checkbox"
+                  checked={row.on}
+                  onChange={(e) => row.set(e.currentTarget.checked)}
+                  style={{ width: 20, height: 20, accentColor: "var(--accent)" }}
+                />
+                {row.label}
+              </label>
+            ))}
+            <label style={{ display: "flex", alignItems: "flex-start", gap: 10, minHeight: 44, marginTop: 8, borderTop: "1px solid var(--line-2)", paddingTop: 10 }}>
+              <input
+                type="checkbox"
+                checked={verify}
+                onChange={(e) => setVerify(e.currentTarget.checked)}
+                style={{ width: 20, height: 20, accentColor: "var(--accent)", marginTop: 2 }}
+              />
+              <span>
+                {t(lang, "full-image-hash-verification")}
+                <br />
+                <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
+                  {t(lang, "re-hashes-the-image-at-export-time-slow-on-large")}
+                </span>
+              </span>
+            </label>
+          </fieldset>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
+            {["PDF", "DOCX", "JSON"].map((fmt) => (
+              <button
+                key={fmt}
+                type="button"
+                className="btn"
+                disabled={!canExport || exporting !== null}
+                onClick={() => void run(fmt.toLowerCase() as ExportFormat)}
+                title={canExport ? undefined : t(lang, "open-a-case-first-2")}
+                style={{
+                  minHeight: 48,
+                  opacity: canExport && exporting === null ? 1 : 0.45,
+                  cursor: canExport && exporting === null ? "pointer" : "not-allowed",
+                  background: fmt === "PDF" && canExport ? "var(--accent)" : "var(--card)",
+                  color: fmt === "PDF" && canExport ? "var(--accent-ink)" : "var(--ink)",
+                  border: fmt === "PDF" && canExport ? 0 : "1px solid var(--line-4)",
+                  fontWeight: fmt === "PDF" ? 700 : 500,
+                }}
+              >
+                {exporting === fmt.toLowerCase() ? `${fmt}…` : fmt}
+              </button>
+            ))}
+          </div>
+          {exporting && hashPercent !== null ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ fontSize: 11, color: "var(--ink-3)" }}>
+                {t(lang, "verifying-image-hash")} {Math.round(hashPercent)}%
+              </div>
+              <div
+                role="progressbar"
+                aria-valuenow={Math.round(hashPercent)}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                style={{ height: 6, borderRadius: 999, background: "var(--well)", overflow: "hidden" }}
+              >
+                <div style={{ width: `${Math.max(2, hashPercent)}%`, height: "100%", background: "var(--accent)", transition: "width 240ms ease" }} />
+              </div>
+            </div>
+          ) : null}
+          {exported ? (
+            <div
+              role="status"
+              style={{ padding: 12, borderRadius: 12, background: "#0F2C29", border: "1px solid #225E52", fontSize: 12 }}
+            >
+              <b style={{ color: "var(--accent-text)" }}>{t(lang, "exported")}</b>
+              <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "#9FF5DA", overflowWrap: "anywhere", marginTop: 4 }}>
+                {exported.path}
+              </div>
+              <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)", overflowWrap: "anywhere" }}>
+                {exported.bytes} bytes · sha256 {exported.sha256.slice(0, 16)}…
+              </div>
+            </div>
+          ) : null}
+          {exportError ? (
+            <div role="alert" style={{ padding: 12, borderRadius: 12, background: "#2A1218", border: "1px solid #6B2C3E", fontSize: 12, color: "#FF9DA8", lineHeight: 1.7 }}>
+              {exportError}
+            </div>
+          ) : null}
+        </section>
+
+        <article
+          aria-label={t(lang, "report-preview")}
+          style={{
+            flex: "2 1 520px",
+            minWidth: 0,
+            padding: "36px 40px",
+            borderRadius: 10,
+            background: "#F7F9FF",
+            color: "#121A33",
+            display: "flex",
+            flexDirection: "column",
+            gap: 16,
+            boxShadow: "var(--shadow-paper)",
+            animation: "rise .6s ease-out",
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, paddingBottom: 14, borderBottom: "4px solid #121A33" }}>
+            <div>
+              <div style={{ fontSize: 22, fontWeight: 700 }}>{current.title}</div>
+              <div style={{ fontSize: 13, color: "#4A5578" }}>{data ? `${data.id} · ${data.image}` : `${t(lang, "case-3")} — · —`}</div>
+            </div>
+            <span style={{ padding: "6px 14px", borderRadius: 99, background: "#FFE1E5", color: "#9C1530", fontWeight: 700 }}>
+              {data?.score !== null && data ? `${data.score} · ${data.scoreLevel}` : t(lang, "no-results-2")}
+            </span>
+          </div>
+
+          <section>
+            <h3 className="fs-h3">{t(lang, "summary")}</h3>
+            <p style={{ margin: 0, fontSize: 14 }}>
+              {data
+                ? t(lang, "report-summary", {
+                    rules: data.rulesCount ?? "—",
+                    findings: data.findingsCount ?? 0,
+                    matched: data.matched ?? 0,
+                    score: data.score ?? "—",
+                  })
+                : t(lang, "no-open-case-the-preview-is-built-only-from-real")}
+            </p>
+          </section>
+
+          <section style={{ fontSize: 13 }}>
+            <h3 className="fs-h3">{t(lang, "evidence-integrity")}</h3>
+            <div dir="ltr" style={{ fontFamily: "var(--mono)", textAlign: "right" }}>
+              SHA-256: {data?.sha256 ?? "—"}
+            </div>
+            <div dir="ltr" style={{ fontFamily: "var(--mono)", textAlign: "right", marginTop: 4 }}>
+            </div>
+            <div dir="ltr" style={{ fontFamily: "var(--mono)", textAlign: "right", marginTop: 4 }}>
+              Volatility: {data?.engine ?? "—"}
+            </div>
+            <div dir="ltr" style={{ fontFamily: "var(--mono)", textAlign: "right", marginTop: 4 }}>
+              Rules: {data?.rulesCount ?? "—"} · Observations: {data?.findingsCount ?? "—"} · Scored: {data?.matched ?? "—"}
+            </div>
+          </section>
+
+          {tree ? (
+            <section>
+              <h3 className="fs-h3">{t(lang, "process-chain")}</h3>
+              <div
+                dir="ltr"
+                style={{ padding: 12, borderRadius: 8, background: "#E6EBF8", fontFamily: "var(--mono)", fontSize: 13 }}
+              >
+                {data?.procs.length
+                  ? data.procs
+                      .filter((p) => p.depth > 0)
+                      .slice(0, 12)
+                      .map((p) => `${p.name} (${p.pid})`)
+                      .join(" → ")
+                  : "—"}
+              </div>
+            </section>
+          ) : null}
+
+          {mitre ? (
+            <section>
+              <h3 className="fs-h3">{t(lang, "candidate-att-ck-techniques-needs-review")}</h3>
+              {data?.attack.length ? (
+                <ul style={{ margin: 0, paddingInlineStart: 18, fontSize: 13, display: "flex", flexDirection: "column", gap: 8 }}>
+                  {data.attack.map((a) => (
+                    <li key={a.id}>
+                      <span dir="ltr" style={{ fontFamily: "var(--mono)", fontWeight: 700 }}>
+                        {a.id}
+                      </span>{" "}
+                      {a.name} · {a.tactic}
+                      <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 12, color: "#4A5578", textAlign: "right" }}>
+                        {a.evidence.join(" | ")}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p style={{ margin: 0, fontSize: 13, color: "#4A5578" }}>
+                  {t(lang, "no-card-is-shown-without-plugin-evidence")}
+                </p>
+              )}
+            </section>
+          ) : null}
+
+          {ioc ? (
+            <section>
+              <h3 className="fs-h3">{t(lang, "indicators")}</h3>
+              <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 13, textAlign: "right" }}>
+                {data?.net.filter((n) => n.suspicious).map((n) => `${n.foreign}:${n.foreignPort}`).join(" · ") || "—"}
+              </div>
+            </section>
+          ) : null}
+
+          <footer style={{ paddingTop: 12, borderTop: "1px solid #C5CDE3", fontSize: 13, color: "#4A5578" }}>
+            {t(lang, "analyst")}
+            {settings.analyst || (t(lang, "analyst-2"))} · {t(lang, "time-zone")}
+            {settings.timezone}
+          </footer>
+        </article>
+      </div>
+    </div>
+  );
+}

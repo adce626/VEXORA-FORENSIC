@@ -1,0 +1,362 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useStore } from "./store";
+import * as ipc from "../lib/ipc";
+
+type Busy = null | "hash" | "case" | "info" | "scan";
+
+type CaseStore = {
+  image: ipc.ImageMeta | null;
+  sha256: string | null;
+  hashPercent: number;
+  busy: Busy;
+  error: string | null;
+  detail: ipc.CaseDetail | null;
+  cases: ipc.CaseListItem[];
+  engine: ipc.VolProbe | null;
+  engineError: string | null;
+  scan: ipc.ScanProgress | null;
+  verdict: ipc.ImageVerdict | null;
+  verifying: boolean;
+  chooseImage: () => Promise<void>;
+  acceptPath: (path: string) => Promise<void>;
+  acceptBrowserFile: (name: string, size: number) => void;
+  startAnalysis: (plugins: string[]) => Promise<void>;
+  stopScan: () => Promise<void>;
+  openCase: (id: string) => Promise<void>;
+  refreshCases: () => Promise<void>;
+  probeEngine: (configured?: string) => Promise<void>;
+  clearError: () => void;
+};
+
+const Ctx = createContext<CaseStore | null>(null);
+
+export function CaseProvider({ children }: { children: ReactNode }) {
+  const { settings, go } = useStore();
+  const [image, setImage] = useState<ipc.ImageMeta | null>(null);
+  const [sha256, setSha256] = useState<string | null>(null);
+  const [hashPercent, setHashPercent] = useState(0);
+  const [busy, setBusy] = useState<Busy>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [detail, setDetail] = useState<ipc.CaseDetail | null>(null);
+  const [cases, setCases] = useState<ipc.CaseListItem[]>([]);
+  const [engine, setEngine] = useState<ipc.VolProbe | null>(null);
+  const [engineError, setEngineError] = useState<string | null>(null);
+  const [scan, setScan] = useState<ipc.ScanProgress | null>(null);
+  const [verdict, setVerdict] = useState<ipc.ImageVerdict | null>(null);
+  const [verifying, setVerifying] = useState(false);
+  const verdictCase = useRef<string | null>(null);
+  const hiddenInput = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!ipc.isDesktop()) return;
+    let unlisten: ipc.UnlistenFn | null = null;
+    let cancelled = false;
+    ipc
+      .onHashProgress((p) => setHashPercent(p.percent))
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlisten = fn;
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!ipc.isDesktop()) return;
+    let unlisten: ipc.UnlistenFn | null = null;
+    let cancelled = false;
+    ipc
+      .onScanProgress((p) => {
+        const finished = p.state !== "running" && p.done >= p.total;
+        setScan(finished ? null : p);
+      })
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlisten = fn;
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  const refreshCases = useCallback(async () => {
+    if (!ipc.isDesktop()) return;
+    try {
+      setCases(await ipc.listCases());
+    } catch (e) {
+      setError(String(e));
+    }
+  }, []);
+
+  const probeEngine = useCallback(
+    async (configured?: string) => {
+      if (!ipc.isDesktop()) {
+        setEngineError("كشف المحرك يعمل داخل تطبيق سطح المكتب فقط.");
+        return;
+      }
+      setEngineError(null);
+      try {
+        const probe = await ipc.probeVol(configured ?? settings.volPath);
+        setEngine(probe);
+      } catch (e) {
+        setEngine(null);
+        setEngineError(String(e));
+      }
+    },
+    [settings.volPath],
+  );
+
+  useEffect(() => {
+    void refreshCases();
+    void probeEngine();
+    // Engine probing only needs to happen on start-up with the saved path.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const hashPath = useCallback(async (path: string) => {
+    setBusy("hash");
+    setError(null);
+    setSha256(null);
+    setHashPercent(0);
+    try {
+      const digest = await ipc.hashImage(path);
+      setSha256(digest);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(null);
+    }
+  }, []);
+
+  const acceptPath = useCallback(
+    async (path: string) => {
+      if (!ipc.isDesktop()) return;
+      setError(null);
+      setSha256(null);
+      try {
+        const meta = await ipc.imageMeta(path);
+        setImage(meta);
+        await hashPath(meta.path);
+      } catch (e) {
+        setError(String(e));
+        setBusy(null);
+      }
+    },
+    [hashPath],
+  );
+
+  const chooseImage = useCallback(async () => {
+    if (!ipc.isDesktop()) {
+      hiddenInput.current?.click();
+      return;
+    }
+    setError(null);
+    try {
+      const picked = await ipc.pickImage();
+      if (picked) {
+        setImage(picked);
+        await hashPath(picked.path);
+      }
+    } catch (e) {
+      setError(String(e));
+    }
+  }, [hashPath]);
+
+  const acceptBrowserFile = useCallback((name: string, size: number) => {
+    setImage({ path: "", name, size });
+    setSha256(null);
+    setBusy(null);
+    setError("حساب البصمة وتشغيل المحرك يعملان داخل تطبيق سطح المكتب فقط.");
+  }, []);
+
+  const startAnalysis = useCallback(
+    async (plugins: string[]) => {
+      if (!image || !sha256) return;
+      if (!ipc.isDesktop()) {
+        setError("شغّل التحليل من تطبيق سطح المكتب.");
+        return;
+      }
+      setError(null);
+      try {
+        setVerdict(null);
+        setBusy("case");
+        const record = await ipc.createCase({
+          imagePath: image.path,
+          sha256,
+          caseDir: settings.caseDir,
+          analyst: settings.analyst,
+          volVersion: engine?.version ?? null,
+        });
+        setDetail({
+          record,
+          info: [],
+          runs: [],
+          procs: [],
+          net: [],
+          timeline: [],
+          mem: [],
+          findings: [],
+          assessment: null,
+          contradictions: [],
+        });
+
+        setBusy("scan");
+        const updated = await ipc.runScan({
+          caseId: record.id,
+          plugins,
+          volPath: settings.volPath,
+          symbolsPath: settings.symbolsPath,
+          offline: settings.offline,
+          parallelism: settings.parallelism,
+          timeoutSecs: settings.scanTimeoutMin * 60,
+        });
+        setDetail(updated);
+        await refreshCases();
+        go("analysis");
+      } catch (e) {
+        setError(String(e));
+        await refreshCases();
+      } finally {
+        setScan(null);
+        setBusy(null);
+      }
+    },
+    [image, sha256, settings, engine, refreshCases, go],
+  );
+
+  const stopScan = useCallback(async () => {
+    if (!ipc.isDesktop()) return;
+    try {
+      await ipc.stopScan();
+    } catch (e) {
+      setError(String(e));
+    }
+  }, []);
+
+  /** Re-hashes the opened case image; runs beside navigation, never blocking it. */
+  const verifyOpenedCase = useCallback(
+    async (id: string) => {
+      verdictCase.current = id;
+      setVerdict(null);
+      if (!ipc.isDesktop() || !settings.reverify) {
+        setVerifying(false);
+        return;
+      }
+      setVerifying(true);
+      try {
+        const found = await ipc.verifyCaseImage(id);
+        // A slower verdict for a previously opened case must not land here.
+        if (verdictCase.current === id) setVerdict(found);
+      } catch (e) {
+        if (verdictCase.current === id) setError(String(e));
+      } finally {
+        if (verdictCase.current === id) setVerifying(false);
+      }
+    },
+    [settings.reverify],
+  );
+
+  const openCase = useCallback(
+    async (id: string) => {
+      if (!ipc.isDesktop()) return;
+      setError(null);
+      try {
+        const found = await ipc.getCase(id);
+        setDetail(found);
+        setImage({ path: found.record.imagePath, name: found.record.imageName, size: found.record.imageSize });
+        setSha256(found.record.sha256);
+        void verifyOpenedCase(found.record.id);
+        go("analysis");
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [go, verifyOpenedCase],
+  );
+
+  const value = useMemo<CaseStore>(
+    () => ({
+      image,
+      sha256,
+      hashPercent,
+      busy,
+      error,
+      detail,
+      cases,
+      engine,
+      engineError,
+      scan,
+      verdict,
+      verifying,
+      chooseImage,
+      acceptPath,
+      acceptBrowserFile,
+      startAnalysis,
+      stopScan,
+      openCase,
+      refreshCases,
+      probeEngine,
+      clearError: () => setError(null),
+    }),
+    [
+      image,
+      sha256,
+      hashPercent,
+      busy,
+      error,
+      detail,
+      cases,
+      engine,
+      engineError,
+      scan,
+      verdict,
+      verifying,
+      chooseImage,
+      acceptPath,
+      acceptBrowserFile,
+      startAnalysis,
+      stopScan,
+      openCase,
+      refreshCases,
+      probeEngine,
+      verifyOpenedCase,
+    ],
+  );
+
+  return (
+    <Ctx.Provider value={value}>
+      <input
+        ref={hiddenInput}
+        type="file"
+        accept=".raw,.mem,.dmp,.vmem,.lime,.bin"
+        style={{ position: "absolute", width: 1, height: 1, opacity: 0 }}
+        onChange={(e) => {
+          const f = e.currentTarget.files?.[0];
+          if (f) acceptBrowserFile(f.name, f.size);
+          e.currentTarget.value = "";
+        }}
+      />
+      {children}
+    </Ctx.Provider>
+  );
+}
+
+export function useCases(): CaseStore {
+  const ctx = useContext(Ctx);
+  if (!ctx) throw new Error("useCases outside CaseProvider");
+  return ctx;
+}

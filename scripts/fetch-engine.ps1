@@ -1,0 +1,184 @@
+# Builds the engine folder that ships inside the app: a private Python 3.12
+# (embeddable, no system install needed) plus Volatility 3 and its wheels.
+# Run it before `npm run tauri build`; the result is git-ignored.
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-engine.ps1
+#
+# The build refuses to continue if the Python archive or any wheel does not
+# match its pinned SHA-256, and it writes a per-file manifest that the app
+# verifies at startup.
+param(
+    [string]$PyVersion = "3.12.10",
+    [string]$Out = (Join-Path $PSScriptRoot "..\engine"),
+    [switch]$RebuildManifest
+)
+
+$ErrorActionPreference = "Stop"
+$Out = [System.IO.Path]::GetFullPath($Out)
+$requirements = Join-Path $PSScriptRoot "engine-requirements.txt"
+$manifest = Join-Path $Out "manifest.json"
+
+# SHA-256 of the official embeddable archive per Python version. A version
+# without a pin is rejected instead of being downloaded unverified.
+$EmbeddedHashes = @{
+    "3.12.10" = "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
+}
+
+function Get-Sha256([string]$Path) {
+    (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLower()
+}
+
+# Everything shipped under engine/ except the manifest, byte-compiled caches
+# and pip metadata churn, so the digest describes stable engine code only.
+function Get-ManifestFiles([string]$Root) {
+    Get-ChildItem -LiteralPath $Root -Recurse -File -Force |
+        Where-Object {
+            $rel = $_.FullName.Substring($Root.Length + 1)
+            $rel -ne "manifest.json" -and
+            $rel -notmatch '(^|\\)__pycache__(\\|$)' -and
+            $rel -notlike "*.pyc"
+        } |
+        Sort-Object FullName |
+        ForEach-Object {
+            [pscustomobject]@{
+                path   = $_.FullName.Substring($Root.Length + 1).Replace('\', '/')
+                sha256 = (Get-Sha256 $_.FullName)
+                size   = $_.Length
+            }
+        }
+}
+
+function Write-EngineManifest([string]$Root) {
+    $files = @(Get-ManifestFiles $Root)
+    $lines = ($files | ForEach-Object { "$($_.path):$($_.sha256)" }) -join "`n"
+    $tmp = Join-Path $env:TEMP "engine-hash-lines.txt"
+    $lines | Set-Content -Path $tmp -Encoding ascii -NoNewline
+    $aggregate = Get-Sha256 $tmp
+    Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+
+    $py = Join-Path $Root "python\python.exe"
+    $packages = if (Test-Path $py) { (& $py -m pip freeze) -join "`n" } else { "" }
+    $pyVersion = if (Test-Path $py) { (& $py --version) } else { "" }
+
+    [ordered]@{
+        manifest_version = 2
+        python_version   = $pyVersion
+        packages         = $packages
+        engine_sha256    = $aggregate
+        files            = $files
+        created_utc      = (Get-Date).ToUniversalTime().ToString("o")
+    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifest -Encoding utf8
+
+    Write-Host ("manifest: {0} files, aggregate {1}" -f $files.Count, $aggregate)
+    return $aggregate
+}
+
+# Fails when a listed file is absent, changed, or when an unlisted file was
+# added. This is the same comparison the app performs at runtime.
+function Test-EngineManifest([string]$Root) {
+    if (-not (Test-Path $manifest)) { throw "manifest missing: $manifest" }
+    $stored = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+    if (-not $stored.files) { throw "manifest has no file list: $manifest" }
+
+    $onDisk = @{}
+    foreach ($f in @(Get-ManifestFiles $Root)) { $onDisk[$f.path] = $f.sha256 }
+
+    $problems = @()
+    foreach ($f in $stored.files) {
+        if (-not $onDisk.ContainsKey($f.path)) {
+            $problems += "missing:$($f.path)"
+        } elseif ($onDisk[$f.path] -ne $f.sha256) {
+            $problems += "modified:$($f.path)"
+        }
+        $onDisk.Remove($f.path) | Out-Null
+    }
+    foreach ($extra in @($onDisk.Keys)) { $problems += "added:$extra" }
+
+    if ($problems.Count -gt 0) {
+        throw "engine manifest mismatch: $($problems -join ', ')"
+    }
+    return $stored.engine_sha256
+}
+
+if ($RebuildManifest) {
+    if (-not (Test-Path (Join-Path $Out "python\python.exe"))) { throw "no engine at $Out" }
+    $hash = Write-EngineManifest $Out
+    Test-EngineManifest $Out | Out-Null
+    Write-Host "manifest rebuilt and verified: $hash"
+    exit 0
+}
+
+if (Test-Path (Join-Path $Out "python\python.exe")) {
+    Write-Host "engine already present: $Out"
+    Write-Host "run with -RebuildManifest to refresh manifest.json after a change"
+    exit 0
+}
+
+if (-not $EmbeddedHashes.ContainsKey($PyVersion)) {
+    throw "no pinned SHA-256 for Python $PyVersion; add it to EmbeddedHashes deliberately"
+}
+$expected = $EmbeddedHashes[$PyVersion]
+$zip = Join-Path $env:TEMP "python-$PyVersion-embed-amd64.zip"
+$url = "https://www.python.org/ftp/python/$PyVersion/python-$PyVersion-embed-amd64.zip"
+
+Write-Host "downloading $url"
+Invoke-WebRequest -Uri $url -OutFile $zip
+$actual = Get-Sha256 $zip
+if ($actual -ne $expected) {
+    Remove-Item $zip -Force -ErrorAction SilentlyContinue
+    throw "python zip hash mismatch: got $actual, expected $expected. Refusing to extract."
+}
+Write-Host "python zip sha256 verified: $actual"
+
+New-Item -ItemType Directory -Force -Path (Join-Path $Out "python") | Out-Null
+Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $Out "python") -Force
+Remove-Item $zip -Force
+
+# The embeddable build ignores site-packages unless the ._pth file says so.
+$pth = Join-Path $Out "python\python$($PyVersion.Split('.')[0])$($PyVersion.Split('.')[1])._pth"
+@("python312.zip", ".", "Lib\site-packages", "", "import site") | Set-Content -Path $pth -Encoding ascii
+
+$py = Join-Path $Out "python\python.exe"
+$site = Join-Path $Out "python\Lib\site-packages"
+
+# The engine must never import from the analyst's user site-packages.
+$env:PYTHONNOUSERSITE = "1"
+
+if (-not (Test-Path (Join-Path $site "pip"))) {
+    # ensurepip is stripped from the embeddable build: bootstrap pip with get-pip.
+    $get = Join-Path $env:TEMP "get-pip.py"
+    Invoke-WebRequest -Uri "https://bootstrap.pypa.io/get-pip.py" -OutFile $get
+    & $py $get --no-warn-script-location
+    Remove-Item $get -Force
+}
+
+# Every wheel is pinned with its SHA-256 in engine-requirements.txt; a changed
+# or substituted wheel aborts the install instead of shipping silently.
+& $py -m pip install --target $site --upgrade --only-binary :all: `
+    --no-warn-script-location --require-hashes -r $requirements
+if ($LASTEXITCODE -ne 0) { throw "pip install failed with exit code $LASTEXITCODE" }
+
+# Verify the dependency set is consistent (no missing/conflicting requirements).
+& $py -m pip check
+if ($LASTEXITCODE -ne 0) { throw "pip check failed with exit code $LASTEXITCODE" }
+
+@'
+"""Launcher for the bundled Volatility 3 engine (equivalent to the `vol` console script)."""
+import sys
+
+from volatility3.cli import main
+
+if __name__ == "__main__":
+    sys.argv[0] = "vol"
+    main()
+'@ | Set-Content -Path (Join-Path $Out "vol.py") -Encoding utf8
+
+$hash = Write-EngineManifest $Out
+Test-EngineManifest $Out | Out-Null
+
+# Capture the banner into a variable: piping into Select-Object -First 1 would
+# close the pipe early and make $LASTEXITCODE report a false failure (-1).
+$banner = & $py (Join-Path $Out "vol.py") -q -h
+if ($LASTEXITCODE -ne 0) { throw "the built engine did not start (exit $LASTEXITCODE)" }
+Write-Host ($banner | Select-Object -First 1)
+Write-Host "engine ready: $Out (aggregate sha256 $hash)"

@@ -1,0 +1,16 @@
+# Fully pinned wheel set for the bundled Volatility engine.
+# Installed with: pip install --require-hashes -r scripts/engine-requirements.txt
+# A wheel whose SHA-256 differs from these values aborts the install.
+#
+# Update deliberately: bump the version, run `pip download --only-binary :all:
+# --no-deps` for it, and replace the hash. Never drop --require-hashes.
+volatility3==2.28.2 \
+    --hash=sha256:0461d6dd71b9ddbaf70c96e079c06efdf174ac65383b3dcf10dd165181fbd3c3
+pefile==2024.8.26 \
+    --hash=sha256:76f8b485dcd3b1bb8166f1128d395fa3d87af26360c2358fb75b80019b957c6f
+pycryptodome==4.7.0 \
+    --hash=sha256:6e724e75e16c2cfbeec19bd065d0d9bdc8d7f25b14ed016b9e1abc988ed96d58
+yara-x==1.25.0 \
+    --hash=sha256:22c581e935b1114ad0c55f6dc2f5e4e57ea3afa549f54c47151509fee17dfb1c
+capstone==5.0.6 \
+    --hash=sha256:761c3deae00b22ac697081cdae1383bb90659dd0d79387a09cf5bdbb22b17064

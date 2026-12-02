@@ -1,0 +1,30 @@
+[package]
+name = "forensic-studio"
+version = "2.0.1"
+description = "VEXORA — FORENSIC INTELLIGENCE STUDIO: Windows memory forensics on Volatility 3"
+authors = ["VEXORA"]
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "forensic_studio_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+embed-resource = "3"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
