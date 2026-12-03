@@ -1530,7 +1530,7 @@ pub fn export(
     mut on_progress: impl FnMut(u64, u64),
 ) -> Result<ExportResult, String> {
     let format = req.format.to_ascii_lowercase();
-    if !matches!(format.as_str(), "json" | "docx" | "pdf") {
+    if !matches!(format.as_str(), "json" | "docx" | "pdf" | "stix" | "misp") {
         return Err(format!("صيغة تقرير غير مدعومة: {}", req.format));
     }
     let data = collect(conn, req, &mut on_progress)?;
@@ -1624,6 +1624,18 @@ pub fn export(
         "docx" => {
             let bytes = docx_package(&data);
             std::fs::write(&path, &bytes).map_err(|e| format!("تعذر كتابة DOCX: {e}"))?;
+        }
+        "stix" => {
+            let payload = stix_bundle(&data);
+            let text = serde_json::to_string_pretty(&payload)
+                .map_err(|e| format!("تعذر توليد STIX: {e}"))?;
+            std::fs::write(&path, text.as_bytes()).map_err(|e| format!("تعذر كتابة STIX: {e}"))?;
+        }
+        "misp" => {
+            let payload = misp_event(&data);
+            let text = serde_json::to_string_pretty(&payload)
+                .map_err(|e| format!("تعذر توليد MISP: {e}"))?;
+            std::fs::write(&path, text.as_bytes()).map_err(|e| format!("تعذر كتابة MISP: {e}"))?;
         }
         _ => {
             let engines = printing_engines();
@@ -1770,6 +1782,282 @@ pub fn export(
         bytes,
         sha256,
         format,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// STIX 2.1 bundle + MISP event export
+// ---------------------------------------------------------------------------
+
+fn new_uuid() -> String {
+    // STIX/MISP ids are UUID-based; generate a v4 from getrandom (no uuid crate dep).
+    let mut b = [0u8; 16];
+    let _ = getrandom::getrandom(&mut b);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13],
+        b[14], b[15]
+    )
+}
+
+fn stix_id(kind: &str) -> String {
+    format!("{kind}--{}", new_uuid())
+}
+
+fn stix_bundle(data: &ReportData) -> serde_json::Value {
+    let now = data.exported_utc.clone();
+    let case = &data.case;
+    let mut objects: Vec<serde_json::Value> = Vec::new();
+
+    // 1. Identity (analyst)
+    let identity_id = stix_id("identity");
+    objects.push(serde_json::json!({
+        "type": "identity",
+        "spec_version": "2.1",
+        "id": identity_id,
+        "created": now,
+        "modified": now,
+        "name": case.analyst,
+        "identity_class": "individual"
+    }));
+
+    // 2. Observed processes (process SCO)
+    for p in data.procs.iter().take(500) {
+        let mut obj = serde_json::json!({
+            "type": "process",
+            "spec_version": "2.1",
+            "id": stix_id("process"),
+            "created": now,
+            "modified": now,
+            "pid": p.pid,
+            "name": p.name,
+            "command_line": p.cmd.clone().unwrap_or_default(),
+            "created_time": p.created_utc,
+        });
+        if let Some(path) = &p.path {
+            if !path.is_empty() {
+                obj["current_working_directory"] = serde_json::json!(path);
+            }
+        }
+        objects.push(obj);
+    }
+
+    // 3. Network connections (network-traffic SCO + ipv4-addr)
+    for n in data.net.iter().take(500) {
+        let src_id = stix_id("ipv4-addr");
+        let dst_id = stix_id("ipv4-addr");
+        objects.push(serde_json::json!({
+            "type": "ipv4-addr",
+            "spec_version": "2.1",
+            "id": src_id,
+            "value": n.local_addr
+        }));
+        objects.push(serde_json::json!({
+            "type": "ipv4-addr",
+            "spec_version": "2.1",
+            "id": dst_id,
+            "value": n.foreign_addr
+        }));
+        objects.push(serde_json::json!({
+            "type": "network-traffic",
+            "spec_version": "2.1",
+            "id": stix_id("network-traffic"),
+            "src_ref": src_id,
+            "dst_ref": dst_id,
+            "src_port": n.local_port,
+            "dst_port": n.foreign_port,
+            "protocols": [n.proto.to_lowercase()],
+        }));
+    }
+
+    // 4. Extracted files (file SCO)
+    for f in data.files.iter().take(500) {
+        objects.push(serde_json::json!({
+            "type": "file",
+            "spec_version": "2.1",
+            "id": stix_id("file"),
+            "name": f.name,
+            "size": f.size,
+            "hashes": { "SHA-256": f.sha256 }
+        }));
+    }
+
+    // 5. Indicators (findings)
+    for finding in data.findings.iter().take(500) {
+        let pattern = if finding.pid > 0 {
+            format!(
+                "[process:pid = {} AND process:command_line = '{}']",
+                finding.pid,
+                finding.evidence.replace('\\', "\\\\").replace('\'', "\\'")
+            )
+        } else {
+            format!(
+                "[process:command_line = '{}']",
+                finding.evidence.replace('\\', "\\\\").replace('\'', "\\'")
+            )
+        };
+        objects.push(serde_json::json!({
+            "type": "indicator",
+            "spec_version": "2.1",
+            "id": stix_id("indicator"),
+            "created": now,
+            "modified": now,
+            "name": finding.rule_id,
+            "description": finding.evidence,
+            "pattern": pattern,
+            "pattern_type": "stix",
+            "valid_from": now,
+            "indicator_types": ["malicious-activity"],
+            "created_by_ref": identity_id
+        }));
+    }
+
+    // 6. Attack patterns (ATT&CK)
+    for a in &data.attack {
+        objects.push(serde_json::json!({
+            "type": "attack-pattern",
+            "spec_version": "2.1",
+            "id": stix_id("attack-pattern"),
+            "created": now,
+            "modified": now,
+            "name": a.name,
+            "description": a.tactic,
+            "external_references": [{
+                "source_name": "mitre-attack",
+                "external_id": a.id
+            }]
+        }));
+    }
+
+    // 7. Report grouping everything
+    let object_refs: Vec<String> = objects
+        .iter()
+        .map(|o| o["id"].as_str().unwrap_or("").to_string())
+        .collect();
+    objects.push(serde_json::json!({
+        "type": "report",
+        "spec_version": "2.1",
+        "id": stix_id("report"),
+        "created": now,
+        "modified": now,
+        "name": format!("VEXORA case {}", case.id),
+        "description": format!("Memory forensics report — image {} ({} bytes)", case.image_name, case.image_size),
+        "published": now,
+        "object_refs": object_refs,
+        "created_by_ref": identity_id,
+        "report_types": ["threat-report"]
+    }));
+
+    serde_json::json!({
+        "type": "bundle",
+        "id": format!("bundle--{}", new_uuid()),
+        "objects": objects
+    })
+}
+
+fn misp_event(data: &ReportData) -> serde_json::Value {
+    let case = &data.case;
+    let mut attributes: Vec<serde_json::Value> = Vec::new();
+    // Processes
+    for p in data.procs.iter().take(500) {
+        attributes.push(serde_json::json!({
+            "type": "process",
+            "category": "Artifacts dropped",
+            "value": format!("{} (PID {})", p.name, p.pid),
+            "comment": p.cmd.clone().unwrap_or_default(),
+            "to_ids": false
+        }));
+    }
+    // Network
+    for n in data.net.iter().take(500) {
+        attributes.push(serde_json::json!({
+            "type": "ip-dst",
+            "category": "Network activity",
+            "value": n.foreign_addr,
+            "comment": format!("{}:{} -> {}:{} ({})", n.local_addr, n.local_port, n.foreign_addr, n.foreign_port, n.proto),
+            "to_ids": true
+        }));
+    }
+    // Files
+    for f in data.files.iter().take(500) {
+        attributes.push(serde_json::json!({
+            "type": "sha256",
+            "category": "Artifacts dropped",
+            "value": f.sha256,
+            "comment": format!("{} ({} bytes)", f.name, f.size),
+            "to_ids": true
+        }));
+    }
+    // Findings as text attributes
+    for finding in data.findings.iter().take(500) {
+        attributes.push(serde_json::json!({
+            "type": "text",
+            "category": "Internal reference",
+            "value": format!("{}: {}", finding.rule_id, finding.evidence),
+            "comment": format!("PID {} · {}", finding.pid, finding.tone),
+            "to_ids": false
+        }));
+    }
+    // YARA matches
+    for m in data.yara.iter().take(500) {
+        attributes.push(serde_json::json!({
+            "type": "yara",
+            "category": "Artifacts dropped",
+            "value": m.rule.clone(),
+            "comment": format!("{} · offset {} · PID {}", m.target.clone().unwrap_or_default(), m.offset.clone().unwrap_or_default(), m.pid.map(|p| p.to_string()).unwrap_or_default()),
+            "to_ids": false
+        }));
+    }
+    // EVTX events
+    for e in data.events.iter().take(500) {
+        attributes.push(serde_json::json!({
+            "type": "text",
+            "category": "External analysis",
+            "value": format!("{} #{} · {}", e.provider, e.event_id, e.utc),
+            "comment": format!("process: {} · {}", e.process.clone().unwrap_or_else(|| "—".into()), verdict_ar(&e.verdict)),
+            "to_ids": false
+        }));
+    }
+
+    // Galaxies (ATT&CK)
+    let mut galaxies: Vec<serde_json::Value> = Vec::new();
+    if !data.attack.is_empty() {
+        let mut galaxy_values: Vec<serde_json::Value> = Vec::new();
+        for a in &data.attack {
+            galaxy_values.push(serde_json::json!({
+                "value": a.id,
+                "description": format!("{} — {}", a.name, a.tactic)
+            }));
+        }
+        galaxies.push(serde_json::json!({
+            "name": "mitre-attack-pattern",
+            "type": "mitre-attack-pattern",
+            "description": "ATT&CK techniques candidate from VEXORA findings",
+            "version": 1,
+            "values": galaxy_values
+        }));
+    }
+
+    serde_json::json!({
+        "Event": {
+            "uuid": new_uuid(),
+            "info": format!("VEXORA memory forensics — {}", case.id),
+            "date": data.exported_utc.get(..10).unwrap_or(&data.exported_utc),
+            "threat_level_id": 2,
+            "analysis": 0,
+            "distribution": 0,
+            "published": false,
+            "Org": { "name": "VEXORA" },
+            "Orgc": { "name": case.analyst },
+            "Attribute": attributes,
+            "Galaxy": galaxies,
+            "Tag": [
+                { "name": "vexora:case-id" },
+                { "name": format!("vexora:image-sha256:{}", case.sha256) }
+            ]
+        }
     })
 }
 
