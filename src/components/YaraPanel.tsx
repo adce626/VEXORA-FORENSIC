@@ -23,6 +23,13 @@ const MATCH_VIEWPORT = 420;
 /** Rows fetched when the analyst asks for the saved matches (lazy, on demand). */
 const STORED_PAGE = 2000;
 
+/// Badge colour and label per confidence grade, shared by the merged list.
+const CONFIDENCE: Record<string, { color: string; key: string }> = {
+  high: { color: "#3EF0C0", key: "confidence-high" },
+  medium: { color: "#FFB547", key: "confidence-medium" },
+  low: { color: "#B7C3E0", key: "confidence-low" },
+};
+
 type MatchRowProps = { rows: ipc.YaraMatchRow[] };
 
 function StoredMatchRow({ index, style, rows, ariaAttributes }: RowComponentProps<MatchRowProps>) {
@@ -79,6 +86,7 @@ export function YaraPanel() {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [merged, setMerged] = useState<ipc.YaraMerged | null>(null);
 
   useEffect(() => {
     void refreshCases();
@@ -124,6 +132,24 @@ export function YaraPanel() {
     setStoredLoaded(0);
     void loadStored(1);
   }, [loadStored]);
+
+  // One row per rule, graded by how many scanners agree, so 15k rows become a
+  // handful of decisions instead of a wall of matches.
+  const loadMerged = useCallback(async () => {
+    if (!caseId || !ipc.isDesktop()) {
+      setMerged(null);
+      return;
+    }
+    try {
+      setMerged(await ipc.yaraMerged(caseId));
+    } catch {
+      setMerged(null);
+    }
+  }, [caseId]);
+
+  useEffect(() => {
+    void loadMerged();
+  }, [loadMerged]);
 
   const checkStatus = useCallback(async () => {
     if (!ipc.isDesktop()) {
@@ -192,6 +218,7 @@ export function YaraPanel() {
       });
       setResult(scan);
       void loadStored(STORED_PAGE);
+      void loadMerged();
     } catch (e) {
       setError(String(e));
     } finally {
@@ -344,6 +371,35 @@ export function YaraPanel() {
         </div>
       ) : null}
       {error ? <div style={{ color: "#FF9DA8", fontSize: 12 }}>{error}</div> : null}
+
+      {merged && merged.rules.length > 0 ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: "10px 12px", borderRadius: 12, background: "var(--well)", border: "1px solid var(--line-2)" }}>
+          <div style={{ fontSize: 12, color: "var(--ink-2)", fontWeight: 600 }}>
+            {t(lang, "yara-merged")} · {merged.rules.length} · {t(lang, "matches")}: {merged.total}
+          </div>
+          {merged.rules.slice(0, 12).map((rule) => (
+            <div key={rule.rule} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "baseline", fontSize: 11.5 }}>
+              <span
+                style={{
+                  padding: "2px 8px",
+                  borderRadius: 99,
+                  background: "#1A2443",
+                  color: CONFIDENCE[rule.confidence]?.color ?? "var(--ink-2)",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {t(lang, CONFIDENCE[rule.confidence]?.key ?? "confidence-low")}
+              </span>
+              <span dir="ltr" style={{ fontFamily: "var(--mono)", color: "var(--accent-text)" }}>{rule.rule}</span>
+              <span style={{ color: "var(--ink-3)" }}>
+                {t(lang, "merged-in-plugins", { n: rule.plugins.length })} · {t(lang, "merged-in-processes", { n: rule.processes })} · {rule.matches}
+              </span>
+              <span style={{ color: "var(--ink-4)" }}>{rule.reason}</span>
+            </div>
+          ))}
+          <div style={{ fontSize: 11, color: "var(--ink-4)" }}>{merged.note}</div>
+        </div>
+      ) : null}
 
       {result === null && stored && stored.total > 0 ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>

@@ -1,9 +1,10 @@
-import { pick, t } from "../i18n";
-import { useState } from "react";
+import { duration, pick, t } from "../i18n";
+import { useEffect, useState } from "react";
 import { useStore } from "../state/store";
 import { CATS, PLUGINS, PROFILES, type PluginCat, type ProfileId } from "../data/plugins";
 import { isEnabled, pluginsFor, togglePlugin, useProfileOverrides } from "../data/profileStore";
 import { YaraPanel } from "../components/YaraPanel";
+import * as ipc from "../lib/ipc";
 
 export function PluginsPage() {
   const { lang } = useStore();
@@ -11,7 +12,33 @@ export function PluginsPage() {
   const [profile, setProfile] = useState<ProfileId>("malware");
   const overrides = useProfileOverrides();
 
-  const activeCount = pluginsFor(profile, overrides).length;
+  const active = pluginsFor(profile, overrides);
+  const activeCount = active.length;
+  const activeKey = active.join("|");
+  const [estimate, setEstimate] = useState<ipc.ScanEstimate | null>(null);
+
+  // The estimate is measured, not guessed: it comes from finished runs of the
+  // same plugins on this machine, and the page says how many it leans on.
+  useEffect(() => {
+    if (!ipc.isDesktop() || activeCount === 0) {
+      setEstimate(null);
+      return;
+    }
+    let cancelled = false;
+    ipc
+      .scanEstimate(activeKey.split("|"))
+      .then((value) => {
+        if (!cancelled) setEstimate(value);
+      })
+      .catch(() => {
+        if (!cancelled) setEstimate(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeKey, activeCount]);
+
+  const timingFor = (id: string) => estimate?.perPlugin.find((p) => p.plugin === id) ?? null;
   const shown = PLUGINS.filter((p) => cat === "all" || p.cat === cat);
   const catMeta = (id: PluginCat) => CATS.find((c) => c.id === id) ?? CATS[0];
 
@@ -39,6 +66,24 @@ export function PluginsPage() {
           <b style={{ marginInlineStart: 8 }}>{activeCount}</b>
         </span>
       </header>
+
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", fontSize: 12, color: "var(--ink-3)" }}>
+        {estimate && estimate.perPlugin.length > 0 ? (
+          <span>
+            {t(lang, "estimated-duration")}: <b style={{ color: "var(--accent-text)" }}>{duration(lang, estimate.totalSecs)}</b> ·{" "}
+            {t(lang, "from-earlier-runs", { runs: estimate.samples })}
+            {estimate.unknown.length > 0 ? ` · ${estimate.unknown.length} ${t(lang, "no-timing-yet")}` : ""}
+          </span>
+        ) : (
+          <span>{t(lang, "no-timing-yet")}</span>
+        )}
+        <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }} title={t(lang, "symbols-note")}>
+          <span style={{ padding: "2px 8px", borderRadius: 99, background: "var(--warn-bg)", color: "var(--amber-2)" }}>
+            {t(lang, "needs-symbols")}
+          </span>
+          {PLUGINS.filter((p) => p.symbols).length}/{PLUGINS.length}
+        </span>
+      </div>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
         <span style={{ fontSize: 13, color: "var(--ink-3)" }}>{t(lang, "profile")}</span>
@@ -113,6 +158,14 @@ export function PluginsPage() {
                   <span style={{ fontSize: 12, padding: "3px 10px", borderRadius: 99, background: "#1A2443", color: meta.tint }}>
                     {pick(lang, meta)}
                   </span>
+                  {p.symbols ? (
+                    <span
+                      title={t(lang, "symbols-note")}
+                      style={{ fontSize: 12, padding: "3px 10px", borderRadius: 99, background: "#211A0D", color: "var(--amber-2)" }}
+                    >
+                      {t(lang, "needs-symbols")}
+                    </span>
+                  ) : null}
                   {p.heavy ? (
                     <span style={{ fontSize: 12, padding: "3px 10px", borderRadius: 99, background: "var(--warn-bg)", color: "var(--amber-2)" }}>
                       {t(lang, "heavy")}
@@ -125,6 +178,9 @@ export function PluginsPage() {
                 {p.id}
               </div>
               <div style={{ fontSize: 14, color: "#BDC8E5", flexGrow: 1 }}>{pick(lang, p)}</div>
+              <div style={{ fontSize: 11, color: "var(--ink-4)" }}>
+                {timingFor(p.id) ? `~${duration(lang, timingFor(p.id)!.secs)}` : t(lang, "no-timing-yet")}
+              </div>
               <button
                 type="button"
                 aria-pressed={on}

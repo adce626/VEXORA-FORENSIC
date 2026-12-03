@@ -6,6 +6,21 @@ export type Lang = "ar" | "en";
 type Entry = { ar: string; en: string };
 
 export const messages: Record<string, Entry> = {
+  "needs-symbols": { ar: "يحتاج رموز", en: "Needs symbols" },
+  "symbols-note": {
+    ar: "الإضافات الموسومة تقرأ بنى نواة الصورة، فلا تُرجع صفوفاً قبل توفّر رموزها (PDB). نزّلها مرة من صفحة التحليل وتبقى صالحة للعمل بلا إنترنت.",
+    en: "Badged plugins read the image's kernel structures and return nothing until its symbols (PDB) are available. Download them once from the analysis page; they keep working offline.",
+  },
+  "estimated-duration": { ar: "التقدير", en: "Estimate" },
+  "from-earlier-runs": { ar: "من {runs} تشغيلات سابقة", en: "from {runs} earlier runs" },
+  "no-timing-yet": { ar: "بلا قياس سابق", en: "not measured yet" },
+  "rerun-failed": { ar: "أعد تشغيل الفاشل", en: "Re-run failed" },
+  "yara-merged": { ar: "دمج المطابقات بالثقة", en: "Merged matches by confidence" },
+  "confidence-high": { ar: "ثقة عالية", en: "High confidence" },
+  "confidence-medium": { ar: "ثقة متوسطة", en: "Medium confidence" },
+  "confidence-low": { ar: "ثقة منخفضة", en: "Low confidence" },
+  "merged-in-plugins": { ar: "{n} إضافة", en: "{n} plugins" },
+  "merged-in-processes": { ar: "{n} عملية", en: "{n} processes" },
   "accent-colour": { ar: "لون الهوية", en: "Accent colour" },
   "active-rules": { ar: "قاعدة مفعّلة", en: "active rules" },
   "add-note": { ar: "إضافة ملاحظة", en: "Add note" },
@@ -389,4 +404,14 @@ export function t(lang: Lang, key: string, vars?: Record<string, string | number
 /** Picks the active side of data tables that still carry both languages. */
 export function pick(lang: Lang, entry: { ar: string; en: string }): string {
   return lang === "ar" ? entry.ar : entry.en;
+}
+
+/** Compact duration for estimates: "45 ث", "3.2 د", "1.4 س". */
+export function duration(lang: Lang, secs: number): string {
+  const ar = lang === "ar";
+  if (!Number.isFinite(secs) || secs <= 0) return "—";
+  if (secs < 60) return `${Math.round(secs)} ${ar ? "ث" : "s"}`;
+  const minutes = secs / 60;
+  if (minutes < 60) return `${minutes.toFixed(1)} ${ar ? "د" : "m"}`;
+  return `${(minutes / 60).toFixed(1)} ${ar ? "س" : "h"}`;
 }

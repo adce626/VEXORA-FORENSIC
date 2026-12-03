@@ -13,6 +13,8 @@ export type Plugin = {
   en: string;
   /** Cost hint shown under the name: dump-heavy plugins are explicit-only. */
   heavy?: boolean;
+  /** Resolves kernel structures from the image's symbols; no symbols, no rows. */
+  symbols?: boolean;
 };
 
 export const CATS: { id: PluginCat | "all"; ar: string; en: string; tint: string }[] = [
@@ -26,23 +28,23 @@ export const CATS: { id: PluginCat | "all"; ar: string; en: string; tint: string
 ];
 
 export const PLUGINS: Plugin[] = [
-  { id: "windows.info.Info", cat: "sys", ar: "تعريف النظام والرموز", en: "Image and symbol information" },
-  { id: "windows.svcscan.SvcScan", cat: "sys", ar: "فك خدمات النظام", en: "Scan Windows services" },
-  { id: "windows.pslist.PsList", cat: "proc", ar: "قائمة العمليات في صورة الذاكرة", en: "List processes from the image" },
-  { id: "windows.psscan.PsScan", cat: "proc", ar: "فحص العمليات في صورة الذاكرة", en: "Scan processes in the image" },
-  { id: "windows.pstree.PsTree", cat: "proc", ar: "العمليات مرتبة حسب العملية الأم", en: "Processes as a parent tree" },
-  { id: "windows.cmdline.CmdLine", cat: "proc", ar: "سطر أوامر كل عملية", en: "Per-process command line" },
-  { id: "windows.handles.Handles", cat: "proc", ar: "المقابض المفتوحة لكل عملية", en: "Open handles per process", heavy: true },
-  { id: "windows.malware.malfind.Malfind", cat: "mal", ar: "مناطق ذاكرة قد تحتوي شيفرة محقونة", en: "Memory ranges with injected code" },
-  { id: "windows.malware.psxview.PsXView", cat: "mal", ar: "مقارنة طرق سرد العمليات لكشف المخفي", en: "Compare process listings for hidden tasks" },
-  { id: "windows.malware.ldrmodules.LdrModules", cat: "mal", ar: "فحص قوائم الوحدات المحمّلة", en: "Inspect loaded module lists" },
-  { id: "windows.netscan.NetScan", cat: "net", ar: "البحث عن كائنات الشبكة", en: "Scan for network objects" },
-  { id: "windows.netstat.NetStat", cat: "net", ar: "تتبع هياكل اتصالات الشبكة", en: "Trace network connection structures" },
-  { id: "windows.registry.userassist.UserAssist", cat: "reg", ar: "مفاتيح UserAssist في السجل", en: "UserAssist registry keys" },
-  { id: "windows.registry.scheduled_tasks.ScheduledTasks", cat: "reg", ar: "فك معلومات المهام المجدولة", en: "Scheduled task records" },
-  { id: "windows.filescan.FileScan", cat: "file", ar: "البحث عن كائنات الملفات", en: "Scan for file objects", heavy: true },
-  { id: "timeliner.Timeliner", cat: "file", ar: "ترتيب الأحداث على خط زمني", en: "Order events on a timeline", heavy: true },
-  { id: "windows.dumpfiles.DumpFiles", cat: "file", ar: "استخراج الملفات المخزنة مؤقتاً (عند الطلب فقط)", en: "Extract cached files (explicit only)", heavy: true },
+  { id: "windows.info.Info", cat: "sys", ar: "تعريف النظام والرموز", en: "Image and symbol information", symbols: true },
+  { id: "windows.svcscan.SvcScan", cat: "sys", ar: "فك خدمات النظام", en: "Scan Windows services", symbols: true },
+  { id: "windows.pslist.PsList", cat: "proc", ar: "قائمة العمليات في صورة الذاكرة", en: "List processes from the image", symbols: true },
+  { id: "windows.psscan.PsScan", cat: "proc", ar: "فحص العمليات في صورة الذاكرة", en: "Scan processes in the image", symbols: true },
+  { id: "windows.pstree.PsTree", cat: "proc", ar: "العمليات مرتبة حسب العملية الأم", en: "Processes as a parent tree", symbols: true },
+  { id: "windows.cmdline.CmdLine", cat: "proc", ar: "سطر أوامر كل عملية", en: "Per-process command line", symbols: true },
+  { id: "windows.handles.Handles", cat: "proc", ar: "المقابض المفتوحة لكل عملية", en: "Open handles per process", heavy: true, symbols: true },
+  { id: "windows.malware.malfind.Malfind", cat: "mal", ar: "مناطق ذاكرة قد تحتوي شيفرة محقونة", en: "Memory ranges with injected code", symbols: true },
+  { id: "windows.malware.psxview.PsXView", cat: "mal", ar: "مقارنة طرق سرد العمليات لكشف المخفي", en: "Compare process listings for hidden tasks", symbols: true },
+  { id: "windows.malware.ldrmodules.LdrModules", cat: "mal", ar: "فحص قوائم الوحدات المحمّلة", en: "Inspect loaded module lists", symbols: true },
+  { id: "windows.netscan.NetScan", cat: "net", ar: "البحث عن كائنات الشبكة", en: "Scan for network objects", symbols: true },
+  { id: "windows.netstat.NetStat", cat: "net", ar: "تتبع هياكل اتصالات الشبكة", en: "Trace network connection structures", symbols: true },
+  { id: "windows.registry.userassist.UserAssist", cat: "reg", ar: "مفاتيح UserAssist في السجل", en: "UserAssist registry keys", symbols: true },
+  { id: "windows.registry.scheduled_tasks.ScheduledTasks", cat: "reg", ar: "فك معلومات المهام المجدولة", en: "Scheduled task records", symbols: true },
+  { id: "windows.filescan.FileScan", cat: "file", ar: "البحث عن كائنات الملفات", en: "Scan for file objects", heavy: true, symbols: true },
+  { id: "timeliner.Timeliner", cat: "file", ar: "ترتيب الأحداث على خط زمني", en: "Order events on a timeline", heavy: true, symbols: true },
+  { id: "windows.dumpfiles.DumpFiles", cat: "file", ar: "استخراج الملفات المخزنة مؤقتاً (عند الطلب فقط)", en: "Extract cached files (explicit only)", heavy: true, symbols: true },
 ];
 
 export type Profile = {

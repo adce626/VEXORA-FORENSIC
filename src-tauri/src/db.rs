@@ -393,7 +393,7 @@ CREATE INDEX IF NOT EXISTS idx_filehash_sha ON file_hashes(case_id, sha256);
 
 /// Schema version stored in `PRAGMA user_version`. Add a step to [`migrate`]
 /// and raise this together, never on its own.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// Columns added after the first shipped schema. SQLite has no
 /// `ADD COLUMN IF NOT EXISTS`, so each one is checked before it is added; the
@@ -437,6 +437,16 @@ fn migrate(conn: &mut Connection) -> Result<(), String> {
                     .map_err(|e| format!("تعذر إنشاء الجداول: {e}"))?;
                 add_columns(&tx)?;
             }
+            2 => {
+                // Full-text search over what analysts actually look for. The
+                // index is derived, so it can always be rebuilt from the tables.
+                tx.execute_batch(
+                    "CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING fts5(
+                       case_id UNINDEXED, kind UNINDEXED, title, detail, pid UNINDEXED,
+                       tokenize = 'unicode61 remove_diacritics 2');",
+                )
+                .map_err(|e| format!("تعذر إنشاء فهرس البحث: {e}"))?;
+            }
             other => return Err(format!("ترحيل غير معروف: {other}")),
         }
         tx.pragma_update(None, "user_version", step)
@@ -476,6 +486,9 @@ pub fn open(path: &Path) -> Result<Connection, String> {
     conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
         .map_err(|e| format!("تعذر تهيئة قاعدة البيانات: {e}"))?;
     migrate(&mut conn)?;
+    // Databases written before the index existed get it filled on first open;
+    // an interrupted pass is harmless because every rebuild is idempotent.
+    ensure_search_index(&conn)?;
     Ok(conn)
 }
 
@@ -1104,8 +1117,19 @@ pub fn set_note_status(conn: &Connection, id: i64, status: &str) -> Result<(), S
 }
 
 pub fn delete_note(conn: &Connection, id: i64) -> Result<(), String> {
+    let case_id: Option<String> = conn
+        .query_row(
+            "SELECT case_id FROM notes WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("تعذر قراءة الملاحظة: {e}"))?;
     conn.execute("DELETE FROM notes WHERE id = ?1", params![id])
         .map_err(|e| format!("تعذر حذف الملاحظة: {e}"))?;
+    if let Some(case_id) = case_id {
+        let _ = rebuild_search(conn, &case_id);
+    }
     Ok(())
 }
 
@@ -1293,6 +1317,335 @@ pub fn yara_match_total(conn: &Connection, case_id: &str) -> Result<i64, String>
     .map_err(|e| format!("تعذر عد مطابقات YARA: {e}"))
 }
 
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchRow {
+    pub kind: String,
+    pub case_id: String,
+    pub title: String,
+    pub detail: String,
+    pub pid: Option<i64>,
+}
+
+/// Rebuilds the full-text index of one case from its stored rows.
+///
+/// Every rebuild starts by deleting the case's rows, so running it twice is the
+/// same as running it once, and a stale index is never merged into a fresh one.
+pub fn rebuild_search(conn: &Connection, case_id: &str) -> Result<i64, String> {
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| format!("تعذر بدء إعادة بناء الفهرس: {e}"))?;
+    tx.execute(
+        "DELETE FROM search_index WHERE case_id = ?1",
+        params![case_id],
+    )
+    .map_err(|e| format!("تعذر تفريغ فهرس البحث: {e}"))?;
+
+    let mut rows: Vec<(String, String, String, Option<i64>)> = Vec::new();
+    for proc in procs(conn, case_id)? {
+        rows.push((
+            "process".to_string(),
+            format!("{} (PID {})", proc.name, proc.pid),
+            format!(
+                "{} {}",
+                proc.path.clone().unwrap_or_default(),
+                proc.cmd.clone().unwrap_or_default()
+            )
+            .trim()
+            .to_string(),
+            Some(proc.pid),
+        ));
+    }
+    for conn_row in net(conn, case_id)? {
+        rows.push((
+            "network".to_string(),
+            format!(
+                "{} {}:{} → {}:{}",
+                conn_row.owner,
+                conn_row.local_addr,
+                conn_row.local_port,
+                conn_row.foreign_addr,
+                conn_row.foreign_port
+            ),
+            format!("{} {}", conn_row.proto, conn_row.state),
+            Some(conn_row.pid),
+        ));
+    }
+    for event in timeline(conn, case_id)? {
+        rows.push((
+            "timeline".to_string(),
+            event.label,
+            format!("{} · {}", event.utc, event.source),
+            None,
+        ));
+    }
+    for finding in findings(conn, case_id)? {
+        rows.push((
+            "finding".to_string(),
+            format!("{} · PID {}", finding.rule_id, finding.pid),
+            format!(
+                "{} {}",
+                finding.evidence,
+                finding.target.unwrap_or_default()
+            ),
+            Some(finding.pid),
+        ));
+    }
+    for note in notes(conn, case_id)? {
+        rows.push((
+            "note".to_string(),
+            note.text.chars().take(120).collect(),
+            format!("{} · {}", note.status, note.created_utc),
+            None,
+        ));
+    }
+    for file in file_hashes(conn, case_id, 100_000)? {
+        rows.push((
+            "file".to_string(),
+            format!("{} ({} B)", file.name, file.size),
+            format!("sha256 {} · {}", file.sha256, file.path),
+            None,
+        ));
+    }
+    for m in yara_matches(conn, case_id, 100_000)? {
+        rows.push((
+            "yara".to_string(),
+            m.rule,
+            format!(
+                "{} {} {}",
+                m.target.unwrap_or_default(),
+                m.component.unwrap_or_default(),
+                m.value.unwrap_or_default()
+            ),
+            m.pid,
+        ));
+    }
+
+    {
+        let mut stmt = tx
+            .prepare(
+                "INSERT INTO search_index (case_id, kind, title, detail, pid) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )
+            .map_err(|e| format!("تعذر تهيئة فهرس البحث: {e}"))?;
+        for (kind, title, detail, pid) in &rows {
+            stmt.execute(params![case_id, kind, title, detail, pid])
+                .map_err(|e| format!("تعذر كتابة فهرس البحث: {e}"))?;
+        }
+    }
+    tx.commit()
+        .map_err(|e| format!("تعذر إنهاء إعادة بناء الفهرس: {e}"))?;
+    Ok(rows.len() as i64)
+}
+
+/// Fills the index of every case that has none, and leaves filled ones alone.
+pub fn ensure_search_index(conn: &Connection) -> Result<usize, String> {
+    let mut rebuilt = 0;
+    for case in list_cases(conn)? {
+        let indexed: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM search_index WHERE case_id = ?1",
+                params![case.id],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("تعذر قراءة فهرس البحث: {e}"))?;
+        if indexed == 0 && rebuild_search(conn, &case.id)? > 0 {
+            rebuilt += 1;
+        }
+    }
+    Ok(rebuilt)
+}
+
+/// Drops a case's rows from the index (used when the case is deleted).
+pub fn forget_search(conn: &Connection, case_id: &str) -> Result<(), String> {
+    conn.execute(
+        "DELETE FROM search_index WHERE case_id = ?1",
+        params![case_id],
+    )
+    .map_err(|e| format!("تعذر حذف فهرس البحث: {e}"))?;
+    Ok(())
+}
+
+/// Turns what the analyst typed into an FTS5 query: every word must appear and
+/// the last one may be a prefix, so typing "netsc" still finds "netscan".
+/// Quoting each token keeps FTS5 operators (OR, NOT, *, ":") from being
+/// interpreted as syntax and turning a search box into an error message.
+fn fts_query(raw: &str) -> Option<String> {
+    let tokens: Vec<String> = raw
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|t| !t.is_empty())
+        .map(|t| t.to_lowercase())
+        .collect();
+    if tokens.is_empty() {
+        return None;
+    }
+    let last = tokens.len() - 1;
+    Some(
+        tokens
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                if i == last {
+                    format!("\"{t}\"*")
+                } else {
+                    format!("\"{t}\"")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" AND "),
+    )
+}
+
+/// Full-text search across every case, best matches first.
+pub fn search_rows(conn: &Connection, raw: &str, limit: i64) -> Result<Vec<SearchRow>, String> {
+    let Some(query) = fts_query(raw) else {
+        return Ok(Vec::new());
+    };
+    let mut stmt = conn
+        .prepare(
+            "SELECT kind, case_id, title, detail, pid FROM search_index
+             WHERE search_index MATCH ?1 ORDER BY rank LIMIT ?2",
+        )
+        .map_err(|e| format!("تعذر تهيئة البحث: {e}"))?;
+    let rows = stmt
+        .query_map(params![query, limit], |row| {
+            Ok(SearchRow {
+                kind: row.get(0)?,
+                case_id: row.get(1)?,
+                title: row.get(2)?,
+                detail: row.get(3)?,
+                pid: row.get(4)?,
+            })
+        })
+        .map_err(|e| format!("تعذر تنفيذ البحث: {e}"))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| format!("تعذر قراءة نتيجة بحث: {e}"))?);
+    }
+    Ok(out)
+}
+
+/// One rule after folding every scanner that matched it into a single line.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct MergedYaraRule {
+    pub rule: String,
+    /// high | medium | low — derived from independent sources, not from row count.
+    pub confidence: String,
+    pub plugins: Vec<String>,
+    pub matches: i64,
+    pub processes: i64,
+    pub offsets: i64,
+    pub sample_target: Option<String>,
+    pub reason: String,
+}
+
+/// Merges YARA matches per rule and grades the agreement between scanners.
+///
+/// A rule found by both `YaraScan` (physical memory) and `VadYaraScan`
+/// (per-process VADs) is two independent observations, which is why repeated
+/// rows alone never earn `high`.
+pub fn merged_yara_rules(
+    conn: &Connection,
+    case_id: &str,
+    limit: i64,
+) -> Result<Vec<MergedYaraRule>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT rule, COUNT(*) AS n, COUNT(DISTINCT plugin), COUNT(DISTINCT pid),
+                    COUNT(DISTINCT offset), MIN(target), GROUP_CONCAT(DISTINCT plugin)
+             FROM yara_matches WHERE case_id = ?1 GROUP BY rule ORDER BY n DESC LIMIT ?2",
+        )
+        .map_err(|e| format!("تعذر قراءة مطابقات YARA: {e}"))?;
+    let rows = stmt
+        .query_map(params![case_id, limit], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+            ))
+        })
+        .map_err(|e| format!("تعذر تنفيذ استعلام YARA: {e}"))?;
+
+    let mut out = Vec::new();
+    for row in rows {
+        let (rule, matches, plugins, processes, offsets, target, plugin_list) =
+            row.map_err(|e| format!("تعذر قراءة مطابقة YARA: {e}"))?;
+        let (confidence, reason) = if plugins >= 2 {
+            (
+                "high",
+                format!("مطابقة من {plugins} إضافتين مستقلتين — مصدران يتفقان"),
+            )
+        } else if processes >= 3 || offsets >= 3 {
+            (
+                "medium",
+                format!("ماسح واحد، لكنها تكررت في {processes} عملية و{offsets} موضعاً"),
+            )
+        } else {
+            (
+                "low",
+                "مطابقة واحدة من ماسح واحد — تحقق منها قبل الاعتماد".to_string(),
+            )
+        };
+        out.push(MergedYaraRule {
+            rule,
+            confidence: confidence.to_string(),
+            plugins: plugin_list
+                .unwrap_or_default()
+                .split(',')
+                .filter(|p| !p.is_empty())
+                .map(|p| p.to_string())
+                .collect(),
+            matches,
+            processes,
+            offsets,
+            sample_target: target,
+            reason,
+        });
+    }
+    out.sort_by_key(|r| match r.confidence.as_str() {
+        "high" => 0,
+        "medium" => 1,
+        _ => 2,
+    });
+    Ok(out)
+}
+
+/// Measured cost of a plugin, averaged over the runs that succeeded.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginTiming {
+    pub plugin: String,
+    pub secs: f64,
+    pub samples: i64,
+}
+
+pub fn plugin_timings(conn: &Connection) -> Result<Vec<PluginTiming>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT plugin, AVG(duration_ms) / 1000.0, COUNT(*)
+             FROM plugin_runs WHERE ok = 1 AND duration_ms > 0 GROUP BY plugin",
+        )
+        .map_err(|e| format!("تعذر قراءة أزمنة التشغيل: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(PluginTiming {
+                plugin: row.get(0)?,
+                secs: row.get(1)?,
+                samples: row.get(2)?,
+            })
+        })
+        .map_err(|e| format!("تعذر تنفيذ استعلام الأزمنة: {e}"))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| format!("تعذر قراءة زمن إضافة: {e}"))?);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1477,6 +1830,8 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "System");
         assert!(rows[0].source_plugin.is_none());
+        // Opening an older database also fills the search index it never had.
+        assert_eq!(search_rows(&conn, "system", 10).unwrap().len(), 1);
         // Reopening must not re-run anything or reset the version.
         drop(conn);
         assert_eq!(version(&open(&db).unwrap()), SCHEMA_VERSION);
@@ -1490,5 +1845,179 @@ mod tests {
         drop(conn);
         let conn = open(&dir.join("test.db")).unwrap();
         assert_eq!(version(&conn), SCHEMA_VERSION + 7);
+    }
+
+    fn proc_row(pid: i64, name: &str, cmd: &str) -> ProcRow {
+        ProcRow {
+            pid,
+            ppid: 4,
+            name: name.into(),
+            path: Some(format!("C:\\Windows\\{name}")),
+            cmd: Some(cmd.into()),
+            created_utc: None,
+            exited_utc: None,
+            depth: 1,
+            source_plugin: Some("windows.pslist.PsList".into()),
+            source_line: Some(1),
+        }
+    }
+
+    #[test]
+    fn search_index_finds_words_prefixes_and_arabic() {
+        let (mut conn, _dir) = tmp_db("fts");
+        insert_case(&conn, &sample("FS-FTS")).unwrap();
+        replace_procs(
+            &mut conn,
+            "FS-FTS",
+            &[proc_row(
+                812,
+                "powershell.exe",
+                "powershell -enc ZQBjAGgAbwA=",
+            )],
+        )
+        .unwrap();
+        insert_note(
+            &conn,
+            "FS-FTS",
+            "case",
+            None,
+            "خط زمني مشبوه في سجل الخدمات",
+            None,
+            "review",
+        )
+        .unwrap();
+        let indexed = rebuild_search(&conn, "FS-FTS").unwrap();
+        assert!(indexed >= 2, "indexed rows={indexed}");
+
+        let hits = search_rows(&conn, "powersh", 20).unwrap();
+        assert_eq!(hits.len(), 1, "prefix search should find powershell");
+        assert_eq!(hits[0].kind, "process");
+        assert_eq!(hits[0].pid, Some(812));
+
+        let hits = search_rows(&conn, "ZQBjAGgAbwA", 20).unwrap();
+        assert_eq!(hits.len(), 1, "command lines are indexed");
+
+        let hits = search_rows(&conn, "الخدمات", 20).unwrap();
+        assert_eq!(hits.len(), 1, "Arabic notes are searchable");
+        assert_eq!(hits[0].kind, "note");
+
+        // Rebuilding is idempotent, so a re-run never duplicates rows.
+        assert_eq!(rebuild_search(&conn, "FS-FTS").unwrap(), indexed);
+        // FTS5 operators typed by the analyst are treated as text, not syntax.
+        assert!(search_rows(&conn, "OR * :", 20).is_ok());
+        assert!(search_rows(&conn, "   ", 20).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_deleted_case_leaves_the_index() {
+        let (mut conn, _dir) = tmp_db("fts-forget");
+        insert_case(&conn, &sample("FS-GONE")).unwrap();
+        replace_procs(&mut conn, "FS-GONE", &[proc_row(4, "System", "")]).unwrap();
+        rebuild_search(&conn, "FS-GONE").unwrap();
+        forget_search(&conn, "FS-GONE").unwrap();
+        assert!(search_rows(&conn, "system", 20).unwrap().is_empty());
+    }
+
+    #[test]
+    fn merged_yara_grades_sources_not_rows() {
+        let (mut conn, _dir) = tmp_db("merged");
+        insert_case(&conn, &sample("FS-M")).unwrap();
+        let row = |rule: &str, plugin: &str, pid: i64, offset: &str| YaraMatchRow {
+            rule: rule.into(),
+            component: Some("process".into()),
+            target: Some("evil.exe".into()),
+            pid: Some(pid),
+            offset: Some(offset.into()),
+            value: Some("MZ".into()),
+            plugin: plugin.into(),
+            rules_path: "C:\\rules.yar".into(),
+            rules_sha256: "d".repeat(64),
+            scanned_utc: "2026-12-03T00:00:00Z".into(),
+        };
+        replace_yara_matches(
+            &mut conn,
+            "FS-M",
+            "yarascan.YaraScan",
+            &[
+                row("CobaltStrike", "yarascan.YaraScan", 812, "0x10"),
+                row("Single", "yarascan.YaraScan", 812, "0x20"),
+            ],
+        )
+        .unwrap();
+        replace_yara_matches(
+            &mut conn,
+            "FS-M",
+            "windows.vadyarascan.VadYaraScan",
+            &[row(
+                "CobaltStrike",
+                "windows.vadyarascan.VadYaraScan",
+                812,
+                "0x10",
+            )],
+        )
+        .unwrap();
+
+        let merged = merged_yara_rules(&conn, "FS-M", 50).unwrap();
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].rule, "CobaltStrike");
+        assert_eq!(merged[0].confidence, "high", "two scanners agree");
+        assert_eq!(merged[0].plugins.len(), 2);
+        assert_eq!(merged[0].matches, 2);
+        assert_eq!(merged[1].confidence, "low");
+    }
+
+    #[test]
+    fn timings_ignore_failed_runs() {
+        let (conn, _dir) = tmp_db("timings");
+        insert_case(&conn, &sample("FS-T")).unwrap();
+        insert_run(
+            &conn,
+            "FS-T",
+            "windows.pslist.PsList",
+            "t0",
+            "t1",
+            0,
+            10,
+            4000,
+            true,
+            None,
+        )
+        .unwrap();
+        insert_run(
+            &conn,
+            "FS-T",
+            "windows.pslist.PsList",
+            "t2",
+            "t3",
+            0,
+            10,
+            6000,
+            true,
+            None,
+        )
+        .unwrap();
+        insert_run(
+            &conn,
+            "FS-T",
+            "windows.handles.Handles",
+            "t4",
+            "t5",
+            1,
+            0,
+            9999,
+            false,
+            Some("no symbols"),
+        )
+        .unwrap();
+        let timings = plugin_timings(&conn).unwrap();
+        let ps = timings
+            .iter()
+            .find(|t| t.plugin == "windows.pslist.PsList")
+            .expect("pslist timing");
+        assert_eq!(ps.samples, 2);
+        assert!((ps.secs - 5.0).abs() < 0.001, "secs={}", ps.secs);
+        assert!(!timings
+            .iter()
+            .any(|t| t.plugin == "windows.handles.Handles"));
     }
 }

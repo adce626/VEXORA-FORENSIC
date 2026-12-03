@@ -1,4 +1,4 @@
-import { t } from "../i18n";
+import { duration, t } from "../i18n";
 import { useEffect, useState } from "react";
 import { useStore } from "../state/store";
 import { useCases } from "../state/caseStore";
@@ -110,7 +110,7 @@ function ProcTree({
 
 export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: CaseDetail | null }) {
   const { lang, settings, update } = useStore();
-  const { scan, busy, stopScan, verdict, verifying } = useCases();
+  const { scan, busy, stopScan, rerunFailed, verdict, verifying } = useCases();
   const ar = lang === "ar";
   const [selected, setSelected] = useState<number | null>(null);
   const [notes, setNotes] = useState<ipc.NoteRow[]>([]);
@@ -209,6 +209,30 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
   const runSet = new Set(data?.pluginsRun ?? []);
   const failedSet = new Set(data?.pluginsFailed ?? []);
   const notRunPlugins = PLUGINS.map((p) => p.id).filter((id) => !runSet.has(id) && !failedSet.has(id));
+
+  // Re-running failures costs the same as they did last time; say so before
+  // the analyst starts, not after the scan blocks the window.
+  const failedList = [...failedSet];
+  const failedKey = failedList.join("|");
+  const [failedEstimate, setFailedEstimate] = useState<ipc.ScanEstimate | null>(null);
+  useEffect(() => {
+    if (!ipc.isDesktop() || failedKey === "") {
+      setFailedEstimate(null);
+      return;
+    }
+    let cancelled = false;
+    ipc
+      .scanEstimate(failedKey.split("|"))
+      .then((value) => {
+        if (!cancelled) setFailedEstimate(value);
+      })
+      .catch(() => {
+        if (!cancelled) setFailedEstimate(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [failedKey]);
 
   return (
     <div className="fs-page tight">
@@ -439,6 +463,21 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
           <div style={{ fontSize: 12, color: "#FF9DA8", lineHeight: 1.7 }}>
             {t(lang, "failed-3")}
             {data.pluginsFailed.join(", ")}
+          </div>
+        ) : null}
+        {data && failedSet.size > 0 ? (
+          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <button type="button" className="btn soft" disabled={scanning} onClick={() => void rerunFailed()}>
+              {scanning ? t(lang, "scanning") : t(lang, "rerun-failed")} ({failedSet.size})
+            </button>
+            {failedEstimate && failedEstimate.perPlugin.length > 0 ? (
+              <span style={{ fontSize: 11, color: "var(--ink-4)" }}>
+                ~{duration(lang, failedEstimate.totalSecs)} · {t(lang, "from-earlier-runs", { runs: failedEstimate.samples })}
+                {failedEstimate.unknown.length > 0
+                  ? ` · ${failedEstimate.unknown.length} ${t(lang, "no-timing-yet")}`
+                  : ""}
+              </span>
+            ) : null}
           </div>
         ) : null}
         <details style={{ fontSize: 12, color: "var(--ink-2)" }}>
