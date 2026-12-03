@@ -1,6 +1,6 @@
 [package]
 name = "forensic-studio"
-version = "2.0.13"
+version = "2.0.14"
 description = "VEXORA — FORENSIC INTELLIGENCE STUDIO: Windows memory forensics on Volatility 3"
 authors = ["VEXORA"]
 edition = "2021"
