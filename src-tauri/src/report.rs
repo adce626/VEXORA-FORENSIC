@@ -48,6 +48,11 @@ fn default_report_lang() -> String {
     "ar".to_string()
 }
 
+/// Pick an Arabic or English literal based on the report language.
+fn L<'a>(data: &ReportData, ar: &'a str, en: &'a str) -> &'a str {
+    if data.report_lang == "en" { en } else { ar }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportResult {
@@ -266,35 +271,54 @@ fn seal_line(data: &ReportData) -> String {
 }
 
 fn cover_html(data: &ReportData) -> String {
+    let l_case = L(data, "رقم القضية", "Case ID");
+    let l_image = L(data, "الصورة", "Image");
+    let l_exported = L(data, "وقت التصدير (UTC)", "Exported (UTC)");
+    let l_version = L(data, "الإصدار", "Version");
+    let l_sha = L(data, "بصمة الصورة SHA-256", "Image SHA-256");
+    let l_chain_head = L(data, "رأس سلسلة التدقيق", "Audit chain head");
+    let l_links = L(data, "رابطاً", "links");
+    let l_footer = L(data, "هذا الرأس يُعاد حسابه من الحزمة وحدها — انظر «كيف يُعاد الحساب» في آخر التقرير.",
+        "This head is recomputed from the package alone - see \"How to recompute\" at the end of the report.");
+    let state = if data.chain_ok {
+        L(data, "سليمة", "intact")
+    } else {
+        L(data, "مكسورة", "broken")
+    };
+    let seal = esc(&seal_line(data));
     format!(
         r#"<section class="cover">
   <div class="cover-grid">
-    <div><span>رقم القضية</span><b class="mono">{id}</b></div>
-    <div><span>الصورة</span><b>{image}</b></div>
-    <div><span>وقت التصدير (UTC)</span><b class="mono">{exported}</b></div>
-    <div><span>الإصدار</span><b>VEXORA {version} — FORENSIC INTELLIGENCE STUDIO</b></div>
-    <div class="wide"><span>بصمة الصورة SHA-256</span><b class="mono">{sha}</b></div>
+    <div><span>{l_case}</span><b class="mono">{id}</b></div>
+    <div><span>{l_image}</span><b>{image}</b></div>
+    <div><span>{l_exported}</span><b class="mono">{exported}</b></div>
+    <div><span>{l_version}</span><b>VEXORA {version} — FORENSIC INTELLIGENCE STUDIO</b></div>
+    <div class="wide"><span>{l_sha}</span><b class="mono">{sha}</b></div>
   </div>
   <div class="cover-chain">
-    <span>رأس سلسلة التدقيق · {entries} رابطاً · {state}</span>
+    <span>{l_chain_head} · {entries} {l_links} · {state}</span>
     <b class="mono">{head}</b>
     <span class="muted">{seal}</span>
-    <span class="muted">هذا الرأس يُعاد حسابه من الحزمة وحدها — انظر «كيف يُعاد الحساب» في آخر التقرير.</span>
+    <span class="muted">{l_footer}</span>
   </div>
 </section>"#,
+        l_case = l_case,
         id = esc(&data.case.id),
+        l_image = l_image,
         image = esc(&data.case.image_name),
+        l_exported = l_exported,
         exported = esc(&data.exported_utc),
+        l_version = l_version,
         version = env!("CARGO_PKG_VERSION"),
+        l_sha = l_sha,
         sha = esc(&data.case.sha256),
+        l_chain_head = l_chain_head,
         entries = data.chain_entries,
-        state = if data.chain_ok {
-            "سليمة"
-        } else {
-            "مكسورة"
-        },
+        state = state,
         head = esc(&data.chain_head),
-        seal = esc(&seal_line(data)),
+        seal = seal,
+        l_links = l_links,
+        l_footer = l_footer,
     )
 }
 
@@ -302,8 +326,45 @@ fn cover_html(data: &ReportData) -> String {
 /// formulas are the exact ones in `db::audit_hash` and `seal::seal_hash`, and
 /// the same ones `vexora-verify` recomputes.
 fn how_html(data: &ReportData) -> String {
-    format!(
-        r#"<section><h2>كيف يُعاد الحساب (للطرف الثالث)</h2>
+    let head = esc(&data.chain_head);
+    let entries = data.chain_entries;
+    let seal = esc(&seal_line(data));
+    let exported = esc(&data.exported_utc);
+    if data.report_lang == "en" {
+        format!(
+            r#"<section><h2>How to recompute (for a third party)</h2>
+<p>This report does not ask for trust: every value in it is recomputed from the package files with common tools, without VEXORA. The raw inputs are <span class="mono">audit.json</span> (the full chain rows), <span class="mono">seal.json</span> (the seal and its components) and <span class="mono">manifest.json</span> (the hash of every part).</p>
+<ol>
+<li><b>Part hashes:</b> for every entry in <span class="mono">manifest.json</span> compute SHA-256 of its bytes as stored in the package and compare with the listed hash; then check that no file inside the package lacks a hash in the manifest.</li>
+<li><b>Audit chain:</b> start from 64 zeros; for each row in order verify <span class="mono">prevHash</span> and that <span class="mono">hash</span> equals the formula below; then compare the final head with <span class="mono">auditChain.head</span> in the manifest and with the link count.</li>
+<li><b>Seal:</b> recompute its hash from its four components and compare with <span class="mono">sealHash</span>; check that <span class="mono">chainHead</span> in it is the same head computed in step 2.</li>
+<li><b>Image:</b> not inside the package; compare <span class="mono">image.sha256</span> and <span class="mono">image.size</span> in the manifest against the original image (e.g. <span class="mono">Get-FileHash -Algorithm SHA256</span>).</li>
+</ol>
+<pre class="mono">Chain link:
+SHA-256(prev + "
+" + id + "
+" + utc + "
+" + case + "
+" + action + "
+" + detail)
+
+Seal hash:
+SHA-256(caseId + "
+" + sealedUtc + "
+" + chainHead + "
+" + reportsJson)</pre>
+<p>The tool <span class="mono">vexora-verify.exe package.zip</span> runs steps 1-3 and prints one check per line: <b>exit 0</b> package intact · <b>1</b> does not hold together · <b>2</b> unreadable. No network, no database, no engine.</p>
+<p class="muted">What the seal does NOT prove: it <b>links, it does not sign</b> - there is no key in the product. It proves these files were in this order at this moment, not who created them.</p>
+<p class="muted">Values of this export: chain head <span class="mono">{head}</span> · {entries} links · {seal} · exported {exported}</p>
+</section>"#,
+            head = head,
+            entries = entries,
+            seal = seal,
+            exported = exported,
+        )
+    } else {
+        format!(
+            r#"<section><h2>كيف يُعاد الحساب (للطرف الثالث)</h2>
 <p>هذا التقرير لا يطلب الثقة: كل قيمة فيه تُعاد من ملفات الحزمة بأدوات عامة، بلا VEXORA. المدخلات الخام هي <span class="mono">audit.json</span> (صفوف السلسلة كاملة)، و<span class="mono">seal.json</span> (الختم ومكوناته)، و<span class="mono">manifest.json</span> (بصمة كل جزء).</p>
 <ol>
 <li><b>بصمات الأجزاء:</b> لكل مدخل في <span class="mono">manifest.json</span> احسب SHA-256 لبايتاته كما هي في الحزمة وقارنه بالبصمة المدرجة، ثم تأكد أنه لا ملف داخل الحزمة بلا بصمة في البيان.</li>
@@ -312,19 +373,28 @@ fn how_html(data: &ReportData) -> String {
 <li><b>الصورة:</b> ليست داخل الحزمة؛ قارن <span class="mono">image.sha256</span> و<span class="mono">image.size</span> في البيان ببصمة الصورة الأصلية (مثلاً <span class="mono">Get-FileHash -Algorithm SHA256</span>).</li>
 </ol>
 <pre class="mono">رابط السلسلة:
-SHA-256(prev + "\n" + id + "\n" + utc + "\n" + case + "\n" + action + "\n" + detail)
+SHA-256(prev + "
+" + id + "
+" + utc + "
+" + case + "
+" + action + "
+" + detail)
 
 بصمة الختم:
-SHA-256(caseId + "\n" + sealedUtc + "\n" + chainHead + "\n" + reportsJson)</pre>
+SHA-256(caseId + "
+" + sealedUtc + "
+" + chainHead + "
+" + reportsJson)</pre>
 <p>الأداة <span class="mono">vexora-verify.exe package.zip</span> تنفّذ الخطوات 1–3 وتطبع كل فحص في سطر: <b>exit 0</b> الحزمة سليمة · <b>1</b> لا تصمد · <b>2</b> تعذّرت القراءة. لا تتصل بالشبكة، ولا تفتح قاعدة بيانات، ولا تحتاج المحرك.</p>
 <p class="muted">ما لا يثبته الختم: هو <b>يربط ولا يوقّع</b> — لا يوجد مفتاح في المنتج. يثبت أن هذه الملفات كانت بهذا الترتيب في هذه اللحظة، لا هوية من أنشأها.</p>
 <p class="muted">قيم هذا التصدير: رأس السلسلة <span class="mono">{head}</span> · الروابط {entries} · {seal} · التصدير {exported}</p>
 </section>"#,
-        head = esc(&data.chain_head),
-        entries = data.chain_entries,
-        seal = esc(&seal_line(data)),
-        exported = esc(&data.exported_utc),
-    )
+            head = head,
+            entries = entries,
+            seal = seal,
+            exported = exported,
+        )
+    }
 }
 
 fn how_docx(out: &mut Vec<String>, data: &ReportData) {
