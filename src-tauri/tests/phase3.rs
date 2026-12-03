@@ -38,7 +38,10 @@ fn hash_and_case_roundtrip() {
     };
     db::insert_case(&conn, &record).unwrap();
     assert_eq!(db::list_cases(&conn).unwrap().len(), 1);
-    assert_eq!(db::get_case(&conn, &record.id).unwrap().unwrap().image_size, 3);
+    assert_eq!(
+        db::get_case(&conn, &record.id).unwrap().unwrap().image_size,
+        3
+    );
 }
 
 #[test]
@@ -62,7 +65,11 @@ fn engine_probe_reports_a_version() {
         }
     };
     println!("engine: {} {}", probe.path, probe.version);
-    assert!(probe.version.starts_with('2') || probe.version.starts_with('3'), "{}", probe.version);
+    assert!(
+        probe.version.starts_with('2') || probe.version.starts_with('3'),
+        "{}",
+        probe.version
+    );
 }
 
 #[test]
@@ -74,9 +81,11 @@ fn windows_info_end_to_end() {
     let image = PathBuf::from(image);
     assert!(image.is_file(), "image not found: {}", image.display());
 
-    let engine = vol::find_bundled(&[PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("engine")])
-        .or_else(|| vol::resolve_engine("").ok())
-        .expect("bundled engine or vol.exe on PATH");
+    let engine = vol::find_bundled(&[PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("engine")])
+    .or_else(|| vol::resolve_engine("").ok())
+    .expect("bundled engine or vol.exe on PATH");
     let opts = vol::RunOpts {
         offline: true,
         symbols: None,
@@ -91,7 +100,11 @@ fn windows_info_end_to_end() {
 
     let keys: Vec<String> = rows
         .iter()
-        .filter_map(|r| r.get("Variable").and_then(|v| v.as_str()).map(str::to_string))
+        .filter_map(|r| {
+            r.get("Variable")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        })
         .collect();
     assert!(keys.iter().any(|k| k == "Kernel Base"), "keys: {keys:?}");
     assert!(keys.iter().any(|k| k == "DTB"), "keys: {keys:?}");

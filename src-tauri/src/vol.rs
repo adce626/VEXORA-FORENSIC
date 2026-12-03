@@ -260,7 +260,10 @@ pub fn resolve_engine(configured: &str) -> Result<Engine, String> {
             }
         }
     }
-    Err("لم يتم العثور على محرك Volatility. أعد تثبيت التطبيق أو حدّد مسار vol.exe في الإعدادات.".to_string())
+    Err(
+        "لم يتم العثور على محرك Volatility. أعد تثبيت التطبيق أو حدّد مسار vol.exe في الإعدادات."
+            .to_string(),
+    )
 }
 
 fn hide(cmd: &mut Command) {
@@ -330,8 +333,8 @@ fn shipped_file(rel: &str) -> bool {
 }
 
 fn collect_shipped(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
-    let entries = std::fs::read_dir(dir)
-        .map_err(|e| format!("تعذر قراءة {}: {e}", dir.display()))?;
+    let entries =
+        std::fs::read_dir(dir).map_err(|e| format!("تعذر قراءة {}: {e}", dir.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("تعذر قراءة {}: {e}", dir.display()))?;
         let path = entry.path();
@@ -355,10 +358,13 @@ pub fn verify_engine(dir: &Path) -> Result<IntegrityReport, String> {
         .map_err(|e| format!("لا يوجد بيان للمحرك ({}): {e}", manifest_path.display()))?;
     let json: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
         .map_err(|e| format!("بيان المحرك غير صالح: {e}"))?;
-    let listed = json.get("files").and_then(|v| v.as_array()).ok_or_else(|| {
-        "بيان المحرك لا يذكر قائمة ملفات؛ أعد بناءه: scripts/fetch-engine.ps1 -RebuildManifest"
-            .to_string()
-    })?;
+    let listed = json
+        .get("files")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| {
+            "بيان المحرك لا يذكر قائمة ملفات؛ أعد بناءه: scripts/fetch-engine.ps1 -RebuildManifest"
+                .to_string()
+        })?;
 
     let mut expected: std::collections::BTreeMap<String, String> = Default::default();
     for item in listed {
@@ -623,7 +629,8 @@ pub fn parse_rows(raw: &str) -> Result<Vec<serde_json::Value>, String> {
     }
     for (idx, ch) in text.char_indices() {
         if ch == '[' || ch == '{' {
-            let mut stream = serde_json::Deserializer::from_str(&text[idx..]).into_iter::<serde_json::Value>();
+            let mut stream =
+                serde_json::Deserializer::from_str(&text[idx..]).into_iter::<serde_json::Value>();
             if let Some(Ok(v)) = stream.next() {
                 return Ok(as_rows(v));
             }
@@ -882,7 +889,10 @@ mod tests {
 
     #[test]
     fn configured_symbols_dir_wins_over_the_default() {
-        assert_eq!(symbols_dir(Some("  D:/sym  ")), Some(PathBuf::from("D:/sym")));
+        assert_eq!(
+            symbols_dir(Some("  D:/sym  ")),
+            Some(PathBuf::from("D:/sym"))
+        );
         // A blank setting falls back to the per-user folder, never the engine.
         assert_eq!(symbols_dir(Some("   ")), symbols_dir(None));
         if let Some(dir) = symbols_dir(None) {
@@ -964,9 +974,14 @@ mod tests {
         let mut entries = Vec::new();
         for rel in ["a.txt", "sub/b.txt"] {
             let hash = crate::hash::sha256_file(&dir.join(rel), |_, _| {}).unwrap();
-            entries.push(format!("{{\"path\":\"{rel}\",\"sha256\":\"{hash}\",\"size\":1}}"));
+            entries.push(format!(
+                "{{\"path\":\"{rel}\",\"sha256\":\"{hash}\",\"size\":1}}"
+            ));
         }
-        let body = format!("{{\"manifest_version\":2,\"files\":[{}]}}", entries.join(","));
+        let body = format!(
+            "{{\"manifest_version\":2,\"files\":[{}]}}",
+            entries.join(",")
+        );
         std::fs::write(dir.join("manifest.json"), body).unwrap();
     }
 
@@ -1011,7 +1026,11 @@ mod tests {
     fn integrity_ignores_bytecode_caches() {
         let dir = fixture("fs-integrity-cache");
         std::fs::create_dir_all(dir.join("__pycache__")).unwrap();
-        std::fs::write(dir.join("__pycache__").join("a.cpython-312.pyc"), "bytecode").unwrap();
+        std::fs::write(
+            dir.join("__pycache__").join("a.cpython-312.pyc"),
+            "bytecode",
+        )
+        .unwrap();
         let report = verify_engine(&dir).unwrap();
         assert!(report.ok, "{}", report.detail);
     }
@@ -1031,9 +1050,16 @@ mod tests {
             status = integrity_status();
         }
 
-        assert_ne!(status.state, "pending", "startup verification published nothing");
+        assert_ne!(
+            status.state, "pending",
+            "startup verification published nothing"
+        );
         assert_eq!(status.state, "verified", "{}", status.detail);
-        assert!(status.checked > 100, "only {} files checked", status.checked);
+        assert!(
+            status.checked > 100,
+            "only {} files checked",
+            status.checked
+        );
     }
 
     #[test]
@@ -1063,7 +1089,8 @@ mod tests {
         if !python.is_file() {
             return None;
         }
-        let dir = std::env::temp_dir().join(format!("fs-script-engine-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("fs-script-engine-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("fake.py");
@@ -1089,7 +1116,14 @@ mod tests {
             ..Default::default()
         };
 
-        let out = run_plugin(&engine, "windows.info.Info", &dir.join("image.raw"), &opts, None).unwrap();
+        let out = run_plugin(
+            &engine,
+            "windows.info.Info",
+            &dir.join("image.raw"),
+            &opts,
+            None,
+        )
+        .unwrap();
         assert!(!out.timed_out && !out.truncated);
         assert_eq!(out.code, 0);
         assert_eq!(out.total_rows, 3);
@@ -1119,10 +1153,20 @@ mod tests {
         };
 
         let started = Instant::now();
-        let out = run_plugin(&engine, "windows.info.Info", &dir.join("image.raw"), &opts, None).unwrap();
+        let out = run_plugin(
+            &engine,
+            "windows.info.Info",
+            &dir.join("image.raw"),
+            &opts,
+            None,
+        )
+        .unwrap();
         assert!(out.timed_out, "the watchdog never fired");
         assert_ne!(out.code, 0);
-        assert!(started.elapsed().as_secs() < 20, "the watchdog took too long");
+        assert!(
+            started.elapsed().as_secs() < 20,
+            "the watchdog took too long"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

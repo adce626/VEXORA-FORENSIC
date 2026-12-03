@@ -225,7 +225,10 @@ fn source_suffix(finding: &FindingRow, evidence: &str) -> String {
             "{} [{}:{}]",
             evidence,
             plugin,
-            finding.source_line.map(|n| n.to_string()).unwrap_or_else(|| "-".into())
+            finding
+                .source_line
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| "-".into())
         ),
         None => evidence.to_string(),
     }
@@ -305,16 +308,32 @@ fn report_html(data: &ReportData) -> String {
     // Coverage
     body.push_str("<section><h2>حالة التغطية</h2>");
     let failed_runs = data.runs.iter().filter(|r| !r.ok).count();
-    let run_ids: std::collections::HashSet<&str> = data.runs.iter().map(|r| r.plugin.as_str()).collect();
+    let run_ids: std::collections::HashSet<&str> =
+        data.runs.iter().map(|r| r.plugin.as_str()).collect();
     const KNOWN_PLUGINS: &[&str] = &[
-        "windows.info.Info", "windows.svcscan.SvcScan", "windows.pslist.PsList", "windows.psscan.PsScan",
-        "windows.pstree.PsTree", "windows.cmdline.CmdLine", "windows.handles.Handles",
-        "windows.malware.malfind.Malfind", "windows.malware.psxview.PsXView", "windows.malware.ldrmodules.LdrModules",
-        "windows.netscan.NetScan", "windows.netstat.NetStat", "windows.registry.userassist.UserAssist",
-        "windows.registry.scheduled_tasks.ScheduledTasks", "windows.filescan.FileScan", "timeliner.Timeliner",
+        "windows.info.Info",
+        "windows.svcscan.SvcScan",
+        "windows.pslist.PsList",
+        "windows.psscan.PsScan",
+        "windows.pstree.PsTree",
+        "windows.cmdline.CmdLine",
+        "windows.handles.Handles",
+        "windows.malware.malfind.Malfind",
+        "windows.malware.psxview.PsXView",
+        "windows.malware.ldrmodules.LdrModules",
+        "windows.netscan.NetScan",
+        "windows.netstat.NetStat",
+        "windows.registry.userassist.UserAssist",
+        "windows.registry.scheduled_tasks.ScheduledTasks",
+        "windows.filescan.FileScan",
+        "timeliner.Timeliner",
         "windows.dumpfiles.DumpFiles",
     ];
-    let not_run: Vec<&str> = KNOWN_PLUGINS.iter().copied().filter(|p| !run_ids.contains(p)).collect();
+    let not_run: Vec<&str> = KNOWN_PLUGINS
+        .iter()
+        .copied()
+        .filter(|p| !run_ids.contains(p))
+        .collect();
     body.push_str(&format!(
         "<p>شُغّلت <b>{}</b> إضافة، فشلت <b>{}</b>، لم تُشغّل <b>{}</b> (من {} إضافة في المكتبة). «لا مؤشرات» تعني: ضمن ما فُحص فقط — غياب الدليل ليس دليلاً على سلامة الجهاز.</p>",
         data.runs.len(),
@@ -352,9 +371,22 @@ fn report_html(data: &ReportData) -> String {
             format!("{} ({})", case.image_size, human_size(case.image_size)),
         ),
         ("أُنشئت", case.created_utc.clone()),
-        ("المحلل", if case.analyst.is_empty() { "—".to_string() } else { case.analyst.clone() }),
-        ("نظام التشغيل", case.os_name.clone().unwrap_or_else(|| "—".into())),
-        ("إصدار Volatility", case.vol_version.clone().unwrap_or_else(|| "—".into())),
+        (
+            "المحلل",
+            if case.analyst.is_empty() {
+                "—".to_string()
+            } else {
+                case.analyst.clone()
+            },
+        ),
+        (
+            "نظام التشغيل",
+            case.os_name.clone().unwrap_or_else(|| "—".into()),
+        ),
+        (
+            "إصدار Volatility",
+            case.vol_version.clone().unwrap_or_else(|| "—".into()),
+        ),
     ] {
         body.push_str(&format!(
             "<div><dt>{}</dt><dd>{}</dd></div>",
@@ -396,7 +428,9 @@ fn report_html(data: &ReportData) -> String {
             None => "لم يُطلب تحقق كامل عند التصدير؛ المقارنة أعلاه بالحجم فقط.".to_string(),
         }
     ));
-    body.push_str("<div><dt>التعامل</dt><dd>قُرئت الصورة للقراءة فقط؛ لم تُكتب أي تغييرات عليها.</dd></div>");
+    body.push_str(
+        "<div><dt>التعامل</dt><dd>قُرئت الصورة للقراءة فقط؛ لم تُكتب أي تغييرات عليها.</dd></div>",
+    );
     body.push_str(&format!(
         "<div><dt>وقت التصدير</dt><dd class=\"mono\">{}</dd></div>",
         esc(&data.exported_utc)
@@ -425,7 +459,14 @@ fn report_html(data: &ReportData) -> String {
     if is_custody(data) {
         body.push_str("<section><h2>تشغيل الإضافات</h2>");
         body.push_str(&html_table(
-            &["الإضافة", "البدء (UTC)", "الانتهاء (UTC)", "الصفوف", "الخروج", "الحالة"],
+            &[
+                "الإضافة",
+                "البدء (UTC)",
+                "الانتهاء (UTC)",
+                "الصفوف",
+                "الخروج",
+                "الحالة",
+            ],
             data.runs
                 .iter()
                 .map(|r| {
@@ -434,7 +475,9 @@ fn report_html(data: &ReportData) -> String {
                         r.started_utc.clone(),
                         r.finished_utc.clone().unwrap_or_else(|| "—".into()),
                         r.rows.map(|n| n.to_string()).unwrap_or_else(|| "—".into()),
-                        r.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "—".into()),
+                        r.exit_code
+                            .map(|c| c.to_string())
+                            .unwrap_or_else(|| "—".into()),
                         if r.ok { "ok".into() } else { "failed".into() },
                     ]
                 })
@@ -495,7 +538,10 @@ fn report_html(data: &ReportData) -> String {
             ]);
         }
         body.push_str("<section><h2>اتصالات الشبكة</h2>");
-        body.push_str(&html_table(&["العملية", "البروتوكول", "الطرف", "المنفذ", "الحالة"], rows));
+        body.push_str(&html_table(
+            &["العملية", "البروتوكول", "الطرف", "المنفذ", "الحالة"],
+            rows,
+        ));
         body.push_str("</section>");
 
         let mut rows: Vec<Vec<String>> = Vec::new();
@@ -633,7 +679,9 @@ fn report_html(data: &ReportData) -> String {
     }
 
     if !data.contradictions.is_empty() {
-        body.push_str("<section><h2>مراجعة التناقضات (عناصر مراجعة، وليست دليلاً على إخفاء)</h2><ul>");
+        body.push_str(
+            "<section><h2>مراجعة التناقضات (عناصر مراجعة، وليست دليلاً على إخفاء)</h2><ul>",
+        );
         for c in &data.contradictions {
             body.push_str(&format!(
                 "<li><b class=\"mono\">{}</b> · PID {} · {} <span class=\"muted\">· {}</span></li>",
@@ -774,41 +822,81 @@ fn docx_document(data: &ReportData) -> String {
             data.exported_utc
         ),
     );
-    docx_line(&mut paragraphs, &format!("الصورة: {} · الحجم: {} بايت", case.image_name, case.image_size));
-    docx_line(&mut paragraphs, &format!("المحلل: {}", if case.analyst.is_empty() { "—" } else { &case.analyst }));
-    docx_line(&mut paragraphs, &format!(
-        "أُنشئت: {} · نظام: {} · Volatility: {}",
-        case.created_utc,
-        case.os_name.clone().unwrap_or_else(|| "—".into()),
-        case.vol_version.clone().unwrap_or_else(|| "—".into())
-    ));
+    docx_line(
+        &mut paragraphs,
+        &format!(
+            "الصورة: {} · الحجم: {} بايت",
+            case.image_name, case.image_size
+        ),
+    );
+    docx_line(
+        &mut paragraphs,
+        &format!(
+            "المحلل: {}",
+            if case.analyst.is_empty() {
+                "—"
+            } else {
+                &case.analyst
+            }
+        ),
+    );
+    docx_line(
+        &mut paragraphs,
+        &format!(
+            "أُنشئت: {} · نظام: {} · Volatility: {}",
+            case.created_utc,
+            case.os_name.clone().unwrap_or_else(|| "—".into()),
+            case.vol_version.clone().unwrap_or_else(|| "—".into())
+        ),
+    );
 
     docx_heading(&mut paragraphs, "سلامة الدليل");
     docx_mono(&mut paragraphs, &format!("SHA-256: {}", case.sha256));
-    docx_line(&mut paragraphs, if data.image_size_now.map(|n| n == case.image_size).unwrap_or(false) {
-        "الحجم الحالي مطابق للحجم المحفوظ (مقارنة حجم فقط)."
-    } else {
-        "تعذّر التحقق من الحجم الحالي أو تغيّر — راجع الصورة قبل الاعتماد."
-    });
-    docx_line(&mut paragraphs, match &data.image_sha256_now {
-        Some(digest) if digest.eq_ignore_ascii_case(&case.sha256) => "بصمة SHA-256 الحالية مطابقة للمحفوظة (تحقق كامل).",
-        Some(_) => "بصمة SHA-256 الحالية غير مطابقة للمحفوظة — أوقف الاعتماد وراجع الصورة.",
-        None => "لم يُطلب تحقق كامل؛ المقارنة بالحجم فقط ولا تثبت سلامة البايتات.",
-    });
-    docx_line(&mut paragraphs, "الصورة قُرئت للقراءة فقط ولم تُكتب أي تغييرات عليها.");
+    docx_line(
+        &mut paragraphs,
+        if data
+            .image_size_now
+            .map(|n| n == case.image_size)
+            .unwrap_or(false)
+        {
+            "الحجم الحالي مطابق للحجم المحفوظ (مقارنة حجم فقط)."
+        } else {
+            "تعذّر التحقق من الحجم الحالي أو تغيّر — راجع الصورة قبل الاعتماد."
+        },
+    );
+    docx_line(
+        &mut paragraphs,
+        match &data.image_sha256_now {
+            Some(digest) if digest.eq_ignore_ascii_case(&case.sha256) => {
+                "بصمة SHA-256 الحالية مطابقة للمحفوظة (تحقق كامل)."
+            }
+            Some(_) => "بصمة SHA-256 الحالية غير مطابقة للمحفوظة — أوقف الاعتماد وراجع الصورة.",
+            None => "لم يُطلب تحقق كامل؛ المقارنة بالحجم فقط ولا تثبت سلامة البايتات.",
+        },
+    );
+    docx_line(
+        &mut paragraphs,
+        "الصورة قُرئت للقراءة فقط ولم تُكتب أي تغييرات عليها.",
+    );
 
     docx_heading(&mut paragraphs, "التقييم");
     match &data.assessment {
         Some(a) => {
-            docx_line(&mut paragraphs, &format!(
-                "الدرجة {}/100 — {} · قواعد: {} · ملاحظات: {} · بلغ وزن الخطر: {}",
-                a.score,
-                level_ar(&a.level),
-                a.rules_count,
-                data.findings.len(),
-                a.matched
-            ));
-            docx_line(&mut paragraphs, "القواعد والبطاقات استكشافية مرشّحة تحتاج مراجعة المحلل.");
+            docx_line(
+                &mut paragraphs,
+                &format!(
+                    "الدرجة {}/100 — {} · قواعد: {} · ملاحظات: {} · بلغ وزن الخطر: {}",
+                    a.score,
+                    level_ar(&a.level),
+                    a.rules_count,
+                    data.findings.len(),
+                    a.matched
+                ),
+            );
+            docx_line(
+                &mut paragraphs,
+                "القواعد والبطاقات استكشافية مرشّحة تحتاج مراجعة المحلل.",
+            );
         }
         None => docx_line(&mut paragraphs, "لم يُقيَّم هذا الدليل بعد."),
     }
@@ -821,16 +909,26 @@ fn docx_document(data: &ReportData) -> String {
             .take(if is_custody(data) { 40 } else { 200 })
             .map(|p| format!("{} ({})", p.name, p.pid))
             .collect();
-        docx_mono(&mut paragraphs, &if names.is_empty() { "—".to_string() } else { names.join(" -> ") });
+        docx_mono(
+            &mut paragraphs,
+            &if names.is_empty() {
+                "—".to_string()
+            } else {
+                names.join(" -> ")
+            },
+        );
     }
 
     if is_tech(data) || (data.include_tree && !is_custody(data)) {
         docx_heading(&mut paragraphs, "نتائج قواعد العمليات");
         for finding in data.findings.iter().filter(|f| f.kind == "proc").take(200) {
-            docx_mono(&mut paragraphs, &format!(
-                "[{}] PID {} · {} · {}",
-                finding.rule_id, finding.pid, finding.tone, finding.evidence
-            ));
+            docx_mono(
+                &mut paragraphs,
+                &format!(
+                    "[{}] PID {} · {} · {}",
+                    finding.rule_id, finding.pid, finding.tone, finding.evidence
+                ),
+            );
         }
     }
 
@@ -840,7 +938,10 @@ fn docx_document(data: &ReportData) -> String {
             docx_line(&mut paragraphs, "لا بطاقة بدون دليل من إحدى الإضافات.");
         }
         for card in &data.attack {
-            docx_mono(&mut paragraphs, &format!("{} · {} · {}", card.id, card.name, card.tactic));
+            docx_mono(
+                &mut paragraphs,
+                &format!("{} · {} · {}", card.id, card.name, card.tactic),
+            );
             for evidence in &card.evidence {
                 docx_mono(&mut paragraphs, &format!("  {evidence}"));
             }
@@ -865,21 +966,38 @@ fn docx_document(data: &ReportData) -> String {
         } else {
             if let Some(first) = data.yara.first() {
                 docx_mono(&mut paragraphs, &format!("rules: {}", first.rules_path));
-                docx_mono(&mut paragraphs, &format!("rules_sha256: {}", first.rules_sha256));
-                docx_mono(&mut paragraphs, &format!("scanned_utc: {} · plugin: {}", first.scanned_utc, first.plugin));
+                docx_mono(
+                    &mut paragraphs,
+                    &format!("rules_sha256: {}", first.rules_sha256),
+                );
+                docx_mono(
+                    &mut paragraphs,
+                    &format!(
+                        "scanned_utc: {} · plugin: {}",
+                        first.scanned_utc, first.plugin
+                    ),
+                );
             }
             for count in &data.yara_counts {
-                docx_mono(&mut paragraphs, &format!("{} · {} · {}", count.rule, count.plugin, count.count));
+                docx_mono(
+                    &mut paragraphs,
+                    &format!("{} · {} · {}", count.rule, count.plugin, count.count),
+                );
             }
             for m in data.yara.iter().take(REPORT_LIST_LIMIT as usize) {
-                docx_mono(&mut paragraphs, &format!(
-                    "{} · {} · PID {} · {} · {}",
-                    m.rule,
-                    m.offset.clone().unwrap_or_default(),
-                    m.pid.map(|p| p.to_string()).unwrap_or_else(|| "-".to_string()),
-                    m.target.clone().unwrap_or_default(),
-                    m.value.clone().unwrap_or_default()
-                ));
+                docx_mono(
+                    &mut paragraphs,
+                    &format!(
+                        "{} · {} · PID {} · {} · {}",
+                        m.rule,
+                        m.offset.clone().unwrap_or_default(),
+                        m.pid
+                            .map(|p| p.to_string())
+                            .unwrap_or_else(|| "-".to_string()),
+                        m.target.clone().unwrap_or_default(),
+                        m.value.clone().unwrap_or_default()
+                    ),
+                );
             }
         }
     }
@@ -890,26 +1008,38 @@ fn docx_document(data: &ReportData) -> String {
             docx_line(&mut paragraphs, "لا ملفات مستخرجة من الذاكرة لهذه القضية.");
         }
         for f in data.files.iter().take(REPORT_LIST_LIMIT as usize) {
-            docx_mono(&mut paragraphs, &format!("{} · {} B · {} · {}", f.name, f.size, f.sha256, f.path));
+            docx_mono(
+                &mut paragraphs,
+                &format!("{} · {} B · {} · {}", f.name, f.size, f.sha256, f.path),
+            );
         }
     }
 
     if !data.contradictions.is_empty() {
         docx_heading(&mut paragraphs, "مراجعة التناقضات");
         for c in &data.contradictions {
-            docx_mono(&mut paragraphs, &format!("[{}] PID {} · {} · {}", c.kind, c.pid, c.detail, c.source));
+            docx_mono(
+                &mut paragraphs,
+                &format!("[{}] PID {} · {} · {}", c.kind, c.pid, c.detail, c.source),
+            );
         }
     }
 
     if is_tech(data) || is_custody(data) {
         docx_heading(&mut paragraphs, "سجل التدقيق (UTC)");
         for entry in &data.audit {
-            docx_mono(&mut paragraphs, &format!("{} · {} · {}", entry.utc, entry.action, entry.detail));
+            docx_mono(
+                &mut paragraphs,
+                &format!("{} · {} · {}", entry.utc, entry.action, entry.detail),
+            );
         }
     }
 
     docx_heading(&mut paragraphs, "بيانات التصدير");
-    docx_mono(&mut paragraphs, &format!("exported_utc: {}", data.exported_utc));
+    docx_mono(
+        &mut paragraphs,
+        &format!("exported_utc: {}", data.exported_utc),
+    );
     docx_mono(&mut paragraphs, &format!("template: {}", data.template));
 
     format!(
@@ -1233,7 +1363,11 @@ pub fn export(
     if data.verify_image {
         let now = data.image_sha256_now.clone().unwrap_or_default();
         let same = !now.is_empty() && now.eq_ignore_ascii_case(&data.case.sha256);
-        let action = if same { "image.verified" } else { "image.changed" };
+        let action = if same {
+            "image.verified"
+        } else {
+            "image.changed"
+        };
         let detail = format!(
             "state={} stored={} now={}",
             if same { "match" } else { "changed" },
@@ -1254,7 +1388,10 @@ pub fn export(
         );
     }
 
-    let detail = format!("format={format} template={} bytes={bytes} sha256={sha256}", data.template);
+    let detail = format!(
+        "format={format} template={} bytes={bytes} sha256={sha256}",
+        data.template
+    );
     db::audit(conn, Some(&data.case.id), "report.export", &detail)?;
     let _ = db::append_audit_file(
         Path::new(&data.case.case_dir),
@@ -1292,5 +1429,315 @@ mod tests {
     #[test]
     fn private_addresses_are_not_urls() {
         assert!(file_url(Path::new(r"C:\a b\c.html")).ends_with("a%20b/c.html"));
+    }
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+
+    struct ZipEntry {
+        name: String,
+        data: Vec<u8>,
+        method: u16,
+    }
+
+    fn le16(bytes: &[u8], at: usize) -> u16 {
+        u16::from_le_bytes([bytes[at], bytes[at + 1]])
+    }
+
+    fn le32(bytes: &[u8], at: usize) -> u32 {
+        u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+    }
+
+    /// Reads the package back the way Word would: through the central
+    /// directory, not the writer's own bookkeeping, and checks every entry's
+    /// CRC against its bytes.
+    fn read_stored_zip(bytes: &[u8]) -> Vec<ZipEntry> {
+        assert!(bytes.len() > 22, "package is too short to be a zip");
+        let eocd = bytes.len() - 22;
+        assert_eq!(
+            &bytes[eocd..eocd + 4],
+            b"PK\x05\x06",
+            "missing end of central directory"
+        );
+        let count = le16(bytes, eocd + 10) as usize;
+        let central_size = le32(bytes, eocd + 12) as usize;
+        let mut cursor = le32(bytes, eocd + 16) as usize;
+        assert_eq!(
+            cursor + central_size,
+            eocd,
+            "central directory does not end at the record"
+        );
+        let mut entries = Vec::new();
+        for _ in 0..count {
+            assert_eq!(
+                &bytes[cursor..cursor + 4],
+                b"PK\x01\x02",
+                "bad central entry"
+            );
+            let method = le16(bytes, cursor + 10);
+            let crc = le32(bytes, cursor + 16);
+            let size = le32(bytes, cursor + 20) as usize;
+            let name_len = le16(bytes, cursor + 28) as usize;
+            let extra_len = le16(bytes, cursor + 30) as usize;
+            let comment_len = le16(bytes, cursor + 32) as usize;
+            let local = le32(bytes, cursor + 42) as usize;
+            let name = String::from_utf8(bytes[cursor + 46..cursor + 46 + name_len].to_vec())
+                .expect("entry names must be UTF-8");
+            assert_eq!(
+                &bytes[local..local + 4],
+                b"PK\x03\x04",
+                "bad local header for {name}"
+            );
+            let local_name_len = le16(bytes, local + 26) as usize;
+            let local_extra_len = le16(bytes, local + 28) as usize;
+            let start = local + 30 + local_name_len + local_extra_len;
+            let data = bytes[start..start + size].to_vec();
+            assert_eq!(crc32(&data), crc, "CRC mismatch for {name}");
+            entries.push(ZipEntry { name, data, method });
+            cursor += 46 + name_len + extra_len + comment_len;
+        }
+        entries
+    }
+
+    fn entry<'a>(entries: &'a [ZipEntry], name: &str) -> &'a [u8] {
+        let found = entries
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap_or_else(|| panic!("missing package part: {name}"));
+        assert_eq!(found.method, 0, "{name} must be stored, not deflated");
+        &found.data
+    }
+
+    fn fixture(tag: &str) -> (rusqlite::Connection, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("fs-report-{tag}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let case_dir = dir.join("case");
+        std::fs::create_dir_all(&case_dir).unwrap();
+        std::fs::write(dir.join("dump.mem"), vec![0u8; 4096]).unwrap();
+
+        let mut conn = db::open(&dir.join("test.db")).unwrap();
+        let case = CaseRecord {
+            id: "FS-20261202-0001".into(),
+            image_path: dir.join("dump.mem").to_string_lossy().to_string(),
+            image_name: "dump.mem".into(),
+            image_size: 4096,
+            sha256: "b".repeat(64),
+            created_utc: "2026-12-02T10:00:00Z".into(),
+            analyst: "محلل <تجريبي>".into(),
+            case_dir: case_dir.to_string_lossy().to_string(),
+            status: "scanned".into(),
+            vol_version: Some("2.28.2".into()),
+            os_name: Some("Windows 11".into()),
+        };
+        db::insert_case(&conn, &case).unwrap();
+        db::insert_info_rows(
+            &mut conn,
+            &case.id,
+            &[("NtProductType".into(), "WinNT".into())],
+        )
+        .unwrap();
+        db::insert_run(
+            &conn,
+            &case.id,
+            "windows.pslist.PsList",
+            "2026-12-02T10:01:00Z",
+            "2026-12-02T10:01:04Z",
+            0,
+            120,
+            4100,
+            true,
+            None,
+        )
+        .unwrap();
+        db::insert_run(
+            &conn,
+            &case.id,
+            "windows.handles.Handles",
+            "2026-12-02T10:02:00Z",
+            "2026-12-02T10:02:01Z",
+            1,
+            0,
+            900,
+            false,
+            Some("symbols missing"),
+        )
+        .unwrap();
+        db::replace_assessment(
+            &mut conn,
+            &case.id,
+            &AssessmentRow {
+                score: 62,
+                level: "sus".into(),
+                matched: 1,
+                evaluated_utc: "2026-12-02T10:03:00Z".into(),
+                rules_count: 31,
+                warning: None,
+            },
+            &[FindingRow {
+                kind: "proc".into(),
+                pid: 812,
+                rule_id: "proc.unbacked".into(),
+                tone: "danger".into(),
+                state: "confirmed".into(),
+                weight: 25,
+                evidence: "a<b & \"c\"".into(),
+                target: None,
+                source_plugin: Some("windows.pslist.PsList".into()),
+                source_line: Some(4),
+                attack_id: Some("T1055".into()),
+                attack_name: Some("Process Injection".into()),
+                attack_tactic: Some("Defense Evasion".into()),
+            }],
+        )
+        .unwrap();
+        db::insert_note(
+            &conn,
+            &case.id,
+            "case",
+            None,
+            "ملاحظة المحلل",
+            None,
+            "review",
+        )
+        .unwrap();
+        (conn, dir)
+    }
+
+    fn request(format: &str, template: &str) -> ExportRequest {
+        ExportRequest {
+            case_id: "FS-20261202-0001".into(),
+            format: format.into(),
+            template: template.into(),
+            include_tree: true,
+            include_mitre: true,
+            include_ioc: true,
+            include_yara: false,
+            include_files: false,
+            verify_image: false,
+        }
+    }
+
+    #[test]
+    fn docx_export_is_a_valid_wordprocessing_package() {
+        let (mut conn, dir) = fixture("docx");
+        let result = export(&mut conn, &request("docx", "tech"), |_, _| {}).expect("docx export");
+
+        assert!(result.path.ends_with(".docx"));
+        assert!(Path::new(&result.path).starts_with(dir.join("case").join("reports")));
+        let bytes = std::fs::read(&result.path).unwrap();
+        assert_eq!(bytes.len() as u64, result.bytes);
+        assert_eq!(
+            hash::sha256_file(Path::new(&result.path), |_, _| {}).unwrap(),
+            result.sha256
+        );
+
+        let entries = read_stored_zip(&bytes);
+        let mut names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["[Content_Types].xml", "_rels/.rels", "word/document.xml"]
+        );
+        let types = String::from_utf8(entry(&entries, "[Content_Types].xml").to_vec()).unwrap();
+        assert!(types.contains("wordprocessingml.document.main+xml"));
+        let rels = String::from_utf8(entry(&entries, "_rels/.rels").to_vec()).unwrap();
+        assert!(rels.contains("Target=\"word/document.xml\""));
+
+        let document = String::from_utf8(entry(&entries, "word/document.xml").to_vec()).unwrap();
+        assert!(document.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\""));
+        assert!(document.contains("<w:body>") && document.ends_with("</w:document>"));
+        assert!(
+            document.contains("<w:bidi/>"),
+            "Arabic paragraphs need RTL direction"
+        );
+        assert!(document.contains("FS-20261202-0001"));
+        assert!(document.contains("التقرير الجنائي التقني"));
+        assert!(
+            document.contains("سجل التدقيق"),
+            "the technical template carries the audit trail"
+        );
+        assert!(
+            document.contains("محلل &lt;تجريبي&gt;"),
+            "user text must be escaped exactly once"
+        );
+        assert!(document.contains(&"b".repeat(64)));
+        assert!(
+            !document.contains("<تجريبي>"),
+            "raw markup leaked into the document"
+        );
+
+        // The export is recorded, with the digest of the file that was written.
+        let audit = db::audit_rows(&conn, "FS-20261202-0001").unwrap();
+        let row = audit
+            .iter()
+            .find(|a| a.action == "report.export")
+            .expect("audit row");
+        assert!(row.detail.contains("format=docx"));
+        assert!(row.detail.contains(&result.sha256));
+        let log = std::fs::read_to_string(dir.join("case").join("audit.log")).unwrap();
+        assert!(log.contains("report.export"));
+    }
+
+    #[test]
+    fn exec_template_omits_the_technical_audit_trail() {
+        let (mut conn, _dir) = fixture("docx-exec");
+        let result = export(&mut conn, &request("docx", "exec"), |_, _| {}).unwrap();
+        let bytes = std::fs::read(&result.path).unwrap();
+        let entries = read_stored_zip(&bytes);
+        let document = String::from_utf8(entry(&entries, "word/document.xml").to_vec()).unwrap();
+        assert!(document.contains("تقرير تنفيذي"));
+        assert!(!document.contains("سجل التدقيق"));
+    }
+
+    #[test]
+    fn json_export_describes_the_written_file() {
+        let (mut conn, _dir) = fixture("json");
+        let result = export(&mut conn, &request("json", "tech"), |_, _| {}).unwrap();
+        let text = std::fs::read_to_string(&result.path).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+        assert!(parsed["tool"].as_str().unwrap().starts_with("VEXORA "));
+        assert_eq!(parsed["case"]["id"], "FS-20261202-0001");
+        assert_eq!(parsed["assessment"]["score"], 62);
+        assert_eq!(parsed["findings"].as_array().unwrap().len(), 1);
+        assert_eq!(parsed["integrity"]["readOnly"], true);
+        assert_eq!(parsed["integrity"]["hashVerified"], false);
+        assert_eq!(parsed["integrity"]["imageSizeNow"], 4096);
+        assert_eq!(parsed["includes"]["yara"], false);
+        assert_eq!(parsed["assessment"]["level"], "sus");
+        assert_eq!(result.sha256.len(), 64);
+        assert_eq!(result.bytes, text.len() as u64);
+    }
+
+    #[test]
+    fn pdf_export_is_a_pdf_when_a_printer_is_installed() {
+        // Printing needs Edge or Chrome; without one the exporter is documented
+        // to fail with a printable HTML fallback instead of writing a bad PDF.
+        if printing_engines().is_empty() {
+            eprintln!("no Edge/Chrome on this machine: PDF printing cannot be exercised");
+            return;
+        }
+        let (mut conn, _dir) = fixture("pdf");
+        let result = export(&mut conn, &request("pdf", "tech"), |_, _| {}).expect("pdf export");
+        let bytes = std::fs::read(&result.path).unwrap();
+        assert_eq!(bytes.len() as u64, result.bytes);
+        assert!(
+            bytes.starts_with(b"%PDF-1."),
+            "not a PDF: {:?}",
+            &bytes[..5]
+        );
+        let tail = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(2048)..]);
+        assert!(tail.contains("%%EOF"), "PDF is not terminated");
+        let pages = bytes.windows(5).filter(|w| w == b"/Page").count();
+        // At minimum the object table itself has to exist; a one-page report
+        // is fine, an empty file is not.
+        assert!(
+            bytes.len() > 2000,
+            "PDF is suspiciously small: {} bytes",
+            bytes.len()
+        );
+        assert!(pages >= 1, "PDF has no page objects");
+        assert!(result.path.ends_with(".pdf"));
     }
 }

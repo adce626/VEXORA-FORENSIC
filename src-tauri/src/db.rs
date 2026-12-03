@@ -391,41 +391,91 @@ CREATE INDEX IF NOT EXISTS idx_filehash_case ON file_hashes(case_id);
 CREATE INDEX IF NOT EXISTS idx_filehash_sha ON file_hashes(case_id, sha256);
 "#;
 
-pub fn open(path: &Path) -> Result<Connection, String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("تعذر إنشاء مجلد قاعدة البيانات: {e}"))?;
-    }
-    let conn = Connection::open(path).map_err(|e| format!("تعذر فتح قاعدة البيانات: {e}"))?;
-    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
-        .map_err(|e| format!("تعذر تهيئة قاعدة البيانات: {e}"))?;
-    conn.execute_batch(SCHEMA)
-        .map_err(|e| format!("تعذر إنشاء الجداول: {e}"))?;
+/// Schema version stored in `PRAGMA user_version`. Add a step to [`migrate`]
+/// and raise this together, never on its own.
+pub const SCHEMA_VERSION: i64 = 1;
 
-    // Forward-compatible migration for databases created by earlier versions.
-    for (table, column, decl) in [
-        ("procs", "source_plugin", "TEXT"),
-        ("procs", "source_line", "INTEGER"),
-        ("net", "source_plugin", "TEXT"),
-        ("net", "source_line", "INTEGER"),
-        ("mem", "source_plugin", "TEXT"),
-        ("mem", "source_line", "INTEGER"),
-        ("findings", "source_plugin", "TEXT"),
-        ("findings", "source_line", "INTEGER"),
-    ] {
+/// Columns added after the first shipped schema. SQLite has no
+/// `ADD COLUMN IF NOT EXISTS`, so each one is checked before it is added; the
+/// check is idempotent, which lets migration 1 run on both a fresh database
+/// (the base schema already has them) and one written by an older build.
+const ADDED_COLUMNS: [(&str, &str, &str); 8] = [
+    ("procs", "source_plugin", "TEXT"),
+    ("procs", "source_line", "INTEGER"),
+    ("net", "source_plugin", "TEXT"),
+    ("net", "source_line", "INTEGER"),
+    ("mem", "source_plugin", "TEXT"),
+    ("mem", "source_line", "INTEGER"),
+    ("findings", "source_plugin", "TEXT"),
+    ("findings", "source_line", "INTEGER"),
+];
+
+/// Brings a database up to [`SCHEMA_VERSION`] in place.
+///
+/// Every step runs in one transaction together with its `user_version` bump,
+/// so an interrupted upgrade leaves the previous version intact instead of a
+/// half-applied schema. A database created by a newer build is left untouched:
+/// its schema already knows more than this binary does.
+fn migrate(conn: &mut Connection) -> Result<(), String> {
+    let mut version: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|e| format!("تعذر قراءة إصدار المخطط: {e}"))?;
+    if version >= SCHEMA_VERSION {
+        return Ok(());
+    }
+
+    while version < SCHEMA_VERSION {
+        let step = version + 1;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("تعذر بدء ترحيل قاعدة البيانات: {e}"))?;
+        match step {
+            1 => {
+                // Idempotent by construction: every statement is IF NOT EXISTS,
+                // so this also completes a database created by an older build.
+                tx.execute_batch(SCHEMA)
+                    .map_err(|e| format!("تعذر إنشاء الجداول: {e}"))?;
+                add_columns(&tx)?;
+            }
+            other => return Err(format!("ترحيل غير معروف: {other}")),
+        }
+        tx.pragma_update(None, "user_version", step)
+            .map_err(|e| format!("تعذر حفظ إصدار المخطط: {e}"))?;
+        tx.commit()
+            .map_err(|e| format!("تعذر إنهاء ترحيل قاعدة البيانات: {e}"))?;
+        version = step;
+    }
+    Ok(())
+}
+
+fn add_columns(conn: &Connection) -> Result<(), String> {
+    for (table, column, decl) in ADDED_COLUMNS {
         let exists: bool = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
                 params![table, column],
                 |row| row.get::<_, i64>(0).map(|n| n > 0),
             )
-            .unwrap_or(false);
+            .map_err(|e| format!("تعذر فحص العمود {table}.{column}: {e}"))?;
         if !exists {
-            let _ = conn.execute(
+            conn.execute(
                 &format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"),
                 [],
-            );
+            )
+            .map_err(|e| format!("تعذر إضافة العمود {table}.{column}: {e}"))?;
         }
     }
+    Ok(())
+}
+
+pub fn open(path: &Path) -> Result<Connection, String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("تعذر إنشاء مجلد قاعدة البيانات: {e}"))?;
+    }
+    let mut conn = Connection::open(path).map_err(|e| format!("تعذر فتح قاعدة البيانات: {e}"))?;
+    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
+        .map_err(|e| format!("تعذر تهيئة قاعدة البيانات: {e}"))?;
+    migrate(&mut conn)?;
     Ok(conn)
 }
 
@@ -527,12 +577,18 @@ pub fn set_case_status(
     Ok(())
 }
 
-pub fn insert_info_rows(conn: &mut Connection, case_id: &str, rows: &[(String, String)]) -> Result<(), String> {
+pub fn insert_info_rows(
+    conn: &mut Connection,
+    case_id: &str,
+    rows: &[(String, String)],
+) -> Result<(), String> {
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     {
         let mut stmt = tx
-            .prepare("INSERT INTO info_rows (case_id, key, value) VALUES (?1, ?2, ?3)
-                      ON CONFLICT(case_id, key) DO UPDATE SET value = excluded.value")
+            .prepare(
+                "INSERT INTO info_rows (case_id, key, value) VALUES (?1, ?2, ?3)
+                      ON CONFLICT(case_id, key) DO UPDATE SET value = excluded.value",
+            )
             .map_err(|e| e.to_string())?;
         for (k, v) in rows {
             stmt.execute(params![case_id, k, v])
@@ -729,7 +785,11 @@ pub fn net(conn: &Connection, case_id: &str) -> Result<Vec<NetRow>, String> {
     Ok(rows)
 }
 
-pub fn replace_timeline(conn: &mut Connection, case_id: &str, rows: &[TimelineRow]) -> Result<(), String> {
+pub fn replace_timeline(
+    conn: &mut Connection,
+    case_id: &str,
+    rows: &[TimelineRow],
+) -> Result<(), String> {
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     tx.execute("DELETE FROM timeline WHERE case_id = ?1", params![case_id])
         .map_err(|e| e.to_string())?;
@@ -740,8 +800,10 @@ pub fn replace_timeline(conn: &mut Connection, case_id: &str, rows: &[TimelineRo
             )
             .map_err(|e| e.to_string())?;
         for (i, r) in rows.iter().enumerate() {
-            stmt.execute(params![case_id, i as i64, r.utc, r.kind, r.label, r.source, r.tone])
-                .map_err(|e| format!("تعذر حفظ الخط الزمني: {e}"))?;
+            stmt.execute(params![
+                case_id, i as i64, r.utc, r.kind, r.label, r.source, r.tone
+            ])
+            .map_err(|e| format!("تعذر حفظ الخط الزمني: {e}"))?;
         }
     }
     tx.commit().map_err(|e| e.to_string())
@@ -945,7 +1007,12 @@ pub fn audit_rows(conn: &Connection, case_id: &str) -> Result<Vec<AuditRow>, Str
     Ok(rows)
 }
 
-pub fn audit(conn: &Connection, case_id: Option<&str>, action: &str, detail: &str) -> Result<(), String> {
+pub fn audit(
+    conn: &Connection,
+    case_id: Option<&str>,
+    action: &str,
+    detail: &str,
+) -> Result<(), String> {
     conn.execute(
         "INSERT INTO audit (case_id, utc, action, detail) VALUES (?1, ?2, ?3, ?4)",
         params![case_id, crate::timefmt::now_utc(), action, detail],
@@ -955,7 +1022,13 @@ pub fn audit(conn: &Connection, case_id: Option<&str>, action: &str, detail: &st
 }
 
 /// Append-only text mirror of the audit trail inside the case folder.
-pub fn append_audit_file(dir: &Path, utc: &str, case_id: &str, action: &str, detail: &str) -> Result<(), String> {
+pub fn append_audit_file(
+    dir: &Path,
+    utc: &str,
+    case_id: &str,
+    action: &str,
+    detail: &str,
+) -> Result<(), String> {
     use std::io::Write;
     std::fs::create_dir_all(dir).map_err(|e| format!("تعذر الوصول إلى مجلد القضية: {e}"))?;
     let path = dir.join("audit.log");
@@ -1022,8 +1095,11 @@ pub fn notes(conn: &Connection, case_id: &str) -> Result<Vec<NoteRow>, String> {
 }
 
 pub fn set_note_status(conn: &Connection, id: i64, status: &str) -> Result<(), String> {
-    conn.execute("UPDATE notes SET status = ?2 WHERE id = ?1", params![id, status])
-        .map_err(|e| format!("تعذر تحديث الملاحظة: {e}"))?;
+    conn.execute(
+        "UPDATE notes SET status = ?2 WHERE id = ?1",
+        params![id, status],
+    )
+    .map_err(|e| format!("تعذر تحديث الملاحظة: {e}"))?;
     Ok(())
 }
 
@@ -1075,7 +1151,11 @@ pub fn replace_yara_matches(
     tx.commit().map_err(|e| e.to_string())
 }
 
-pub fn yara_matches(conn: &Connection, case_id: &str, limit: i64) -> Result<Vec<YaraMatchRow>, String> {
+pub fn yara_matches(
+    conn: &Connection,
+    case_id: &str,
+    limit: i64,
+) -> Result<Vec<YaraMatchRow>, String> {
     let mut stmt = conn
         .prepare(
             "SELECT rule, component, target, pid, offset, value, plugin, rules_path, rules_sha256, scanned_utc
@@ -1131,8 +1211,11 @@ pub fn replace_file_hashes(
     rows: &[FileHashRow],
 ) -> Result<(), String> {
     let tx = conn.transaction().map_err(|e| e.to_string())?;
-    tx.execute("DELETE FROM file_hashes WHERE case_id = ?1", params![case_id])
-        .map_err(|e| format!("تعذر تحديث بصمات الملفات: {e}"))?;
+    tx.execute(
+        "DELETE FROM file_hashes WHERE case_id = ?1",
+        params![case_id],
+    )
+    .map_err(|e| format!("تعذر تحديث بصمات الملفات: {e}"))?;
     {
         let mut stmt = tx
             .prepare(
@@ -1156,7 +1239,11 @@ pub fn replace_file_hashes(
     tx.commit().map_err(|e| e.to_string())
 }
 
-pub fn file_hashes(conn: &Connection, case_id: &str, limit: i64) -> Result<Vec<FileHashRow>, String> {
+pub fn file_hashes(
+    conn: &Connection,
+    case_id: &str,
+    limit: i64,
+) -> Result<Vec<FileHashRow>, String> {
     let mut stmt = conn
         .prepare(
             "SELECT file_name, path, size, sha256, dumped_utc FROM file_hashes
@@ -1180,8 +1267,11 @@ pub fn file_hashes(conn: &Connection, case_id: &str, limit: i64) -> Result<Vec<F
 }
 
 pub fn delete_file_hashes(conn: &Connection, case_id: &str) -> Result<(), String> {
-    conn.execute("DELETE FROM file_hashes WHERE case_id = ?1", params![case_id])
-        .map_err(|e| format!("تعذر مسح بصمات الملفات: {e}"))?;
+    conn.execute(
+        "DELETE FROM file_hashes WHERE case_id = ?1",
+        params![case_id],
+    )
+    .map_err(|e| format!("تعذر مسح بصمات الملفات: {e}"))?;
     Ok(())
 }
 
@@ -1239,9 +1329,33 @@ mod tests {
 
         assert_eq!(list_cases(&conn).unwrap().len(), 2);
 
-        set_case_status(&conn, "FS-1", "info_done", Some("2.28.2"), Some("Windows 11")).unwrap();
-        insert_info_rows(&mut conn, "FS-1", &[("NtBuildLab".into(), "26200.1".into())]).unwrap();
-        let id = insert_run(&conn, "FS-1", "windows.info.Info", "t0", "t1", 0, 42, 3300, true, None).unwrap();
+        set_case_status(
+            &conn,
+            "FS-1",
+            "info_done",
+            Some("2.28.2"),
+            Some("Windows 11"),
+        )
+        .unwrap();
+        insert_info_rows(
+            &mut conn,
+            "FS-1",
+            &[("NtBuildLab".into(), "26200.1".into())],
+        )
+        .unwrap();
+        let id = insert_run(
+            &conn,
+            "FS-1",
+            "windows.info.Info",
+            "t0",
+            "t1",
+            0,
+            42,
+            3300,
+            true,
+            None,
+        )
+        .unwrap();
         assert!(id > 0);
 
         let case = get_case(&conn, "FS-1").unwrap().unwrap();
@@ -1270,10 +1384,111 @@ mod tests {
     fn audit_file_appends_lines() {
         let (conn, dir) = tmp_db("audit");
         insert_case(&conn, &sample("FS-9")).unwrap();
-        append_audit_file(&dir, "2026-11-28T03:00:00Z", "FS-9", "case.created", "sha256=aa").unwrap();
-        append_audit_file(&dir, "2026-11-28T03:00:05Z", "FS-9", "plugin.run", "windows.info.Info").unwrap();
+        append_audit_file(
+            &dir,
+            "2026-11-28T03:00:00Z",
+            "FS-9",
+            "case.created",
+            "sha256=aa",
+        )
+        .unwrap();
+        append_audit_file(
+            &dir,
+            "2026-11-28T03:00:05Z",
+            "FS-9",
+            "plugin.run",
+            "windows.info.Info",
+        )
+        .unwrap();
         let text = std::fs::read_to_string(dir.join("audit.log")).unwrap();
         assert_eq!(text.lines().count(), 2);
         assert!(text.contains("plugin.run"));
+    }
+
+    fn version(conn: &Connection) -> i64 {
+        conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    fn has_column(conn: &Connection, table: &str, column: &str) -> bool {
+        conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
+            params![table, column],
+            |row| row.get::<_, i64>(0).map(|n| n > 0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_new_database_is_at_the_latest_version() {
+        let (conn, _dir) = tmp_db("fresh-version");
+        assert_eq!(version(&conn), SCHEMA_VERSION);
+        for (table, column, _) in ADDED_COLUMNS {
+            assert!(has_column(&conn, table, column), "{table}.{column} missing");
+        }
+        let tables: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'file_hashes'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 1);
+    }
+
+    #[test]
+    fn a_legacy_database_upgrades_and_keeps_its_rows() {
+        let dir = std::env::temp_dir().join("fs-db-legacy");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("legacy.db");
+        {
+            // The 2.0.2 shape: no provenance columns, no user_version.
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE cases (id TEXT PRIMARY KEY, image_path TEXT NOT NULL, image_name TEXT NOT NULL,
+                   image_size INTEGER NOT NULL, sha256 TEXT NOT NULL, created_utc TEXT NOT NULL,
+                   analyst TEXT NOT NULL DEFAULT '', case_dir TEXT NOT NULL, status TEXT NOT NULL,
+                   vol_version TEXT, os_name TEXT);
+                 CREATE TABLE procs (case_id TEXT NOT NULL, seq INTEGER NOT NULL, pid INTEGER NOT NULL,
+                   ppid INTEGER NOT NULL, name TEXT NOT NULL, path TEXT, cmd TEXT, created_utc TEXT,
+                   exited_utc TEXT, depth INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (case_id, seq));",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO cases (id, image_path, image_name, image_size, sha256, created_utc, case_dir, status)
+                 VALUES ('FS-OLD', 'C:\\old.mem', 'old.mem', 10, 'c', '2026-01-01T00:00:00Z', 'C:\\old', 'created')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO procs (case_id, seq, pid, ppid, name) VALUES ('FS-OLD', 0, 4, 0, 'System')",
+                [],
+            )
+            .unwrap();
+        }
+
+        let conn = open(&db).unwrap();
+        assert_eq!(version(&conn), SCHEMA_VERSION);
+        assert!(has_column(&conn, "procs", "source_plugin"));
+        assert!(has_column(&conn, "findings", "attack_tactic"));
+        assert_eq!(list_cases(&conn).unwrap().len(), 1);
+        let rows = procs(&conn, "FS-OLD").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "System");
+        assert!(rows[0].source_plugin.is_none());
+        // Reopening must not re-run anything or reset the version.
+        drop(conn);
+        assert_eq!(version(&open(&db).unwrap()), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn a_newer_database_is_not_downgraded() {
+        let (conn, dir) = tmp_db("newer");
+        conn.pragma_update(None, "user_version", SCHEMA_VERSION + 7)
+            .unwrap();
+        drop(conn);
+        let conn = open(&dir.join("test.db")).unwrap();
+        assert_eq!(version(&conn), SCHEMA_VERSION + 7);
     }
 }

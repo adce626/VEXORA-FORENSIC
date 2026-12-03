@@ -55,8 +55,8 @@ pub fn prepare_symbols(
             "انتهت المهلة بعد {seconds} ثانية قبل اكتمال تنزيل الرموز."
         ));
     }
-    let (files, bytes, kernel) = scan(&dir)
-        .map_err(|e| format!("تعذر قراءة مجلد الرموز {}: {e}", dir.display()))?;
+    let (files, bytes, kernel) =
+        scan(&dir).map_err(|e| format!("تعذر قراءة مجلد الرموز {}: {e}", dir.display()))?;
     if files == 0 {
         return Err(format!(
             "لم يُكتب أي ملف رموز في {}. تحقق من اتصال الإنترنت ثم أعد المحاولة. {}",

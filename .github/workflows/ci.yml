@@ -31,6 +31,8 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -62,6 +64,13 @@ jobs:
       # Tauri embeds dist/ at compile time, so this must run before cargo.
       - name: Frontend typecheck and build
         run: npm run build
+
+      # Formatting is checked before the build: `cargo fmt` touches every file,
+      # so a failure here is a style-only failure and must not be mixed with
+      # compilation errors.
+      - name: Rust formatting
+        working-directory: src-tauri
+        run: cargo fmt --all -- --check
 
       # Includes the engine manifest check and the phase-3 engine tests.
       - name: cargo test --locked

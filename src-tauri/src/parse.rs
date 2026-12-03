@@ -373,7 +373,8 @@ pub fn parse_filescan(rows: &[Value]) -> Vec<FileEntry> {
 pub fn annotate_file_lines(raw: &str, entries: &mut [FileEntry]) {
     let mut cursor = 0usize;
     for entry in entries.iter_mut() {
-        let escaped = serde_json::to_string(&entry.name).unwrap_or_else(|_| format!("\"{}\"", entry.name));
+        let escaped =
+            serde_json::to_string(&entry.name).unwrap_or_else(|_| format!("\"{}\"", entry.name));
         let needle = format!("\"Name\": {}", escaped);
         if let Some(line) = find_line(raw, &needle, &mut cursor) {
             entry.line = Some(line);
@@ -404,7 +405,8 @@ pub fn parse_scheduled_tasks(rows: &[Value]) -> Vec<TaskEntry> {
                 name,
                 action: text(obj.get("Action")),
                 args: text(obj.get("Action Arguments")),
-                principal: text(obj.get("Principal ID")).or_else(|| text(obj.get("Action Context"))),
+                principal: text(obj.get("Principal ID"))
+                    .or_else(|| text(obj.get("Action Context"))),
                 last_run: text(obj.get("Last Run Time")),
                 line: None,
             })
@@ -415,7 +417,8 @@ pub fn parse_scheduled_tasks(rows: &[Value]) -> Vec<TaskEntry> {
 pub fn annotate_task_lines(raw: &str, entries: &mut [TaskEntry]) {
     let mut cursor = 0usize;
     for entry in entries.iter_mut() {
-        let escaped = serde_json::to_string(&entry.name).unwrap_or_else(|_| format!("\"{}\"", entry.name));
+        let escaped =
+            serde_json::to_string(&entry.name).unwrap_or_else(|_| format!("\"{}\"", entry.name));
         let needle = format!("\"Task Name\": {}", escaped);
         if let Some(line) = find_line(raw, &needle, &mut cursor) {
             entry.line = Some(line);
@@ -465,11 +468,16 @@ pub fn detect_contradictions(
         }
         for (pid, (name, exited)) in &psscan {
             if !pslist.contains_key(pid) {
-                let terminated = exited.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false);
+                let terminated = exited
+                    .as_ref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false);
                 let detail = if terminated {
-                    "Present in psscan with an exit time, absent from pslist (terminated process).".into()
+                    "Present in psscan with an exit time, absent from pslist (terminated process)."
+                        .into()
                 } else {
-                    "Present in psscan, absent from pslist (possible unlinked or hidden process).".into()
+                    "Present in psscan, absent from pslist (possible unlinked or hidden process)."
+                        .into()
                 };
                 out.push(db::ContradictionRow {
                     kind: if terminated {
@@ -488,7 +496,9 @@ pub fn detect_contradictions(
                         kind: "name_mismatch".into(),
                         pid: *pid,
                         name: name.clone(),
-                        detail: format!("Name differs: pslist=\"{pslist_name}\", psscan=\"{name}\"."),
+                        detail: format!(
+                            "Name differs: pslist=\"{pslist_name}\", psscan=\"{name}\"."
+                        ),
                         source: "windows.pslist.PsList vs windows.psscan.PsScan".into(),
                     });
                 }

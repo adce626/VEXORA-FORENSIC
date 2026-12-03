@@ -40,9 +40,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
-            let conn = db::open(&dir.join("forensic-studio.db")).map_err(|e| {
-                std::io::Error::other(format!("تعذر تهيئة قاعدة البيانات: {e}"))
-            })?;
+            let conn = db::open(&dir.join("forensic-studio.db"))
+                .map_err(|e| std::io::Error::other(format!("تعذر تهيئة قاعدة البيانات: {e}")))?;
             vol::set_bundled(vol::find_bundled(&engine_candidates(app.handle())));
             // Verify the shipped engine off-thread (hashing ~87 MB would stall
             // launch); the first scan waits for it via `vol::integrity_gate`.

@@ -8,35 +8,26 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Serialize, Clone)]
-
 #[serde(rename_all = "camelCase")]
 
 pub struct YaraStatus {
-
     pub available: bool,
 
     pub reason: String,
 
     /// `vol -vv -h` output (stdout+stderr) used to prove the diagnosis.
-
     pub raw: String,
-
 }
-
-
 
 /// Runs `vol -vv -h` and reports whether the YARA plugins could be imported.
 
 #[tauri::command]
 
 pub fn yara_status(vol_path: String) -> Result<YaraStatus, String> {
-
     let text = vol::verbose_help(&vol_path)?;
 
     let missing = text.contains("Neither yara-x nor yara-python")
-
         || text.contains("No module named 'yara_x'")
-
         || text.contains("No module named 'yara'");
 
     let listed = text.contains("YaraScan") || text.contains("yarascan");
@@ -44,43 +35,30 @@ pub fn yara_status(vol_path: String) -> Result<YaraStatus, String> {
     let available = !missing && listed;
 
     let reason = if missing {
-
         "لم تُحمّل إضافات YARA: وحدة yara-x أو yara-python غير مثبّتة في بيئة Python التي يعمل بها Volatility (vol -vv -h يطبع: Neither yara-x nor yara-python module was found).".to_string()
-
     } else if !listed {
-
-        "لم تظهر إضافة yarascan في قائمة vol -vv -h؛ تحقق من إصدار Volatility ومن مسار الإضافات.".to_string()
-
+        "لم تظهر إضافة yarascan في قائمة vol -vv -h؛ تحقق من إصدار Volatility ومن مسار الإضافات."
+            .to_string()
     } else {
-
         "إضافات YARA متاحة في المحرك.".to_string()
-
     };
 
     Ok(YaraStatus {
-
         available,
 
         reason,
 
         raw: text,
-
     })
-
 }
 
-
-
 #[derive(Deserialize)]
-
 #[serde(rename_all = "camelCase")]
 
 pub struct YaraScanInput {
-
     pub case_id: String,
 
     /// yarascan.YaraScan | windows.vadyarascan.VadYaraScan
-
     pub plugin: String,
 
     pub rules_path: String,
@@ -95,17 +73,12 @@ pub struct YaraScanInput {
 
     #[serde(default)]
     pub timeout_secs: Option<u64>,
-
 }
 
-
-
 #[derive(Serialize, Clone)]
-
 #[serde(rename_all = "camelCase")]
 
 pub struct YaraScanResult {
-
     pub plugin: String,
 
     pub rules_path: String,
@@ -115,11 +88,9 @@ pub struct YaraScanResult {
     pub raw_path: String,
 
     /// SHA-256 of the rules file used, so the exact rules are citable later.
-
     pub rules_sha256: String,
 
     /// Matches written to `yara_matches` (capped) and whether the cap was hit.
-
     pub stored: usize,
 
     pub truncated: bool,
@@ -127,23 +98,19 @@ pub struct YaraScanResult {
     pub counts: Vec<db::YaraRuleCount>,
 
     pub note: String,
-
 }
 
 /// What a CSV export wrote, what the case holds, and whether the cap was hit.
 
 #[derive(Serialize)]
-
 #[serde(rename_all = "camelCase")]
 
 pub struct YaraExport {
-
     pub rows: i64,
 
     pub total: i64,
 
     pub truncated: bool,
-
 }
 
 /// Writes every stored match of a case to a CSV file the analyst picked,
@@ -153,18 +120,16 @@ pub struct YaraExport {
 #[tauri::command]
 
 pub fn yara_export_csv(
-
     state: State<'_, AppState>,
 
     case_id: String,
 
     path: String,
-
 ) -> Result<YaraExport, String> {
-
     let conn = lock(&state)?;
 
-    let record = db::get_case(&conn, &case_id)?.ok_or_else(|| format!("القضية غير موجودة: {case_id}"))?;
+    let record =
+        db::get_case(&conn, &case_id)?.ok_or_else(|| format!("القضية غير موجودة: {case_id}"))?;
 
     let total = db::yara_match_total(&conn, &case_id)?;
 
@@ -175,91 +140,58 @@ pub fn yara_export_csv(
     let written = rows.len() as i64;
 
     let mut out = String::from(
-
         "rule,plugin,offset,pid,target,component,value,rules_path,rules_sha256,scanned_utc\n",
-
     );
 
     for matched in &rows {
-
         let pid = matched.pid.map(|p| p.to_string()).unwrap_or_default();
 
         let cells = [
-
             matched.rule.as_str(),
-
             matched.plugin.as_str(),
-
             matched.offset.as_deref().unwrap_or(""),
-
             pid.as_str(),
-
             matched.target.as_deref().unwrap_or(""),
-
             matched.component.as_deref().unwrap_or(""),
-
             matched.value.as_deref().unwrap_or(""),
-
             matched.rules_path.as_str(),
-
             matched.rules_sha256.as_str(),
-
             matched.scanned_utc.as_str(),
-
         ];
 
         out.push_str(
-
             &cells
-
                 .iter()
-
                 .map(|cell| csv_cell(cell))
-
                 .collect::<Vec<_>>()
-
                 .join(","),
-
         );
 
         out.push('\n');
-
     }
 
     let path = std::path::PathBuf::from(path.trim().trim_matches('"'));
 
     std::fs::write(&path, out.as_bytes()).map_err(|e| format!("تعذر كتابة ملف CSV: {e}"))?;
 
-        db::audit(
-
+    db::audit(
         &conn,
-
         Some(&case_id),
-
         "yara.export",
-
         &format!("csv={} written={written} total={total}", path.display()),
-
     )?;
 
     // The plain-text trail must carry the export too, not only the database.
 
     let _ = db::append_audit_file(
-
         &PathBuf::from(&record.case_dir),
-
         &timefmt::now_utc(),
-
-                &case_id,
-
+        &case_id,
         "yara.export",
-
         &format!("csv={} written={written} total={total}", path.display()),
-
     );
 
     Ok(export_result(total, written))
-
 }
 
 /// Reports a capped export instead of letting it look complete.
@@ -288,27 +220,19 @@ mod tests {
 }
 
 fn csv_cell(value: &str) -> String {
-
     if value.contains(',') || value.contains('"') || value.contains('\n') {
-
         format!("\"{}\"", value.replace('"', "\"\""))
-
     } else {
-
         value.to_string()
-
     }
-
 }
 
 /// Progress event sent to the UI while a scan runs.
 
 #[derive(Serialize, Clone)]
-
 #[serde(rename_all = "camelCase")]
 
 pub struct YaraProgress {
-
     pub case_id: String,
 
     pub plugin: String,
@@ -316,46 +240,36 @@ pub struct YaraProgress {
     pub percent: u32,
 
     pub line: String,
-
 }
 
 /// Volatility prints `Progress:  64.75` on stderr while it works.
 
 fn vol_progress_percent(line: &str) -> Option<u32> {
-
     let rest = line.split("Progress:").nth(1)?;
 
     let number: String = rest
-
         .chars()
-
         .skip_while(|c| c.is_whitespace())
-
         .take_while(|c| c.is_ascii_digit() || *c == '.')
-
         .collect();
 
     let value: f64 = number.parse().ok()?;
 
     Some(value.clamp(0.0, 100.0) as u32)
-
 }
 
 /// Matches kept per scan; the raw JSON under `raw/` keeps the full output.
 const YARA_STORE_LIMIT: usize = 20_000;
 
 #[derive(Serialize, Clone)]
-
 #[serde(rename_all = "camelCase")]
 
 pub struct YaraStored {
-
     pub rows: Vec<db::YaraMatchRow>,
 
     pub counts: Vec<db::YaraRuleCount>,
 
     pub total: i64,
-
 }
 
 /// Stored YARA matches for a case, so a scan stays available after the panel closes
@@ -365,32 +279,24 @@ pub struct YaraStored {
 #[tauri::command]
 
 pub fn yara_matches(
-
     state: State<'_, AppState>,
 
     case_id: String,
 
     limit: Option<i64>,
-
 ) -> Result<YaraStored, String> {
-
     let conn = lock(&state)?;
 
     db::get_case(&conn, &case_id)?.ok_or_else(|| format!("القضية غير موجودة: {case_id}"))?;
 
     Ok(YaraStored {
-
         rows: db::yara_matches(&conn, &case_id, limit.unwrap_or(500))?,
 
         counts: db::yara_counts(&conn, &case_id)?,
 
         total: db::yara_match_total(&conn, &case_id)?,
-
     })
-
 }
-
-
 
 /// Runs a YARA scan with analyst-chosen rules against the case image.
 
@@ -399,66 +305,43 @@ pub fn yara_matches(
 #[tauri::command]
 
 pub async fn yara_scan(app: AppHandle, input: YaraScanInput) -> Result<YaraScanResult, String> {
-
     tauri::async_runtime::spawn_blocking(move || yara_scan_blocking(app, input))
-
         .await
-
         .map_err(|e| format!("فشل تشغيل فحص YARA: {e}"))?
-
 }
 
-
-
 fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanResult, String> {
-
     let state = app.state::<AppState>();
 
     let plugin = input.plugin.trim();
 
     if plugin != "yarascan.YaraScan" && plugin != "windows.vadyarascan.VadYaraScan" {
-
         return Err(format!("إضافة YARA غير مدعومة: {plugin}"));
-
     }
 
     let rules = PathBuf::from(input.rules_path.trim().trim_matches('"'));
 
     if !rules.is_file() {
-
         return Err("ملف قواعد YARA غير موجود أو ليس ملفاً.".to_string());
-
     }
 
     let record = {
-
         let conn = lock(&state)?;
 
         db::get_case(&conn, &input.case_id)?
-
             .ok_or_else(|| format!("القضية غير موجودة: {}", input.case_id))?
-
     };
-
-
 
     // Refuse early with the exact `vol -vv -h` diagnosis instead of a bare import error.
 
     let help = vol::verbose_help(&input.vol_path)?;
 
     if help.contains("Neither yara-x nor yara-python")
-
         || help.contains("No module named 'yara_x'")
-
         || help.contains("No module named 'yara'")
-
     {
-
         return Err("إضافات YARA غير محمّلة في المحرك. تحقق vol -vv -h من أن yara-x أو yara-python غير مثبّتة في بيئة Python الخاصة بـ Volatility؛ ثبّت أحدهما ثم أعد المحاولة.".to_string());
-
     }
-
-
 
     let engine = vol::resolve_engine(&input.vol_path)?;
 
@@ -469,7 +352,6 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
     let raw_path = case_dir.join("raw").join(format!("{safe}.txt"));
 
     let opts = vol::RunOpts {
-
         offline: input.offline,
 
         symbols: Some(input.symbols_path.clone()),
@@ -479,7 +361,6 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
         timeout_secs: input.timeout_secs,
 
         raw_out: Some(raw_path.clone()),
-
     };
 
     let image = PathBuf::from(&record.image_path);
@@ -487,11 +368,8 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
     let started = timefmt::now_utc();
 
     let extra = vec![
-
         "--yara-file".to_string(),
-
         rules.to_string_lossy().to_string(),
-
     ];
 
     // Stream the engine's progress lines to the UI, one event per whole percent.
@@ -505,25 +383,17 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
     let last_percent = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(u32::MAX));
 
     let sink: Option<Box<dyn Fn(&str) + Send>> = Some(Box::new(move |line: &str| {
-
         let Some(percent) = vol_progress_percent(line) else {
-
             return;
-
         };
 
         if last_percent.swap(percent, std::sync::atomic::Ordering::Relaxed) == percent {
-
             return;
-
         }
 
         let _ = progress_app.emit(
-
             "fs://yara",
-
             YaraProgress {
-
                 case_id: progress_case.clone(),
 
                 plugin: progress_plugin.clone(),
@@ -531,135 +401,82 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
                 percent,
 
                 line: line.to_string(),
-
             },
-
         );
-
     }));
 
     let out = vol::run_plugin_with_progress(
-
         &engine,
-
         plugin,
-
         &image,
-
         &opts,
-
         &extra,
-
         Some(&state.scan),
-
         sink,
-
     )?;
 
     let finished = timefmt::now_utc();
 
-
-
     if out.timed_out {
-
         let secs = input.timeout_secs.unwrap_or(0);
 
-        let message = format!(
-
-            "انتهت مهلة فحص YARA بعد {secs} ثانية وأُوقفت؛ يمكن رفع المهلة من الإعدادات."
-
-        );
+        let message =
+            format!("انتهت مهلة فحص YARA بعد {secs} ثانية وأُوقفت؛ يمكن رفع المهلة من الإعدادات.");
 
         let conn = lock(&state)?;
 
         let _ = db::insert_run(
-
             &conn,
-
             &record.id,
-
             plugin,
-
             &started,
-
             &finished,
-
             -3,
-
             out.total_rows as i64,
-
             out.duration_ms as i64,
-
             false,
-
             Some(&message),
-
         );
 
         db::audit(&conn, Some(&record.id), "plugin.timeout", &message)?;
 
         return Err(message);
-
     }
 
-
-
     if out.code != 0 {
-
         let tail: String = out
-
             .stderr
-
             .chars()
-
             .rev()
-
             .take(400)
-
             .collect::<Vec<_>>()
-
             .into_iter()
-
             .rev()
-
             .collect();
 
         return Err(format!("فشل تشغيل YARA (exit={}): {tail}", out.code));
-
     }
 
-
-
     let rows = out.rows_json;
-
-
 
     let rules_sha256 = hash::sha256_file(&rules, |_, _| {}).unwrap_or_default();
 
     let mut stored_rows: Vec<db::YaraMatchRow> = Vec::new();
 
     for row in rows.iter().take(YARA_STORE_LIMIT) {
-
         let field = |keys: &[&str]| -> Option<String> {
-
             keys.iter().find_map(|key| {
-
                 row.get(*key).and_then(|value| match value {
-
                     serde_json::Value::Null => None,
 
                     serde_json::Value::String(text) => Some(text.clone()),
 
                     other => Some(other.to_string()),
-
                 })
-
             })
-
         };
 
         stored_rows.push(db::YaraMatchRow {
-
             rule: field(&["Rule", "rule"]).unwrap_or_else(|| "unknown".to_string()),
 
             component: field(&["Component", "component"]),
@@ -679,9 +496,7 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
             rules_sha256: rules_sha256.clone(),
 
             scanned_utc: started.clone(),
-
         });
-
     }
 
     let stored = stored_rows.len();
@@ -691,104 +506,63 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
     let mut counts: Vec<db::YaraRuleCount> = Vec::new();
 
     for row in &stored_rows {
-
         match counts.iter_mut().find(|c| c.rule == row.rule) {
-
             Some(c) => c.count += 1,
 
             None => counts.push(db::YaraRuleCount {
-
                 rule: row.rule.clone(),
 
                 plugin: row.plugin.clone(),
 
                 count: 1,
-
             }),
-
         }
-
     }
 
     counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.rule.cmp(&b.rule)));
 
     {
-
         let mut conn = lock(&state)?;
 
         db::replace_yara_matches(&mut conn, &record.id, plugin, &stored_rows)?;
 
         db::insert_run(
-
             &conn,
-
             &record.id,
-
             plugin,
-
             &started,
-
             &finished,
-
             out.code as i64,
-
             rows.len() as i64,
-
             out.duration_ms as i64,
-
             true,
-
             None,
-
         )?;
 
         db::audit(
-
             &conn,
-
             Some(&record.id),
-
             "yara.scan",
-
             &format!(
-
                 "plugin={plugin} rules={} rows={} ms={}",
-
                 rules.display(),
-
                 rows.len(),
-
                 out.duration_ms
-
             ),
-
         )?;
-
     }
 
     let _ = db::append_audit_file(
-
         &case_dir,
-
         &finished,
-
         &record.id,
-
         "yara.scan",
-
         &format!(
-
             "plugin={plugin} rules={} rows={}",
-
             rules.display(),
-
             rows.len()
-
         ),
-
     );
-
-
 
     Ok(YaraScanResult {
 
@@ -817,5 +591,4 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
         ),
 
     })
-
 }
