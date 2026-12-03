@@ -237,7 +237,7 @@ fn seal_line(data: &ReportData) -> String {
                 data.seal_utc.clone().unwrap_or_default(),
                 hash
             );
-                            if let Some(reason) = &data.seal_reopen_reason {
+            if let Some(reason) = &data.seal_reopen_reason {
                 line.push_str(&format!(
                     " · أُعيد فتح القضية بسبب: {reason} — الختم السابق يبقى مرجعاً"
                 ));
@@ -681,7 +681,11 @@ fn report_html(data: &ReportData) -> String {
     // summary, so the executive report also cites the record count and the
     // process links (matched / reused PID / unmatched) instead of hiding them.
     if !data.events.is_empty() {
-        let matched = data.events.iter().filter(|e| e.verdict == "matched").count();
+        let matched = data
+            .events
+            .iter()
+            .filter(|e| e.verdict == "matched")
+            .count();
         let reused = data
             .events
             .iter()
@@ -1306,7 +1310,11 @@ fn docx_document(data: &ReportData) -> String {
 
     if !data.events.is_empty() {
         docx_heading(&mut paragraphs, "سجل الأحداث (EVTX)");
-        let matched = data.events.iter().filter(|e| e.verdict == "matched").count();
+        let matched = data
+            .events
+            .iter()
+            .filter(|e| e.verdict == "matched")
+            .count();
         let reused = data
             .events
             .iter()

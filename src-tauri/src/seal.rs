@@ -112,7 +112,8 @@ pub fn state(conn: &Connection, case_id: &str) -> Result<SealInfo, String> {
     let seal = db::open_seal(conn, case_id)?;
     let current = report_files(&reports_dir(&record));
 
-    let (reports, reports_match, sealed_utc, seal_hash, reason, signature, public_key) = match &seal {
+    let (reports, reports_match, sealed_utc, seal_hash, reason, signature, public_key) = match &seal
+    {
         Some(row) => {
             let recorded: Vec<ReportFile> = serde_json::from_str(&row.reports).unwrap_or_default();
             let same = recorded.len() == current.len()
@@ -187,7 +188,10 @@ pub fn seal(conn: &Connection, case_id: &str, key_dir: Option<&Path>) -> Result<
     // The signature is optional: a missing key leaves the seal valid but
     // unsigned, so old databases and headless tests keep working.
     let (signature, public_key) = match key_dir {
-        Some(dir) => match crate::sign::sign(dir, format!("{case_id}\n{sealed_utc}\n{head}\n{reports_json}").as_bytes()) {
+        Some(dir) => match crate::sign::sign(
+            dir,
+            format!("{case_id}\n{sealed_utc}\n{head}\n{reports_json}").as_bytes(),
+        ) {
             Ok((sig, pk)) => (Some(hex::encode(sig)), Some(hex::encode(pk))),
             Err(_) => (None, None),
         },

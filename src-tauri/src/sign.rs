@@ -42,7 +42,8 @@ pub fn load_or_create(data_dir: &Path) -> Result<(SigningKey, VerifyingKey), Str
     let signing = SigningKey::from_bytes(&seed);
     let verifying = signing.verifying_key();
     fs::write(&key_path, signing.to_bytes()).map_err(|e| format!("تعذر حفظ المفتاح الخاص: {e}"))?;
-    fs::write(&pub_path, verifying.to_bytes()).map_err(|e| format!("تعذر حفظ المفتاح العام: {e}"))?;
+    fs::write(&pub_path, verifying.to_bytes())
+        .map_err(|e| format!("تعذر حفظ المفتاح العام: {e}"))?;
     Ok((signing, verifying))
 }
 
