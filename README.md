@@ -20,6 +20,7 @@ application.
 ![offline](https://img.shields.io/badge/network-offline%20by%20default-1a2443)
 ![licence](https://img.shields.io/badge/licence-VSL%201.0-8b5cf6)
 
+<a href="https://github.com/adce626/VEXORA-FORENSIC/releases/latest">⬇️ <b>Download the installer</b></a> ·
 <a href="#the-app">🖼️ Screens</a> · <a href="#what-it-does">🔍 Features</a> ·
 <a href="#how-a-case-flows">🧭 Flow</a> · <a href="#quick-start">⚡ Quick start</a> ·
 <a href="#independent-package-verification">🛡️ Verify a package</a> ·
@@ -219,6 +220,10 @@ hand-written string, not to correct it.
 ---
 
 ## Quick start
+
+**Just want to run it?** Download `VEXORA_2.0.9_x64-setup.exe` from the
+[latest release](https://github.com/adce626/VEXORA-FORENSIC/releases/latest) — per-user NSIS install, engine
+included, and `SHA256SUMS.txt` beside it. Build from source instead:
 
 ```bash
 git clone https://github.com/adce626/VEXORA-FORENSIC.git
