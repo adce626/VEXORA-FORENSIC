@@ -1181,7 +1181,11 @@ fn report_html(data: &ReportData) -> String {
     if data.include_files {
         if data.report_lang == "en" { body.push_str("<section><h2>Extracted files and hashes</h2>"); } else { body.push_str("<section><h2>الملفات المستخرجة والبصمات</h2>"); }
         if data.files.is_empty() {
-            body.push_str("<p class=\"muted\">لا ملفات مستخرجة من الذاكرة لهذه القضية.</p>");
+            if data.report_lang == "en" {
+                body.push_str("<p class=\"muted\">No files extracted from memory for this case.</p>");
+            } else {
+                body.push_str("<p class=\"muted\">لا ملفات مستخرجة من الذاكرة لهذه القضية.</p>");
+            }
         } else {
             body.push_str(&html_table(
                 &["File", "Size", "SHA-256", "Dumped (UTC)", "Path"],
@@ -1199,15 +1203,25 @@ fn report_html(data: &ReportData) -> String {
                     })
                     .collect(),
             ));
-            body.push_str("<p class=\"muted\">البصمات محسوبة من البايتات المستخرجة من الذاكرة، وقد تختلف عن بصمة الملف الأصلي على القرص.</p>");
+            if data.report_lang == "en" {
+                body.push_str("<p class=\"muted\">Hashes are computed from bytes extracted from memory and may differ from the original file's hash on disk.</p>");
+            } else {
+                body.push_str("<p class=\"muted\">البصمات محسوبة من البايتات المستخرجة من الذاكرة، وقد تختلف عن بصمة الملف الأصلي على القرص.</p>");
+            }
         }
         body.push_str("</section>");
     }
 
     if !data.contradictions.is_empty() {
-        body.push_str(
-            "<section><h2>مراجعة التناقضات (عناصر مراجعة، وليست دليلاً على إخفاء)</h2><ul>",
-        );
+        if data.report_lang == "en" {
+            body.push_str(
+                "<section><h2>Contradiction review (review items, not evidence of concealment)</h2><ul>",
+            );
+        } else {
+            body.push_str(
+                "<section><h2>مراجعة التناقضات (عناصر مراجعة، وليست دليلاً على إخفاء)</h2><ul>",
+            );
+        }
         for c in &data.contradictions {
             body.push_str(&format!(
                 "<li><b class=\"mono\">{}</b> · PID {} · {} <span class=\"muted\">· {}</span></li>",
