@@ -66,6 +66,19 @@ desktop app by [`scripts/readme-shots.mjs`](scripts/readme-shots.mjs) — not mo
 </tr>
 </table>
 
+
+## Screenshots (full page)
+
+Expanded full-page captures of the running desktop app (Arabic UI, RTL).
+
+| | |
+|---|---|
+| ![Main page](screenshot-1-main.png) | ![Archive](screenshot-2-archive.png) |
+| Main — new case & scan profile | Archive — saved cases |
+| ![Reports](screenshot-3-reports.png) | ![Settings](screenshot-4-settings.png) |
+| Reports — templates & export | Settings — engine & appearance |
+
+
 ---
 
 ## Why it exists
@@ -375,53 +388,3 @@ publication.
 - [legal/LIBRARY-NOTICES.md](legal/LIBRARY-NOTICES.md) — every Rust crate and npm package inside the
   build, generated from the lockfiles with `node scripts/notices.mjs`.
 
----
-
-<div dir="rtl" align="right">
-
-## بالعربية
-
-<img src="docs/brand/scan.gif" width="100%" alt="VEXORA" />
-
-### VEXORA — استوديو الاستخبارات الجنائية
-
-تطبيق سطح مكتب لتحليل صور الذاكرة على Windows، يعمل كاملاً على جهازك: لا سحابة، ولا رفع لملفات،
-ولا إنترنت.
-
-<table>
-<tr>
-  <td width="50%"><img src="docs/screenshots/analysis-ar.png" alt="لوحة التحليل" /></td>
-  <td width="50%"><img src="docs/screenshots/reports-ar.png" alt="التقارير" /></td>
-</tr>
-<tr>
-  <td align="center">لوحة التحليل: التغطية، درجة الخطورة، وشجرة العمليات</td>
-  <td align="center">التقارير: معاينة قبل التصدير إلى PDF وDOCX وJSON</td>
-</tr>
-</table>
-
-**أربعة أشياء يحميها VEXORA لأنها هي ما يُسأل عنه المحلل:**
-
-| | |
-|---|---|
-| 🧾 **الأثر** | كل أمر يُسجَّل في `audit.log` بوسائطه الحقيقية ورمزه الزمني ونتيجته — **بما في ذلك أوامر الرفض**. |
-| 🔒 **التكامل** | بصمة SHA-256 للصورة عند الاستلام، وبوابة ترفض تشغيل المحرك إذا تغيّر بايت واحد من ملفاته (1,408 ملفاً). |
-| 🧪 **التحليل** | 19 إضافة من Volatility 3، فحص YARA للذاكرة كاملة، أسئلة تحقيق تجيبها القضية، ومختبر حقن، وربط سجلات EVTX بعمليات الصورة. |
-| 📦 **التسليم** | تقارير تنفيذي/تقني/سلسلة حفظ بصيغ DOCX وPDF وJSON، ثم **ختم** يجمّد القضية، و**حزمة** يفحصها الطرف الآخر بأداة مستقلة. |
-
-**لماذا يهم «المدقق المستقل»؟** لأن تسليم ملف لا يُثبت شيئاً؛ `vexora-verify` يعيد حساب بصمات كل
-جزء وسلسلة التدقيق والختم دون قاعدة بيانات ولا محرك ولا شبكة — فيصبح الختم إثباتاً يقوم به
-المستلم، لا ادعاءً منّا.
-
-**التشغيل السريع:**
-
-```bash
-npm install
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-engine.ps1
-npm run tauri dev
-```
-
-**الحدود المعلنة:** صور Linux لم تُختبر بعد، والتثبيت لم يُجرَّب على جهاز نظيف تماماً، والختم
-**يربط ولا يوقّع** (لا مفتاح بعد). الواجهة عربية بالكامل مع RTL، وتُبدَّل إلى الإنجليزية بضغطة،
-والصور أعلاه مأخوذة من التطبيق نفسه بالحالتين.
-
-</div>
