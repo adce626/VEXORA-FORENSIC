@@ -740,15 +740,17 @@ fn report_html(data: &ReportData) -> String {
     body.push_str(&format!(
         "<div><dt>بصمة الصورة الآن (SHA-256)</dt><dd>{}</dd></div>",
         match &data.image_sha256_now {
-            Some(digest) if digest.eq_ignore_ascii_case(&case.sha256) => format!(
-                "<span class=\"mono\">{}</span> — مطابقة للبصمة المحفوظة (تحقق كامل)",
-                esc(digest)
-            ),
-            Some(digest) => format!(
-                "<span class=\"mono\">{}</span> — غير مطابقة للبصمة المحفوظة (تحقق كامل) — أوقف الاعتماد وراجع الصورة",
-                esc(digest)
-            ),
-            None => "لم يُطلب تحقق كامل عند التصدير؛ المقارنة أعلاه بالحجم فقط.".to_string(),
+            Some(digest) if digest.eq_ignore_ascii_case(&case.sha256) => if data.report_lang == "en" {
+                format!("<span class=\"mono\">{}</span> - Matches the stored hash (full verification)", esc(digest))
+            } else {
+                format!("<span class=\"mono\">{}</span> — مطابقة للبصمة المحفوظة (تحقق كامل)", esc(digest))
+            },
+            Some(digest) => if data.report_lang == "en" {
+                format!("<span class=\"mono\">{}</span> - Does not match the stored hash (full verification) - stop relying and review the image", esc(digest))
+            } else {
+                format!("<span class=\"mono\">{}</span> — غير مطابقة للبصمة المحفوظة (تحقق كامل) — أوقف الاعتماد وراجع الصورة", esc(digest))
+            },
+            None => if data.report_lang == "en" { "Full verification was not requested at export; the comparison above is by size only.".to_string() } else { "لم يُطلب تحقق كامل عند التصدير؛ المقارنة أعلاه بالحجم فقط.".to_string() },
         }
     ));
     body.push_str(
