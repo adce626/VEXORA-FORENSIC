@@ -883,7 +883,11 @@ fn report_html(data: &ReportData) -> String {
         if data.report_lang == "en" {
             body.push_str(&html_table(&["PID", "Rule", "Score", "Evidence"], rows));
         } else {
-            body.push_str(&html_table(&["PID", "القاعدة", "الدرجة", "الدليل"], rows));
+            if data.report_lang == "en" {
+                body.push_str(&html_table(&["PID", "Rule", "Score", "Evidence"], rows));
+            } else {
+                body.push_str(&html_table(&["PID", "القاعدة", "الدرجة", "الدليل"], rows));
+            }
         }
         body.push_str("</section>");
     }
@@ -970,7 +974,11 @@ fn report_html(data: &ReportData) -> String {
         if data.report_lang == "en" {
             body.push_str(&html_table(&["PID", "Rule", "Type", "Evidence"], rows));
         } else {
-            body.push_str(&html_table(&["PID", "القاعدة", "النوع", "الدليل"], rows));
+            if data.report_lang == "en" {
+                body.push_str(&html_table(&["PID", "Rule", "Type", "Evidence"], rows));
+            } else {
+                body.push_str(&html_table(&["PID", "القاعدة", "النوع", "الدليل"], rows));
+            }
         }
         body.push_str("</section>");
     }
@@ -1009,7 +1017,11 @@ fn report_html(data: &ReportData) -> String {
         if data.report_lang == "en" {
             body.push_str(&html_table(&["Variable", "Value"], rows));
         } else {
-            body.push_str(&html_table(&["المتغير", "القيمة"], rows));
+            if data.report_lang == "en" {
+                body.push_str(&html_table(&["Variable", "Value"], rows));
+            } else {
+                body.push_str(&html_table(&["المتغير", "القيمة"], rows));
+            }
         }
         body.push_str("</section>");
 
@@ -1018,7 +1030,11 @@ fn report_html(data: &ReportData) -> String {
             if data.report_lang == "en" {
                 body.push_str("<p class=\"muted\">No events to display.</p>");
             } else {
-                body.push_str("<p class=\"muted\">لا أحداث لعرضها.</p>");
+                if data.report_lang == "en" {
+                    body.push_str("<p class=\"muted\">No events to display.</p>");
+                } else {
+                    body.push_str("<p class=\"muted\">لا أحداث لعرضها.</p>");
+                }
             }
         } else {
             body.push_str("<ul class=\"mono\" style=\"font-size:11px\">");
@@ -1081,7 +1097,11 @@ fn report_html(data: &ReportData) -> String {
             if data.report_lang == "en" {
                 body.push_str("<p class=\"muted\">No card without evidence from one of the plugins.</p>");
             } else {
-                body.push_str("<p class=\"muted\">لا بطاقة بدون دليل من إحدى الإضافات.</p>");
+                if data.report_lang == "en" {
+                    body.push_str("<p class=\"muted\">No card without evidence from one of the plugins.</p>");
+                } else {
+                    body.push_str("<p class=\"muted\">لا بطاقة بدون دليل من إحدى الإضافات.</p>");
+                }
             }
         } else {
             body.push_str("<ul class=\"attack\">");
@@ -1108,7 +1128,11 @@ fn report_html(data: &ReportData) -> String {
             if data.report_lang == "en" {
                 body.push_str("<p class=\"muted\">No network indicators reached risk weight.</p>");
             } else {
-                body.push_str("<p class=\"muted\">لا مؤشرات شبكية بلغت وزن الخطر.</p>");
+                if data.report_lang == "en" {
+                    body.push_str("<p class=\"muted\">No network indicators reached risk weight.</p>");
+                } else {
+                    body.push_str("<p class=\"muted\">لا مؤشرات شبكية بلغت وزن الخطر.</p>");
+                }
             }
         } else {
             body.push_str("<ul class=\"ioc\">");
