@@ -129,6 +129,18 @@ fn level_ar(level: &str) -> &'static str {
     }
 }
 
+fn level_label(lang: &str, level: &str) -> &'static str {
+    if lang == "en" {
+        match level {
+            "high" => "High",
+            "sus" => "Suspicious",
+            _ => "No indicators",
+        }
+    } else {
+        level_ar(level)
+    }
+}
+
 fn collect(
     conn: &rusqlite::Connection,
     req: &ExportRequest,
@@ -529,12 +541,20 @@ fn report_html(data: &ReportData) -> String {
     let level = data
         .assessment
         .as_ref()
-        .map(|a| level_ar(&a.level))
+        .map(|a| level_label(&data.report_lang, &a.level))
         .unwrap_or("—");
-    let title = match data.template.as_str() {
-        "exec" => "تقرير تنفيذي",
-        "custody" => "سجل حيازة الدليل",
-        _ => "التقرير الجنائي التقني",
+    let title = if data.report_lang == "en" {
+        match data.template.as_str() {
+            "exec" => "Executive report",
+            "custody" => "Chain of custody",
+            _ => "Technical forensic report",
+        }
+    } else {
+        match data.template.as_str() {
+            "exec" => "تقرير تنفيذي",
+            "custody" => "سجل حيازة الدليل",
+            _ => "التقرير الجنائي التقني",
+        }
     };
     let size_changed = match data.image_size_now {
         Some(now) if now != case.image_size => true,
@@ -545,17 +565,40 @@ fn report_html(data: &ReportData) -> String {
     let mut body = String::new();
 
     // Summary
-    body.push_str("<section><h2>الملخص</h2>");
+    if data.report_lang == "en" {
+        body.push_str("<section><h2>Summary</h2>");
+    } else {
+        body.push_str("<section><h2>الملخص</h2>");
+    }
     match &data.assessment {
-        Some(a) => body.push_str(&format!(
-            "<p>طُبّقت <b>{}</b> قاعدة استكشافية على صفوف Volatility المخزّنة: <b>{}</b> ملاحظة بأدلة، بلغ <b>{}</b> منها وزن الخطر، والدرجة <b>{}/100</b> ({}).</p><p class=\"muted\">البطاقات والقواعد استكشافية مرشّحة تحتاج مراجعة المحلل، وليست تأكيداً.</p>",
-            a.rules_count,
-            data.findings.len(),
-            a.matched,
-            a.score,
-            level_ar(&a.level)
-        )),
-        None => body.push_str("<p>لم يُقيَّم هذا الدليل بعد بقواعد الكشف.</p>"),
+        Some(a) => {
+            if data.report_lang == "en" {
+                body.push_str(&format!(
+                    "<p>Applied <b>{}</b> heuristic rules to stored Volatility rows: <b>{}</b> findings with evidence, <b>{}</b> of them weighted as risk, score <b>{}/100</b> ({}).</p><p class=\"muted\">Cards and rules are exploratory candidates requiring analyst review, not confirmation.</p>",
+                    a.rules_count,
+                    data.findings.len(),
+                    a.matched,
+                    a.score,
+                    level_label(&data.report_lang, &a.level)
+                ));
+            } else {
+                body.push_str(&format!(
+                    "<p>طُبّقت <b>{}</b> قاعدة استكشافية على صفوف Volatility المخزّنة: <b>{}</b> ملاحظة بأدلة، بلغ <b>{}</b> منها وزن الخطر، والدرجة <b>{}/100</b> ({}).</p><p class=\"muted\">البطاقات والقواعد استكشافية مرشّحة تحتاج مراجعة المحلل، وليست تأكيداً.</p>",
+                    a.rules_count,
+                    data.findings.len(),
+                    a.matched,
+                    a.score,
+                    level_label(&data.report_lang, &a.level)
+                ));
+            }
+        }
+        None => {
+            if data.report_lang == "en" {
+                body.push_str("<p>This evidence has not been evaluated with detection rules yet.</p>");
+            } else {
+                body.push_str("<p>لم يُقيَّم هذا الدليل بعد بقواعد الكشف.</p>");
+            }
+        }
     }
     body.push_str("</section>");
 
