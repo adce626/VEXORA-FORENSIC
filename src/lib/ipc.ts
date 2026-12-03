@@ -597,6 +597,23 @@ export type RunInput = {
 
 export const runInfo = (input: RunInput) => invoke<CaseDetail>("run_info", { input });
 
+export type DetectOsInput = {
+  volPath: string;
+  imagePath: string;
+  offline: boolean;
+  symbolsPath: string;
+  parallelism?: string;
+  timeoutSecs?: number | null;
+};
+
+export type OsDetection = {
+  family: string;
+  banner: string;
+  supported: boolean;
+};
+
+export const detectOs = (input: DetectOsInput) => invoke<OsDetection>("detect_os", { input });
+
 export const auditNote = (caseId: string, action: string, detail: string) =>
   invoke<void>("audit_note", { caseId, action, detail });
 

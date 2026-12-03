@@ -67,6 +67,7 @@ pub fn run() {
             case::list_cases,
             case::get_case,
             case::run_info,
+            case::detect_os,
             case::run_scan,
             case::stop_scan,
             case::audit_note,
