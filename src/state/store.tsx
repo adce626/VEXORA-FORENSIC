@@ -102,7 +102,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const root = document.documentElement;
     root.dataset.accent = settings.accent;
     root.lang = settings.lang;
-    root.dir = settings.lang === "ar" ? "rtl" : "ltr";
+    // Layout direction is fixed to RTL by design; language only changes text.
+    root.dir = "rtl";
   }, [settings]);
 
   useEffect(() => {
@@ -121,7 +122,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setRoute(r);
       },
       lang: settings.lang,
-      dir: settings.lang === "ar" ? "rtl" : "ltr",
+      // Direction is fixed to RTL by design; language changes text only.
+      dir: "rtl",
     }),
     [settings, route],
   );

@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { APP_NAME, APP_TAGLINE, APP_VERSION } from "../version";
+import { useStore } from "../state/store";
+import { t } from "../i18n";
 
 /** True only inside the Tauri shell; the same UI also runs in a plain browser for reviews. */
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -26,6 +28,7 @@ async function api(): Promise<WinApi | null> {
 }
 
 export function TitleBar({ engine }: { engine: string }) {
+  const { lang } = useStore();
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -91,7 +94,7 @@ export function TitleBar({ engine }: { engine: string }) {
       </div>
 
       <div className="fs-tb-actions">
-        <button className="fs-tb-btn" type="button" aria-label="تصغير" title="تصغير" onClick={run((a) => a.minimize())}>
+        <button className="fs-tb-btn" type="button" aria-label={t(lang, "tb-minimize")} title={t(lang, "tb-minimize")} onClick={run((a) => a.minimize())}>
           <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
             <path d="M2 6h8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
           </svg>
@@ -99,8 +102,8 @@ export function TitleBar({ engine }: { engine: string }) {
         <button
           className="fs-tb-btn"
           type="button"
-          aria-label={maximized ? "استعادة" : "تكبير"}
-          title={maximized ? "استعادة" : "تكبير"}
+          aria-label={maximized ? t(lang, "tb-restore") : t(lang, "tb-maximize")}
+          title={maximized ? t(lang, "tb-restore") : t(lang, "tb-maximize")}
           onClick={run(async (a) => {
             await a.toggleMaximize();
             setMaximized(await a.isMaximized());
@@ -120,8 +123,8 @@ export function TitleBar({ engine }: { engine: string }) {
         <button
           className="fs-tb-btn is-close"
           type="button"
-          aria-label="إغلاق"
-          title="إغلاق"
+          aria-label={t(lang, "tb-close")}
+          title={t(lang, "tb-close")}
           onClick={run((a) => a.close())}
         >
           <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">

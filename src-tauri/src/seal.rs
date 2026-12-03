@@ -449,8 +449,7 @@ pub struct RestoreResult {
 pub fn verify_package(path: &str) -> Result<PackageVerifyResult, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("تعذر قراءة الأرشيف: {e}"))?;
     let entries = crate::report::zip_read(&bytes)?;
-    let mut map: std::collections::BTreeMap<String, Vec<u8>> =
-        entries.into_iter().collect();
+    let mut map: std::collections::BTreeMap<String, Vec<u8>> = entries.into_iter().collect();
     let manifest_bytes = map
         .remove("manifest.json")
         .ok_or_else(|| "الأرشيف لا يحتوي manifest.json.".to_string())?;
@@ -467,13 +466,21 @@ pub fn verify_package(path: &str) -> Result<PackageVerifyResult, String> {
     let mut ok = true;
     let mut listed_paths: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for f in listed {
-        let p = f.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let p = f
+            .get("path")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         if p.is_empty() {
             continue;
         }
         listed_paths.insert(p.clone());
         let expected_size = f.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
-        let expected_sha = f.get("sha256").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let expected_sha = f
+            .get("sha256")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         match map.get(&p) {
             Some(data) => {
                 let actual_size = data.len() as u64;
@@ -545,8 +552,8 @@ pub fn restore_package(
     let case_bytes = map
         .remove("case.json")
         .ok_or_else(|| "الأرشيف لا يحتوي case.json.".to_string())?;
-    let mut record: db::CaseRecord = serde_json::from_slice(&case_bytes)
-        .map_err(|e| format!("case.json غير صالح: {e}"))?;
+    let mut record: db::CaseRecord =
+        serde_json::from_slice(&case_bytes).map_err(|e| format!("case.json غير صالح: {e}"))?;
 
     let seal_bytes = map.remove("seal.json");
 
@@ -575,15 +582,18 @@ pub fn restore_package(
         if let Some(parent) = target.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        std::fs::write(&target, data)
-            .map_err(|e| format!("تعذر كتابة {}: {e}", name))?;
+        std::fs::write(&target, data).map_err(|e| format!("تعذر كتابة {}: {e}", name))?;
     }
 
     // sealed_utc from seal.json if present and sealed.
     let sealed_utc = seal_bytes
         .as_ref()
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok())
-        .and_then(|v| v.get("sealedUtc").and_then(|x| x.as_str()).map(|s| s.to_string()))
+        .and_then(|v| {
+            v.get("sealedUtc")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string())
+        })
         .filter(|s| !s.is_empty());
 
     record.id = new_id.clone();

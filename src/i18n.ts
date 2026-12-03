@@ -6,6 +6,10 @@ export type Lang = "ar" | "en";
 type Entry = { ar: string; en: string };
 
 export const messages: Record<string, Entry> = {
+  "tb-minimize": { ar: "تصغير", en: "Minimize" },
+  "tb-maximize": { ar: "تكبير", en: "Maximize" },
+  "tb-restore": { ar: "استعادة", en: "Restore" },
+  "tb-close": { ar: "إغلاق", en: "Close" },
   "needs-symbols": { ar: "يحتاج رموز", en: "Needs symbols" },
   "symbols-note": {
     ar: "الإضافات الموسومة تقرأ بنى نواة الصورة، فلا تُرجع صفوفاً قبل توفّر رموزها (PDB). نزّلها مرة من صفحة التحليل وتبقى صالحة للعمل بلا إنترنت.",
@@ -72,6 +76,7 @@ export const messages: Record<string, Entry> = {
   "reopen-case": { ar: "أعد الفتح", en: "Reopen" },
   "reopen-reason": { ar: "سبب إعادة الفتح", en: "Reason for reopening" },
   "export-package": { ar: "حزمة القضية", en: "Case package" },
+  "report-language": { ar: "لغة التقرير", en: "Report language" },
   "package-done": {
     ar: "{files} ملفاً · {bytes} بايت · sha256 {sha}…",
     en: "{files} files · {bytes} bytes · sha256 {sha}…",

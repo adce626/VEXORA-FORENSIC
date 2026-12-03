@@ -49,8 +49,8 @@
   --shadow-paper: 0 24px 70px rgba(0, 0, 0, 0.55);
 
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  --display: "Space Grotesk", "IBM Plex Sans Arabic", sans-serif;
-  --sans: "IBM Plex Sans Arabic", "Segoe UI", system-ui, sans-serif;
+  --display: "Space Grotesk", "IBM Plex Sans Arabic", "IBM Plex Sans", sans-serif;
+  --sans: "IBM Plex Sans Arabic", "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
 }
 
 /* Accent families — Settings → لون الهوية (applies app-wide) */
@@ -764,3 +764,6 @@ select.field {
   border: 0;
   margin: 0;
 }
+
+/* Bidi isolation for mixed Arabic/English text inside the fixed RTL layout */
+.bidi, bdi { unicode-bidi: isolate; }

@@ -253,6 +253,7 @@ export const exportReport = (input: {
   includeYara: boolean;
   includeFiles: boolean;
   verifyImage: boolean;
+  reportLang?: string;
 }) => invoke<ExportResult>("export_report", { input });
 
 export type AuditChain = {
