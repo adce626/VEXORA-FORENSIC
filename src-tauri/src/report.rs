@@ -603,7 +603,11 @@ fn report_html(data: &ReportData) -> String {
     body.push_str("</section>");
 
     // Coverage
-    body.push_str("<section><h2>حالة التغطية</h2>");
+    if data.report_lang == "en" {
+        body.push_str("<section><h2>Coverage status</h2>");
+    } else {
+        body.push_str("<section><h2>حالة التغطية</h2>");
+    }
     let failed_runs = data.runs.iter().filter(|r| !r.ok).count();
     let run_ids: std::collections::HashSet<&str> =
         data.runs.iter().map(|r| r.plugin.as_str()).collect();
@@ -631,15 +635,29 @@ fn report_html(data: &ReportData) -> String {
         .copied()
         .filter(|p| !run_ids.contains(p))
         .collect();
-    body.push_str(&format!(
-        "<p>شُغّلت <b>{}</b> إضافة، فشلت <b>{}</b>، لم تُشغّل <b>{}</b> (من {} إضافة في المكتبة). «لا مؤشرات» تعني: ضمن ما فُحص فقط — غياب الدليل ليس دليلاً على سلامة الجهاز.</p>",
-        data.runs.len(),
-        failed_runs,
-        not_run.len(),
-        KNOWN_PLUGINS.len()
-    ));
+    if data.report_lang == "en" {
+        body.push_str(&format!(
+            "<p>Ran <b>{}</b> plugins, <b>{}</b> failed, <b>{}</b> not run (of {} in the library). \"No indicators\" means: within what was scanned only - absence of evidence is not evidence of absence.</p>",
+            data.runs.len(),
+            failed_runs,
+            not_run.len(),
+            KNOWN_PLUGINS.len()
+        ));
+    } else {
+        body.push_str(&format!(
+            "<p>شُغّلت <b>{}</b> إضافة، فشلت <b>{}</b>، لم تُشغّل <b>{}</b> (من {} إضافة في المكتبة). «لا مؤشرات» تعني: ضمن ما فُحص فقط — غياب الدليل ليس دليلاً على سلامة الجهاز.</p>",
+            data.runs.len(),
+            failed_runs,
+            not_run.len(),
+            KNOWN_PLUGINS.len()
+        ));
+    }
     if failed_runs > 0 {
-        body.push_str("<p style=\"font-size:12px\"><b>فشلت:</b></p><ul class=\"mono\" style=\"font-size:11px\">");
+        if data.report_lang == "en" {
+            body.push_str("<p style=\"font-size:12px\"><b>Failed:</b></p><ul class=\"mono\" style=\"font-size:11px\">");
+        } else {
+            body.push_str("<p style=\"font-size:12px\"><b>فشلت:</b></p><ul class=\"mono\" style=\"font-size:11px\">");
+        }
         for run in data.runs.iter().filter(|r| !r.ok) {
             body.push_str(&format!(
                 "<li>{} · {}</li>",
@@ -658,18 +676,22 @@ fn report_html(data: &ReportData) -> String {
     body.push_str("</section>");
 
     // Case metadata
-    body.push_str("<section><h2>بيانات القضية</h2><dl class=\"meta\">");
+    if data.report_lang == "en" {
+        body.push_str("<section><h2>Case data</h2><dl class=\"meta\">");
+    } else {
+        body.push_str("<section><h2>بيانات القضية</h2><dl class=\"meta\">");
+    }
     for (label, value) in [
-        ("رقم القضية", case.id.clone()),
-        ("الصورة", case.image_name.clone()),
-        ("المسار", case.image_path.clone()),
+        (L(data, "رقم القضية", "Case ID"), case.id.clone()),
+        (L(data, "الصورة", "Image"), case.image_name.clone()),
+        (L(data, "المسار", "Path"), case.image_path.clone()),
         (
-            "الحجم المقدّر",
+            L(data, "الحجم المقدّر", "Estimated size"),
             format!("{} ({})", case.image_size, human_size(case.image_size)),
         ),
-        ("أُنشئت", case.created_utc.clone()),
+        (L(data, "أُنشئت", "Created"), case.created_utc.clone()),
         (
-            "المحلل",
+            L(data, "المحلل", "Analyst"),
             if case.analyst.is_empty() {
                 "—".to_string()
             } else {
@@ -677,11 +699,11 @@ fn report_html(data: &ReportData) -> String {
             },
         ),
         (
-            "نظام التشغيل",
+            L(data, "نظام التشغيل", "Operating system"),
             case.os_name.clone().unwrap_or_else(|| "—".into()),
         ),
         (
-            "إصدار Volatility",
+            L(data, "إصدار Volatility", "Volatility version"),
             case.vol_version.clone().unwrap_or_else(|| "—".into()),
         ),
     ] {
@@ -694,7 +716,11 @@ fn report_html(data: &ReportData) -> String {
     body.push_str("</dl></section>");
 
     // Evidence integrity
-    body.push_str("<section><h2>سلامة الدليل</h2><dl class=\"meta\">");
+    if data.report_lang == "en" {
+        body.push_str("<section><h2>Evidence integrity</h2><dl class=\"meta\">");
+    } else {
+        body.push_str("<section><h2>سلامة الدليل</h2><dl class=\"meta\">");
+    }
     body.push_str(&format!(
         "<div><dt>SHA-256</dt><dd class=\"mono\">{}</dd></div>",
         esc(&case.sha256)
@@ -726,7 +752,7 @@ fn report_html(data: &ReportData) -> String {
         }
     ));
     body.push_str(
-        "<div><dt>التعامل</dt><dd>قُرئت الصورة للقراءة فقط؛ لم تُكتب أي تغييرات عليها.</dd></div>",
+        if data.report_lang == "en" { "<div><dt>Handling</dt><dd>The image was read read-only; no changes were written to it.</dd></div>" } else { "<div><dt>التعامل</dt><dd>قُرئت الصورة للقراءة فقط؛ لم تُكتب أي تغييرات عليها.</dd></div>" },
     );
     body.push_str(&format!(
         "<div><dt>وقت التصدير</dt><dd class=\"mono\">{}</dd></div>",
