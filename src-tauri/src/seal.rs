@@ -639,6 +639,7 @@ mod tests {
             status: "done".to_string(),
             vol_version: Some("2.28.2".to_string()),
             os_name: Some("Windows 11".to_string()),
+            os_family: Some("windows".to_string()),
             sealed_utc: None,
         };
         insert_case(&conn, &record).unwrap();
