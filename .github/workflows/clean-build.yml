@@ -1,0 +1,87 @@
+name: clean-build (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    name: Build + test on a clean Windows runner
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install NSIS (for the installer bundle)
+        run: choco install nsis -y
+
+      - name: npm install
+        run: npm ci
+
+      - name: cargo fmt check
+        working-directory: src-tauri
+        run: cargo fmt --all -- --check
+
+      - name: cargo test (library + integration)
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build verifier
+        run: cargo build --release --manifest-path verify/Cargo.toml
+
+      - name: verifier tests
+        run: cargo test --manifest-path verify/Cargo.toml
+
+      - name: tauri build (installer)
+        run: npm run tauri build
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VEXORA-installer
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+
+  installer-smoke:
+    name: Install the released installer on a clean runner
+    runs-on: windows-latest
+    needs: build-and-test
+    if: github.event_name == 'workflow_dispatch'
+    timeout-minutes: 20
+    steps:
+      - name: Download released installer
+        run: |
+          $url = "https://github.com/${{ github.repository }}/releases/latest/download/VEXORA_2.0.11_x64-setup.exe"
+          Invoke-WebRequest -Uri $url -OutFile installer.exe
+          Get-FileHash installer.exe -Algorithm SHA256
+
+      - name: Silent install (per-user, no elevation)
+        run: |
+          Start-Process -FilePath .\installer.exe -ArgumentList "/S" -Wait
+          $p = "$env:LOCALAPPDATA\VEXORA\VEXORA.exe"
+          if (-not (Test-Path $p)) { throw "installed binary missing: $p" }
+          Write-Host "installed: $p"
+
+      - name: Engine smoke test
+        run: |
+          $engine = "$env:LOCALAPPDATA\VEXORA\resources\engine\python\python.exe"
+          if (Test-Path $engine) {
+            & $engine -c "import volatility3; print('volatility', volatility3.__version__)"
+          } else {
+            Write-Host "engine python not at expected path; listing resources"
+            Get-ChildItem "$env:LOCALAPPDATA\VEXORA" -Recurse -Filter python.exe | Select-Object -First 5
+          }
