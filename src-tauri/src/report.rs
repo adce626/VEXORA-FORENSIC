@@ -677,6 +677,52 @@ fn report_html(data: &ReportData) -> String {
         body.push_str("</section>");
     }
 
+    // Imported Windows events (EVTX) — shown in every template as a compact
+    // summary, so the executive report also cites the record count and the
+    // process links (matched / reused PID / unmatched) instead of hiding them.
+    if !data.events.is_empty() {
+        let matched = data.events.iter().filter(|e| e.verdict == "matched").count();
+        let reused = data
+            .events
+            .iter()
+            .filter(|e| e.verdict == "before-process")
+            .count();
+        let unmatched = data.events.len() - matched - reused;
+        body.push_str("<section><h2>سجل الأحداث (EVTX)</h2>");
+        body.push_str(&format!(
+            "<p class=\"muted\">{} حدثاً مستورداً من سجلات Windows: {} مرتبط بعملية، {} إعادة استخدام PID (الحدث أقدم من إنشاء العملية)، {} بلا عملية مطابقة.</p>",
+            data.events.len(),
+            matched,
+            reused,
+            unmatched
+        ));
+        let mut rows: Vec<Vec<String>> = data
+            .events
+            .iter()
+            .take(15)
+            .map(|e| {
+                vec![
+                    e.utc.clone(),
+                    e.provider.clone(),
+                    e.event_id.clone(),
+                    e.process.clone().unwrap_or_else(|| "—".into()),
+                    verdict_ar(&e.verdict).to_string(),
+                ]
+            })
+            .collect();
+        body.push_str(&html_table(
+            &["الوقت (UTC)", "المزوّد", "المعرّف", "العملية", "الربط"],
+            rows,
+        ));
+        if data.events.len() > 15 {
+            body.push_str(&format!(
+                "<p class=\"muted\">… {} حدثاً إضافياً في التقرير التقني (tech) والخط الزمني الموحّد.</p>",
+                data.events.len() - 15
+            ));
+        }
+        body.push_str("</section>");
+    }
+
     if is_tech(data) {
         let mut rows: Vec<Vec<String>> = Vec::new();
         for region in data.findings.iter().filter(|f| f.kind == "mem") {
@@ -733,11 +779,17 @@ fn report_html(data: &ReportData) -> String {
         } else {
             body.push_str("<ul class=\"mono\" style=\"font-size:11px\">");
             for event in data.timeline.iter().take(200) {
+                let tone_mark = match event.tone.as_str() {
+                    "warn" => " ⚠",
+                    "accent" if event.source == "evtx" => " · EVT",
+                    _ => "",
+                };
                 body.push_str(&format!(
-                    "<li>{} · {} · {}</li>",
+                    "<li>{} · {} · {}{}</li>",
                     esc(&event.utc),
                     esc(&event.label),
-                    esc(&event.source)
+                    esc(&event.source),
+                    tone_mark
                 ));
             }
             body.push_str("</ul>");
@@ -1254,11 +1306,20 @@ fn docx_document(data: &ReportData) -> String {
 
     if !data.events.is_empty() {
         docx_heading(&mut paragraphs, "سجل الأحداث (EVTX)");
+        let matched = data.events.iter().filter(|e| e.verdict == "matched").count();
+        let reused = data
+            .events
+            .iter()
+            .filter(|e| e.verdict == "before-process")
+            .count();
         docx_line(
             &mut paragraphs,
             &format!(
-                "{} حدثاً من سجلات Windows، رُبط كل حدث بعملية من الصورة حين وُجدت.",
-                data.events.len()
+                "{} حدثاً من سجلات Windows: {} مرتبط بعملية، {} إعادة استخدام PID، {} بلا عملية مطابقة.",
+                data.events.len(),
+                matched,
+                reused,
+                data.events.len() - matched - reused
             ),
         );
         for event in data.events.iter().take(REPORT_LIST_LIMIT as usize) {
