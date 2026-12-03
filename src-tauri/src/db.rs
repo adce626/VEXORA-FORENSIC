@@ -34,6 +34,7 @@ pub struct CaseListItem {
     pub created_utc: String,
     pub status: String,
     pub os_name: Option<String>,
+    pub os_family: Option<String>,
     pub score: Option<i64>,
     pub level: Option<String>,
 }
@@ -722,7 +723,7 @@ pub fn get_case(conn: &Connection, id: &str) -> Result<Option<CaseRecord>, Strin
 pub fn list_cases(conn: &Connection) -> Result<Vec<CaseListItem>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT c.id, c.image_name, c.image_size, c.sha256, c.created_utc, c.status, c.os_name,
+            "SELECT c.id, c.image_name, c.image_size, c.sha256, c.created_utc, c.status, c.os_name, c.os_family,
                     a.score, a.level
              FROM cases c LEFT JOIN assessments a ON a.case_id = c.id
              ORDER BY c.created_utc DESC LIMIT 200",
@@ -738,8 +739,9 @@ pub fn list_cases(conn: &Connection) -> Result<Vec<CaseListItem>, String> {
                 created_utc: row.get(4)?,
                 status: row.get(5)?,
                 os_name: row.get(6)?,
-                score: row.get(7)?,
-                level: row.get(8)?,
+                os_family: row.get(7)?,
+                score: row.get(8)?,
+                level: row.get(9)?,
             })
         })
         .map_err(|e| e.to_string())?
