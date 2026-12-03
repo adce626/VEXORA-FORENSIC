@@ -1488,6 +1488,76 @@ pub(crate) fn zip_store(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
     out
 }
 
+/// Minimal ZIP reader for stored (method 0) archives produced by `zip_store`.
+/// Returns (name, bytes) pairs. Ignores directories and unknown entries.
+pub(crate) fn zip_read(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    // Locate end-of-central-directory record.
+    if bytes.len() < 22 {
+        return Err("أرشيف ZIP تالف: حجم غير كافٍ.".to_string());
+    }
+    let mut eocd = None;
+    let search_start = bytes.len().saturating_sub(65557);
+    for i in (search_start..=bytes.len() - 22).rev() {
+        if bytes[i] == 0x50 && bytes[i + 1] == 0x4b && bytes[i + 2] == 0x05 && bytes[i + 3] == 0x06
+        {
+            eocd = Some(i);
+            break;
+        }
+    }
+    let eocd = eocd.ok_or_else(|| "أرشيف ZIP تالف: لم يُعثر على EOCD.".to_string())?;
+    let central_offset = u32::from_le_bytes([bytes[eocd + 16], bytes[eocd + 17], bytes[eocd + 18], bytes[eocd + 19]]) as usize;
+    let central_size = u32::from_le_bytes([bytes[eocd + 12], bytes[eocd + 13], bytes[eocd + 14], bytes[eocd + 15]]) as usize;
+    let num_entries = u16::from_le_bytes([bytes[eocd + 10], bytes[eocd + 11]]) as usize;
+
+    let mut out = Vec::new();
+    let mut pos = central_offset;
+    let central_end = central_offset + central_size;
+    for _ in 0..num_entries {
+        if pos + 46 > central_end || pos + 46 > bytes.len() {
+            break;
+        }
+        if bytes[pos] != 0x50 || bytes[pos + 1] != 0x4b || bytes[pos + 2] != 0x01 || bytes[pos + 3] != 0x02
+        {
+            return Err("أرشيف ZIP تالف: ترويسة مركزية غير صالحة.".to_string());
+        }
+        let method = u16::from_le_bytes([bytes[pos + 10], bytes[pos + 11]]);
+        let crc = u32::from_le_bytes([bytes[pos + 16], bytes[pos + 17], bytes[pos + 18], bytes[pos + 19]]);
+        let size = u32::from_le_bytes([bytes[pos + 20], bytes[pos + 21], bytes[pos + 22], bytes[pos + 23]]) as usize;
+        let name_len = u16::from_le_bytes([bytes[pos + 28], bytes[pos + 29]]) as usize;
+        let extra_len = u16::from_le_bytes([bytes[pos + 30], bytes[pos + 31]]) as usize;
+        let comment_len = u16::from_le_bytes([bytes[pos + 32], bytes[pos + 33]]) as usize;
+        let local_offset = u32::from_le_bytes([bytes[pos + 42], bytes[pos + 43], bytes[pos + 44], bytes[pos + 45]]) as usize;
+        let name = String::from_utf8_lossy(&bytes[pos + 46..pos + 46 + name_len]).to_string();
+        pos += 46 + name_len + extra_len + comment_len;
+
+        if method != 0 {
+            // Only stored (uncompressed) entries are supported.
+            continue;
+        }
+        if name.ends_with('/') {
+            continue;
+        }
+        // Read local header to get data offset.
+        if local_offset + 30 > bytes.len() {
+            return Err("أرشيف ZIP تالف: إزاحة محلية غير صالحة.".to_string());
+        }
+        let l_name_len = u16::from_le_bytes([bytes[local_offset + 26], bytes[local_offset + 27]]) as usize;
+        let l_extra_len = u16::from_le_bytes([bytes[local_offset + 28], bytes[local_offset + 29]]) as usize;
+        let data_start = local_offset + 30 + l_name_len + l_extra_len;
+        let data_end = data_start + size;
+        if data_end > bytes.len() {
+            return Err("أرشيف ZIP تالف: بيانات مقطوعة.".to_string());
+        }
+        let data = bytes[data_start..data_end].to_vec();
+        // Verify CRC.
+        if crc32(&data) != crc {
+            return Err(format!("أرشيف ZIP تالف: CRC غير مطابق لـ {}.", name));
+        }
+        out.push((name, data));
+    }
+    Ok(out)
+}
+
 /// Print-to-PDF engines, most likely first. Edge ships with Windows, but some
 /// builds and policies exit 0 without writing the file, so Chrome is a real
 /// fallback rather than a nicety.

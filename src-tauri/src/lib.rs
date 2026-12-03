@@ -103,6 +103,8 @@ pub fn run() {
             case::seal_case,
             case::reopen_case,
             case::export_package,
+            case::verify_package_cmd,
+            case::restore_package_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running VEXORA");
