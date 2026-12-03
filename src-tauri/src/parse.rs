@@ -649,3 +649,47 @@ mod tests {
         assert_eq!(regions[0].start_vpn, "0x1a0000");
     }
 }
+
+/// Linux pslist (linux.pslist.PsList): columns PID, TID, PPID, COMM, ..., CREATION TIME.
+pub fn parse_linux_pslist(rows: &[Value]) -> Vec<ProcNode> {
+    rows.iter()
+        .filter_map(|row| {
+            let obj = row.as_object()?;
+            let pid = num(obj.get("PID"))?;
+            Some(ProcNode {
+                pid,
+                ppid: num(obj.get("PPID")).unwrap_or(0),
+                name: text(obj.get("COMM")).unwrap_or_else(|| format!("PID {pid}")),
+                path: None,
+                cmd: None,
+                created: text(obj.get("CREATION TIME")),
+                exited: None,
+                depth: 0,
+                source: None,
+                line: None,
+            })
+        })
+        .collect()
+}
+
+/// macOS pslist (mac.pslist.PsList): columns OFFSET, NAME, PID, UID, GID, Start Time, PPID.
+pub fn parse_mac_pslist(rows: &[Value]) -> Vec<ProcNode> {
+    rows.iter()
+        .filter_map(|row| {
+            let obj = row.as_object()?;
+            let pid = num(obj.get("PID"))?;
+            Some(ProcNode {
+                pid,
+                ppid: num(obj.get("PPID")).unwrap_or(0),
+                name: text(obj.get("NAME")).unwrap_or_else(|| format!("PID {pid}")),
+                path: None,
+                cmd: None,
+                created: text(obj.get("Start Time")),
+                exited: None,
+                depth: 0,
+                source: None,
+                line: None,
+            })
+        })
+        .collect()
+}

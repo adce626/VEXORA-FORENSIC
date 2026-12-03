@@ -1254,6 +1254,46 @@ fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, Str
                         }
                     }
 
+                    "linux.pslist.PsList" => {
+                        if procs.is_empty() {
+                            procs = parse::parse_linux_pslist(&rows);
+
+                            for p in &mut procs {
+                                p.source = Some(plugin.clone());
+                            }
+
+                            let mapped: Vec<ProcRow> = procs.iter().map(to_row).collect();
+
+                            db::replace_procs(&mut conn, &record.id, &mapped)?;
+
+                            db::replace_timeline(
+                                &mut conn,
+                                &record.id,
+                                &timeline_rows(&parse::build_timeline(&procs)),
+                            )?;
+                        }
+                    }
+
+                    "mac.pslist.PsList" => {
+                        if procs.is_empty() {
+                            procs = parse::parse_mac_pslist(&rows);
+
+                            for p in &mut procs {
+                                p.source = Some(plugin.clone());
+                            }
+
+                            let mapped: Vec<ProcRow> = procs.iter().map(to_row).collect();
+
+                            db::replace_procs(&mut conn, &record.id, &mapped)?;
+
+                            db::replace_timeline(
+                                &mut conn,
+                                &record.id,
+                                &timeline_rows(&parse::build_timeline(&procs)),
+                            )?;
+                        }
+                    }
+
                     "windows.cmdline.CmdLine" => {
                         if !procs.is_empty() {
                             parse::merge_cmdlines(&mut procs, &rows);
