@@ -25,11 +25,11 @@ export function ArchivePage({ cases, onOpen }: { cases: CaseSummary[]; onOpen: (
   const [confirmText, setConfirmText] = useState("");
   const [spaceError, setSpaceError] = useState<string | null>(null);
 
-  const filters: { id: typeof filter; ar: string; en: string }[] = [
-    { id: "all", ar: "الكل", en: "All" },
-    { id: "high", ar: "خطر عالٍ", en: "High" },
-    { id: "sus", ar: "مشبوه", en: "Suspicious" },
-    { id: "clean", ar: "لا مؤشرات", en: "No indicators" },
+  const filters: { id: typeof filter; key: string }[] = [
+    { id: "all", key: "filter-all" },
+    { id: "high", key: "filter-high" },
+    { id: "sus", key: "filter-sus" },
+    { id: "clean", key: "filter-clean" },
   ];
 
   const needle = q.trim().toLowerCase();
@@ -109,13 +109,13 @@ export function ArchivePage({ cases, onOpen }: { cases: CaseSummary[]; onOpen: (
 
       <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12 }}>
         {[
-          { ar: "كل القضايا", en: "All cases", n: cases.length, bg: "var(--card)", border: "var(--line-2)", color: undefined },
-          { ar: "خطر عالٍ", en: "High risk", n: count("high"), bg: "#1D111C", border: "#6B2C3E", color: "var(--danger-2)" },
-          { ar: "مشبوه", en: "Suspicious", n: count("sus"), bg: "#211A0D", border: "#705421", color: "var(--amber-2)" },
-          { ar: "لا مؤشرات", en: "No indicators", n: count("clean"), bg: "#0E2323", border: "#225E52", color: "var(--accent-text)" },
+          { key: "metric-all", n: cases.length, bg: "var(--card)", border: "var(--line-2)", color: undefined },
+          { key: "metric-high", n: count("high"), bg: "#1D111C", border: "#6B2C3E", color: "var(--danger-2)" },
+          { key: "metric-sus", n: count("sus"), bg: "#211A0D", border: "#705421", color: "var(--amber-2)" },
+          { key: "metric-clean", n: count("clean"), bg: "#0E2323", border: "#225E52", color: "var(--accent-text)" },
         ].map((s) => (
-          <div key={s.en} style={{ padding: 16, borderRadius: 18, background: s.bg, border: `1px solid ${s.border}` }}>
-            <div style={{ color: "var(--ink-3)", fontSize: 13 }}>{pick(lang, s)}</div>
+          <div key={s.key} style={{ padding: 16, borderRadius: 18, background: s.bg, border: `1px solid ${s.border}` }}>
+            <div style={{ color: "var(--ink-3)", fontSize: 13 }}>{t(lang, s.key)}</div>
             <div className="stat-value" style={{ color: s.color }}>
               {s.n}
             </div>
@@ -158,7 +158,7 @@ export function ArchivePage({ cases, onOpen }: { cases: CaseSummary[]; onOpen: (
                 color: "var(--ink)",
               }}
             >
-              {pick(lang, f)}
+              {t(lang, f.key)}
             </button>
           );
         })}

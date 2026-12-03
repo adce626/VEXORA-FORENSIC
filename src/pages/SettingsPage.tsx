@@ -220,10 +220,10 @@ export function SettingsPage() {
         <section style={card}>
           <h2 style={{ margin: 0, fontSize: 18, color: "var(--amber-2)" }}>{t(lang, "security-and-evidence-safety")}</h2>
           {[
-            { key: "offline" as const, ar: "العمل بدون إنترنت", en: "Work offline", desc: t(lang, "requires-local-symbols") },
-            { key: "hashing" as const, ar: "حساب SHA-256 تلقائياً", en: "Hash automatically", desc: t(lang, "before-any-analysis") },
-            { key: "reverify" as const, ar: "إعادة التحقق من البصمة", en: "Re-verify the hash", desc: t(lang, "after-the-analysis") },
-            { key: "auditLog" as const, ar: "سجل التدقيق", en: "Audit log", desc: t(lang, "every-command-and-its-utc-time") },
+            { key: "offline" as const, k: "setting-offline", desc: t(lang, "requires-local-symbols") },
+            { key: "hashing" as const, k: "setting-hashing", desc: t(lang, "before-any-analysis") },
+            { key: "reverify" as const, k: "setting-reverify", desc: t(lang, "after-the-analysis") },
+            { key: "auditLog" as const, k: "setting-auditlog", desc: t(lang, "every-command-and-its-utc-time") },
           ].map((row) => (
             <div
               key={row.key}
@@ -238,10 +238,10 @@ export function SettingsPage() {
               }}
             >
               <div>
-                <b>{pick(lang, row)}</b>
+                <b>{t(lang, row.k)}</b>
                 <div style={{ fontSize: 13, color: "var(--ink-3)" }}>{row.desc}</div>
               </div>
-              <Toggle label={pick(lang, row)} on={settings[row.key]} onToggle={() => update({ [row.key]: !settings[row.key] })} />
+              <Toggle label={t(lang, row.k)} on={settings[row.key]} onToggle={() => update({ [row.key]: !settings[row.key] })} />
             </div>
           ))}
         </section>
