@@ -2,6 +2,7 @@ import { t } from "../i18n";
 import { useCallback, useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useStore } from "../state/store";
+import { formatBytes } from "../lib/fmt";
 import { useCases } from "../state/caseStore";
 import * as ipc from "../lib/ipc";
 
@@ -28,13 +29,6 @@ const VERDICT_KEY: Record<string, string> = {
   "before-process": "evtx-reused",
   "no-process": "evtx-no-process",
 };
-
-function bytes(value: number | null): string {
-  if (value === null) return "—";
-  if (value < 1024) return `${value} B`;
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
-  return `${(value / 1048576).toFixed(1)} MB`;
-}
 
 /**
  * The identity screen: answers first, then the injection evidence behind them,
@@ -209,7 +203,7 @@ export function QuestionsPage() {
                           <tr key={`${r.start}:${r.protection}`} style={{ borderBottom: "1px solid var(--line-2)", color: r.execWrite ? "#FF9DA8" : "var(--ink-2)" }}>
                             <td className="td">{r.start}</td>
                             <td className="td">{r.end}</td>
-                            <td className="td">{bytes(r.sizeBytes)}</td>
+                            <td className="td">{r.sizeBytes === null ? "—" : formatBytes(lang, r.sizeBytes)}</td>
                             <td className="td">{r.protection}</td>
                           </tr>
                         ))}

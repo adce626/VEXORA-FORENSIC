@@ -1,6 +1,7 @@
 import { pick, t } from "../i18n";
 import { useState } from "react";
 import { useStore } from "../state/store";
+import { formatBytes } from "../lib/fmt";
 import type { CaseSummary } from "../types";
 import { EmptyState, FolderIcon } from "../components/Bits";
 import * as ipc from "../lib/ipc";
@@ -37,18 +38,6 @@ export function ArchivePage({ cases, onOpen }: { cases: CaseSummary[]; onOpen: (
   );
 
   const count = (lvl: CaseSummary["level"]) => cases.filter((c) => c.level === lvl).length;
-
-  const fmtBytes = (n: number) => {
-    if (n < 1024) return `${n} B`;
-    const units = ["KB", "MB", "GB"];
-    let value = n / 1024;
-    let unit = 0;
-    while (value >= 1024 && unit < units.length - 1) {
-      value /= 1024;
-      unit += 1;
-    }
-    return `${value.toFixed(1)} ${units[unit]}`;
-  };
 
   const loadSpace = async (id: string) => {
     if (!ipc.isDesktop()) return;
@@ -225,7 +214,7 @@ export function ArchivePage({ cases, onOpen }: { cases: CaseSummary[]; onOpen: (
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   {space[c.id] ? (
                     <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)", textAlign: "start" }}>
-                      raw {fmtBytes(space[c.id].rawBytes)} · dump {fmtBytes(space[c.id].dumpBytes)} ({space[c.id].dumpFiles}) · reports {fmtBytes(space[c.id].reportsBytes)} · YARA {space[c.id].yaraMatches} · hashes {space[c.id].fileHashes}
+                      raw {formatBytes(lang, space[c.id].rawBytes)} · dump {formatBytes(lang, space[c.id].dumpBytes)} ({space[c.id].dumpFiles}) · reports {formatBytes(lang, space[c.id].reportsBytes)} · YARA {space[c.id].yaraMatches} · hashes {space[c.id].fileHashes}
                     </div>
                   ) : null}
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>

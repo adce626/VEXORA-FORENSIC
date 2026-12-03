@@ -1,6 +1,7 @@
 import { duration, t } from "../i18n";
 import { useEffect, useState } from "react";
 import { useStore } from "../state/store";
+import { formatNumber } from "../lib/fmt";
 import { useCases } from "../state/caseStore";
 import { shortPluginName, PLUGINS } from "../data/plugins";
 import type { CaseData, ProcRow } from "../types";
@@ -183,7 +184,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
         text: t(lang, "symbols-ready", {
           kernel: prep.kernel ?? "—",
           files: prep.files,
-          mb: (prep.bytes / 1048576).toFixed(1),
+          mb: formatNumber(lang, prep.bytes / 1048576, { maximumFractionDigits: 1 }),
         }),
       });
       if (data?.id) {
