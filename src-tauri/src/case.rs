@@ -1305,8 +1305,7 @@ fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, Str
                         }
                     }
 
-                    "windows.netscan.NetScan" | "windows.netstat.NetStat"
-                    | "linux.sockstat.Sockstat" | "mac.netstat.Netstat" => {
+                    "windows.netscan.NetScan" | "windows.netstat.NetStat" => {
                         let mut conns = parse::parse_netscan(&rows);
 
                         for c in &mut conns {
@@ -1314,6 +1313,26 @@ fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, Str
                         }
 
                         parse::annotate_net_lines(&out.stdout, &mut conns);
+
+                        db::replace_net(&mut conn, &record.id, &net_rows(&conns))?;
+                    }
+
+                    "linux.sockstat.Sockstat" => {
+                        let mut conns = parse::parse_linux_sockstat(&rows);
+
+                        for c in &mut conns {
+                            c.source = Some(plugin.clone());
+                        }
+
+                        db::replace_net(&mut conn, &record.id, &net_rows(&conns))?;
+                    }
+
+                    "mac.netstat.Netstat" => {
+                        let mut conns = parse::parse_mac_netstat(&rows);
+
+                        for c in &mut conns {
+                            c.source = Some(plugin.clone());
+                        }
 
                         db::replace_net(&mut conn, &record.id, &net_rows(&conns))?;
                     }
