@@ -74,8 +74,8 @@ report someone assembles by hand. The chain of custody ends up in a chat message
 
 VEXORA keeps the four things an examiner actually has to defend:
 
-| | | |
-|---|---|---|
+| | |
+|---|---|
 | 🧾 **Provenance** | Every plugin run records the exact `argv`, the engine path and its SHA-256, the symbol folder, the exit code and the duration. |
 | 🔒 **Integrity** | The image is hashed at intake and re-hashable on demand; the engine is verified against a shipped manifest of **1,408 files** before it is allowed to run. |
 | 🔁 **Repeatability** | Plugin allow-list, fixed engine, pinned symbols and offline mode by default — the same case runs the same way next month. |
