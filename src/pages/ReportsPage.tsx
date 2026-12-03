@@ -9,9 +9,14 @@ import {
   reopenCase,
   sealCase,
   sealState,
+  verifyPackage,
+  restorePackage,
+  pickPackage,
   type ExportFormat,
   type ExportResult,
   type PackageResult,
+  type PackageVerifyResult,
+  type RestoreResult,
   type SealInfo,
 } from "../lib/ipc";
 import type { CaseData } from "../types";
@@ -40,6 +45,40 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
   const [hashPercent, setHashPercent] = useState<number | null>(null);
   const [sealInfo, setSealInfo] = useState<SealInfo | null>(null);
   const [pkg, setPkg] = useState<PackageResult | null>(null);
+  const [verifyRes, setVerifyRes] = useState<PackageVerifyResult | null>(null);
+  const [restoreRes, setRestoreRes] = useState<RestoreResult | null>(null);
+  const [archiveBusy, setArchiveBusy] = useState(false);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+
+  const runVerify = async () => {
+    setArchiveBusy(true);
+    setArchiveError(null);
+    setVerifyRes(null);
+    setRestoreRes(null);
+    try {
+      const p = await pickPackage();
+      if (!p) return;
+      setVerifyRes(await verifyPackage(p));
+    } catch (e) {
+      setArchiveError(String(e));
+    } finally {
+      setArchiveBusy(false);
+    }
+  };
+  const runRestore = async () => {
+    setArchiveBusy(true);
+    setArchiveError(null);
+    setRestoreRes(null);
+    try {
+      const p = await pickPackage();
+      if (!p) return;
+      setRestoreRes(await restorePackage(p));
+    } catch (e) {
+      setArchiveError(String(e));
+    } finally {
+      setArchiveBusy(false);
+    }
+  };
   const [reason, setReason] = useState("");
   const [sealBusy, setSealBusy] = useState(false);
   const [sealError, setSealError] = useState<string | null>(null);
@@ -516,6 +555,27 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
                 })}
               </div>
             ) : null}
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+              <button type="button" className="btn soft" disabled={archiveBusy} onClick={() => void runVerify()}>
+                {t(lang, "archive-verify")}
+              </button>
+              <button type="button" className="btn soft" disabled={archiveBusy} onClick={() => void runRestore()}>
+                {t(lang, "archive-restore")}
+              </button>
+            </div>
+            {verifyRes ? (
+              <div style={{ fontSize: 12, marginTop: 6, color: verifyRes.ok ? "var(--accent-text)" : "#FF9DA8" }}>
+                {verifyRes.message}
+                {verifyRes.missing.length ? ` · missing: ${verifyRes.missing.join(", ")}` : ""}
+                {verifyRes.extra.length ? ` · extra: ${verifyRes.extra.join(", ")}` : ""}
+              </div>
+            ) : null}
+            {restoreRes ? (
+              <div style={{ fontSize: 12, marginTop: 6, color: "var(--accent-text)" }}>
+                {t(lang, "archive-restored", { id: restoreRes.caseId, files: restoreRes.files })}
+              </div>
+            ) : null}
+            {archiveError ? <div style={{ fontSize: 12, color: "#FF9DA8" }}>{archiveError}</div> : null}
             {sealError ? <div style={{ fontSize: 12, color: "#FF9DA8" }}>{sealError}</div> : null}
           </>
         ) : (

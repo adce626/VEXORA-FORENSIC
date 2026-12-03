@@ -295,6 +295,46 @@ export const reopenCase = (caseId: string, reason: string) =>
   invoke<SealInfo>("reopen_case", { caseId, reason });
 export const exportPackage = (caseId: string) => invoke<PackageResult>("export_package", { caseId });
 
+export type PackageVerifyFile = {
+  path: string;
+  sizeOk: boolean;
+  hashOk: boolean;
+  expectedSize: number;
+  actualSize: number;
+  expectedSha256: string;
+  actualSha256: string;
+};
+
+export type PackageVerifyResult = {
+  ok: boolean;
+  manifestOk: boolean;
+  files: PackageVerifyFile[];
+  missing: string[];
+  extra: string[];
+  message: string;
+};
+
+export type RestoreResult = {
+  caseId: string;
+  caseDir: string;
+  files: number;
+  verified: boolean;
+};
+
+export const verifyPackage = (path: string) => invoke<PackageVerifyResult>("verify_package_cmd", { path });
+export const restorePackage = (path: string) => invoke<RestoreResult>("restore_package_cmd", { path });
+
+export async function pickPackage(): Promise<string | null> {
+  if (!isDesktop()) return null;
+  const picked = await open({
+    multiple: false,
+    directory: false,
+    title: "VEXORA — case package",
+    filters: [{ name: "Case package", extensions: ["zip"] }, { name: "All files", extensions: ["*"] }],
+  });
+  return typeof picked === "string" ? picked : null;
+}
+
 export type NoteRow = {
   id: number;
   caseId: string;

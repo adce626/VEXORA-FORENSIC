@@ -413,6 +413,200 @@ pub fn package(conn: &Connection, case_id: &str) -> Result<PackageResult, String
     })
 }
 
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageVerifyFile {
+    pub path: String,
+    pub size_ok: bool,
+    pub hash_ok: bool,
+    pub expected_size: u64,
+    pub actual_size: u64,
+    pub expected_sha256: String,
+    pub actual_sha256: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageVerifyResult {
+    pub ok: bool,
+    pub manifest_ok: bool,
+    pub files: Vec<PackageVerifyFile>,
+    pub missing: Vec<String>,
+    pub extra: Vec<String>,
+    pub message: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreResult {
+    pub case_id: String,
+    pub case_dir: String,
+    pub files: usize,
+    pub verified: bool,
+}
+
+/// Verifies a case package (.zip) against its embedded manifest.json.
+pub fn verify_package(path: &str) -> Result<PackageVerifyResult, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("تعذر قراءة الأرشيف: {e}"))?;
+    let entries = crate::report::zip_read(&bytes)?;
+    let mut map: std::collections::BTreeMap<String, Vec<u8>> =
+        entries.into_iter().collect();
+    let manifest_bytes = map
+        .remove("manifest.json")
+        .ok_or_else(|| "الأرشيف لا يحتوي manifest.json.".to_string())?;
+    let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes)
+        .map_err(|e| format!("بيان الحزمة غير صالح: {e}"))?;
+    let listed = manifest
+        .get("files")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let mut files = Vec::new();
+    let mut missing = Vec::new();
+    let mut ok = true;
+    let mut listed_paths: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for f in listed {
+        let p = f.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if p.is_empty() {
+            continue;
+        }
+        listed_paths.insert(p.clone());
+        let expected_size = f.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+        let expected_sha = f.get("sha256").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        match map.get(&p) {
+            Some(data) => {
+                let actual_size = data.len() as u64;
+                let actual_sha = crate::hash::sha256_hex(data);
+                let size_ok = actual_size == expected_size;
+                let hash_ok = actual_sha.eq_ignore_ascii_case(&expected_sha);
+                if !size_ok || !hash_ok {
+                    ok = false;
+                }
+                files.push(PackageVerifyFile {
+                    path: p,
+                    size_ok,
+                    hash_ok,
+                    expected_size,
+                    actual_size,
+                    expected_sha256: expected_sha,
+                    actual_sha256: actual_sha,
+                });
+            }
+            None => {
+                ok = false;
+                missing.push(p);
+            }
+        }
+    }
+    // Extra entries not listed in manifest.
+    let extra: Vec<String> = map.keys().cloned().collect();
+    if !extra.is_empty() {
+        // Only flag as not-ok if extras are not the manifest itself (already removed).
+        // Keep ok true for extras; they are informational.
+    }
+    let message = if ok && missing.is_empty() {
+        format!("الأرشيف سليم: {} ملفات مطابقة.", files.len())
+    } else {
+        format!(
+            "الأرشيف غير سليم: {} غير مطابقة, {} مفقودة.",
+            files.iter().filter(|f| !f.hash_ok || !f.size_ok).count(),
+            missing.len()
+        )
+    };
+    if !missing.is_empty() {
+        ok = false;
+    }
+    Ok(PackageVerifyResult {
+        ok,
+        manifest_ok: true,
+        files,
+        missing,
+        extra,
+        message,
+    })
+}
+
+/// Restores a case package into a fresh case directory and registers it in the DB.
+pub fn restore_package(
+    conn: &Connection,
+    path: &str,
+    app_data_dir: &Path,
+) -> Result<RestoreResult, String> {
+    // Verify first.
+    let verify = verify_package(path)?;
+    if !verify.ok {
+        return Err(format!("فشل التحقق من الأرشيف: {}", verify.message));
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("تعذر قراءة الأرشيف: {e}"))?;
+    let entries = crate::report::zip_read(&bytes)?;
+    let mut map: std::collections::BTreeMap<String, Vec<u8>> = entries.into_iter().collect();
+
+    let case_bytes = map
+        .remove("case.json")
+        .ok_or_else(|| "الأرشيف لا يحتوي case.json.".to_string())?;
+    let mut record: db::CaseRecord = serde_json::from_slice(&case_bytes)
+        .map_err(|e| format!("case.json غير صالح: {e}"))?;
+
+    let seal_bytes = map.remove("seal.json");
+
+    // Choose a case id that does not collide.
+    let base_id = record.id.clone();
+    let mut new_id = base_id.clone();
+    if db::get_case(conn, &new_id)?.is_some() {
+        new_id = format!("{}-restored", base_id);
+        let mut i = 2;
+        while db::get_case(conn, &new_id)?.is_some() {
+            new_id = format!("{}-restored-{}", base_id, i);
+            i += 1;
+        }
+    }
+    let root = app_data_dir.join("cases");
+    std::fs::create_dir_all(&root).map_err(|e| format!("تعذر إنشاء مجلد القضايا: {e}"))?;
+    let case_dir = root.join(&new_id);
+    if case_dir.exists() {
+        let _ = std::fs::remove_dir_all(&case_dir);
+    }
+    std::fs::create_dir_all(&case_dir).map_err(|e| format!("تعذر إنشاء مجلد القضية: {e}"))?;
+
+    // Write all extracted entries (reports/*, audit.log, audit.json, etc.).
+    for (name, data) in &map {
+        let target = case_dir.join(name);
+        if let Some(parent) = target.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(&target, data)
+            .map_err(|e| format!("تعذر كتابة {}: {e}", name))?;
+    }
+
+    // sealed_utc from seal.json if present and sealed.
+    let sealed_utc = seal_bytes
+        .as_ref()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok())
+        .and_then(|v| v.get("sealedUtc").and_then(|x| x.as_str()).map(|s| s.to_string()))
+        .filter(|s| !s.is_empty());
+
+    record.id = new_id.clone();
+    record.case_dir = case_dir.to_string_lossy().to_string();
+    record.sealed_utc = sealed_utc;
+    db::insert_case(conn, &record)?;
+
+    // Audit entry for the restore (new chain link).
+    let _ = db::audit(
+        conn,
+        Some(&new_id),
+        "case.restored",
+        &format!("from={} files={}", path, map.len() + 2),
+    );
+
+    Ok(RestoreResult {
+        case_id: new_id,
+        case_dir: case_dir.to_string_lossy().to_string(),
+        files: map.len() + 2,
+        verified: true,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -76,6 +76,12 @@ export const messages: Record<string, Entry> = {
     ar: "{files} ملفاً · {bytes} بايت · sha256 {sha}…",
     en: "{files} files · {bytes} bytes · sha256 {sha}…",
   },
+  "archive-verify": { ar: "تحقق من أرشيف", en: "Verify archive" },
+  "archive-restore": { ar: "استعادة أرشيف", en: "Restore archive" },
+  "archive-restored": {
+    ar: "استُعيدت القضية {id} ({files} ملفاً).",
+    en: "Restored case {id} ({files} files).",
+  },
   "seal-needs-report": { ar: "صدّر تقريراً أولاً ثم اختم.", en: "Export a report first, then seal." },
   "evtx-matched": { ar: "مرتبط", en: "linked" },
   "evtx-reused": { ar: "قبل إنشاء العملية", en: "before the process" },

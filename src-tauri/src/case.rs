@@ -2931,3 +2931,26 @@ pub async fn export_report(
     .await
     .map_err(|e| format!("فشل تصدير التقرير: {e}"))?
 }
+
+#[tauri::command]
+pub fn verify_package_cmd(path: String) -> Result<seal::PackageVerifyResult, String> {
+    seal::verify_package(&path)
+}
+
+#[tauri::command]
+pub async fn restore_package_cmd(
+    app: AppHandle,
+    path: String,
+) -> Result<seal::RestoreResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let conn = lock(&state)?;
+        let data_dir = app
+            .path()
+            .app_local_data_dir()
+            .map_err(|e| format!("تعذر تحديد مجلد البيانات: {e}"))?;
+        seal::restore_package(&conn, &path, &data_dir)
+    })
+    .await
+    .map_err(|e| format!("فشل استعادة الحزمة: {e}"))?
+}
