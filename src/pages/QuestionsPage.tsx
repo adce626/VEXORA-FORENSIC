@@ -1,0 +1,286 @@
+import { t } from "../i18n";
+import { useCallback, useEffect, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { useStore } from "../state/store";
+import { useCases } from "../state/caseStore";
+import * as ipc from "../lib/ipc";
+
+const STATUS_TINT: Record<string, string> = {
+  flagged: "#FF9DA8",
+  clear: "#3EF0C0",
+  unknown: "#FFB547",
+};
+
+const STATUS_KEY: Record<string, string> = {
+  flagged: "question-flagged",
+  clear: "question-clear",
+  unknown: "question-unknown",
+};
+
+const VERDICT_TINT: Record<string, string> = {
+  matched: "#3EF0C0",
+  "before-process": "#FFB547",
+  "no-process": "#B7C3E0",
+};
+
+const VERDICT_KEY: Record<string, string> = {
+  matched: "evtx-matched",
+  "before-process": "evtx-reused",
+  "no-process": "evtx-no-process",
+};
+
+function bytes(value: number | null): string {
+  if (value === null) return "—";
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  return `${(value / 1048576).toFixed(1)} MB`;
+}
+
+/**
+ * The identity screen: answers first, then the injection evidence behind them,
+ * then the event-log records that tie both to a timeline.
+ */
+export function QuestionsPage() {
+  const { lang, settings } = useStore();
+  const { detail } = useCases();
+  const caseId = detail?.record.id ?? null;
+
+  const [questions, setQuestions] = useState<ipc.Question[]>([]);
+  const [lab, setLab] = useState<ipc.LabReport | null>(null);
+  const [ledger, setLedger] = useState<ipc.EvtxLedger | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [path, setPath] = useState("");
+
+  const load = useCallback(async () => {
+    if (!caseId || !ipc.isDesktop()) {
+      setQuestions([]);
+      setLab(null);
+      setLedger(null);
+      return;
+    }
+    try {
+      const [answers, report, events] = await Promise.all([
+        ipc.investigationQuestions(caseId),
+        ipc.injectionLab(caseId),
+        ipc.evtxEvents(caseId, 300),
+      ]);
+      setQuestions(answers);
+      setLab(report);
+      setLedger(events);
+      setError(null);
+    } catch (e) {
+      setError(String(e));
+    }
+  }, [caseId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const pickFile = async () => {
+    if (!ipc.isDesktop()) return;
+    const picked = await open({
+      multiple: false,
+      directory: false,
+      title: t(lang, "evtx-choose"),
+      filters: [
+        { name: "Windows event log", extensions: ["evtx"] },
+        { name: "All files", extensions: ["*"] },
+      ],
+    });
+    if (typeof picked === "string") setPath(picked);
+  };
+
+  const importLog = async () => {
+    if (!caseId || !path.trim() || !ipc.isDesktop()) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const done = await ipc.importEvtx({ caseId, path: path.trim(), limit: 5000 });
+      setMessage(
+        t(lang, "evtx-imported", {
+          events: done.imported,
+          linked: done.linked,
+          reused: done.beforeProcess,
+          ms: done.durationMs,
+        }),
+      );
+      await load();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const card = "var(--card)";
+
+  return (
+    <div className="fs-page">
+      <header className="fs-between">
+        <div>
+          <h1 className="fs-h1">{t(lang, "investigation-questions")}</h1>
+          <p className="fs-sub">{t(lang, "questions-sub")}</p>
+        </div>
+        {caseId ? (
+          <span dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-3)" }}>
+            {caseId}
+          </span>
+        ) : null}
+      </header>
+
+      {error ? <div style={{ color: "#FF9DA8", fontSize: 13 }}>{error}</div> : null}
+      {!caseId || !ipc.isDesktop() ? (
+        <div style={{ padding: 16, borderRadius: 14, background: card, border: "1px solid var(--line-2)", color: "var(--ink-3)" }}>
+          {t(lang, "open-a-case-to-answer")}
+        </div>
+      ) : null}
+
+      {caseId ? (
+        <>
+          <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            {questions.map((q) => (
+              <article key={q.id} style={{ padding: "12px 16px", borderRadius: 14, background: card, border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 6 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                  <b style={{ fontSize: 14 }}>{q.prompt}</b>
+                  <span style={{ fontSize: 11.5, padding: "2px 10px", borderRadius: 99, background: "#1A2443", color: STATUS_TINT[q.status] ?? "var(--ink-2)" }}>
+                    {t(lang, STATUS_KEY[q.status] ?? "question-unknown")}
+                  </span>
+                </div>
+                <div style={{ fontSize: 13, color: "var(--ink-2)" }}>{q.answer}</div>
+                {q.evidence.length > 0 ? (
+                  <ul dir="ltr" style={{ margin: 0, paddingInlineStart: 18, fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-3)" }}>
+                    {q.evidence.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", fontSize: 11, color: "var(--ink-4)" }}>
+                  {q.pids.length > 0 ? <span dir="ltr">PID {q.pids.join(", ")}</span> : null}
+                  <span>{t(lang, "needs-plugin", { plugin: q.needs })}</span>
+                </div>
+              </article>
+            ))}
+          </section>
+
+          <section style={{ padding: "14px 16px", borderRadius: 14, background: card, border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
+            <div>
+              <h2 className="fs-h2" style={{ margin: 0 }}>{t(lang, "injection-lab")}</h2>
+              <div style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "injection-lab-sub")}</div>
+            </div>
+            {lab === null || lab.processes.length === 0 ? (
+              <div style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "lab-empty")}</div>
+            ) : (
+              lab.processes.map((p) => (
+                <div key={p.pid} style={{ borderTop: "1px solid var(--line-2)", paddingTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap" }}>
+                    <b dir="ltr" style={{ fontFamily: "var(--mono)" }}>{p.process}</b>
+                    <span style={{ fontSize: 11.5, color: "var(--ink-3)" }}>PID {p.pid}</span>
+                    <span style={{ fontSize: 11.5, padding: "2px 10px", borderRadius: 99, background: "#1A2443", color: p.score >= 60 ? "#FF9DA8" : p.score >= 30 ? "#FFB547" : "var(--ink-2)" }}>
+                      {p.verdict} · {t(lang, "lab-score", { score: p.score })}
+                    </span>
+                    <span style={{ fontSize: 11, color: "var(--ink-4)" }}>{t(lang, "lab-regions", { n: p.regions.length })}</span>
+                  </div>
+                  <ul style={{ margin: 0, paddingInlineStart: 18, fontSize: 12, color: "var(--ink-2)" }}>
+                    {p.reasons.map((reason) => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                  </ul>
+                  {p.peers.length > 0 ? (
+                    <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-3)" }}>
+                      {t(lang, "lab-peers")}: {p.peers.join(", ")}
+                    </div>
+                  ) : null}
+                  <div className="table-wrap">
+                    <table dir="ltr" style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--mono)", fontSize: 11 }}>
+                      <thead>
+                        <tr style={{ color: "var(--ink-4)" }}>
+                          <th className="th">Start</th>
+                          <th className="th">End</th>
+                          <th className="th">Size</th>
+                          <th className="th">Protection</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {p.regions.map((r) => (
+                          <tr key={`${r.start}:${r.protection}`} style={{ borderBottom: "1px solid var(--line-2)", color: r.execWrite ? "#FF9DA8" : "var(--ink-2)" }}>
+                            <td className="td">{r.start}</td>
+                            <td className="td">{r.end}</td>
+                            <td className="td">{bytes(r.sizeBytes)}</td>
+                            <td className="td">{r.protection}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))
+            )}
+            {lab ? <div style={{ fontSize: 11, color: "var(--ink-4)" }}>{lab.note}</div> : null}
+          </section>
+
+          <section style={{ padding: "14px 16px", borderRadius: 14, background: card, border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
+            <div>
+              <h2 className="fs-h2" style={{ margin: 0 }}>{t(lang, "evtx-link")}</h2>
+              <div style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "evtx-sub")}</div>
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <button type="button" className="btn soft" onClick={() => void pickFile()}>
+                {t(lang, "evtx-choose")}
+              </button>
+              <button type="button" className="btn primary" disabled={busy || !path.trim()} onClick={() => void importLog()}>
+                {busy ? t(lang, "scanning") : t(lang, "evtx-import")}
+              </button>
+              <span dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: path ? "var(--ink-2)" : "var(--ink-4)", overflowWrap: "anywhere" }}>
+                {path || t(lang, "evtx-no-file")}
+              </span>
+            </div>
+            {message ? <div style={{ fontSize: 12, color: "var(--accent-text)" }}>{message}</div> : null}
+            {ledger && ledger.total > 0 ? (
+              <>
+                <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
+                  {ledger.rows.length} / {ledger.total}
+                </div>
+                <div className="table-wrap">
+                  <table dir="ltr" style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--mono)", fontSize: 11 }}>
+                    <thead>
+                      <tr style={{ color: "var(--ink-4)" }}>
+                        <th className="th">Time (UTC)</th>
+                        <th className="th">Provider</th>
+                        <th className="th">ID</th>
+                        <th className="th">PID</th>
+                        <th className="th">Process</th>
+                        <th className="th">Link</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {ledger.rows.map((row, i) => (
+                        <tr key={`${row.utc}:${row.eventId}:${i}`} style={{ borderBottom: "1px solid var(--line-2)" }}>
+                          <td className="td">{row.utc}</td>
+                          <td className="td" style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={row.provider}>{row.provider}</td>
+                          <td className="td">{row.eventId}</td>
+                          <td className="td">{row.pid ?? "—"}</td>
+                          <td className="td">{row.process ?? "—"}</td>
+                          <td className="td" style={{ color: VERDICT_TINT[row.verdict] }}>
+                            {t(lang, VERDICT_KEY[row.verdict] ?? "evtx-no-process")}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : (
+              <div style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "evtx-empty")}</div>
+            )}
+          </section>
+        </>
+      ) : null}
+
+      {settings.analyst ? <div style={{ fontSize: 11, color: "var(--ink-4)" }}>{settings.analyst}</div> : null}
+    </div>
+  );
+}

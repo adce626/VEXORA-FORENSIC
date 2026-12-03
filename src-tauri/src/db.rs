@@ -393,7 +393,7 @@ CREATE INDEX IF NOT EXISTS idx_filehash_sha ON file_hashes(case_id, sha256);
 
 /// Schema version stored in `PRAGMA user_version`. Add a step to [`migrate`]
 /// and raise this together, never on its own.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// Columns added after the first shipped schema. SQLite has no
 /// `ADD COLUMN IF NOT EXISTS`, so each one is checked before it is added; the
@@ -446,6 +446,28 @@ fn migrate(conn: &mut Connection) -> Result<(), String> {
                        tokenize = 'unicode61 remove_diacritics 2');",
                 )
                 .map_err(|e| format!("تعذر إنشاء فهرس البحث: {e}"))?;
+            }
+            3 => {
+                // Event log records imported from an EVTX file and linked to the
+                // processes of the same image.
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS evtx_events (
+                       case_id     TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+                       seq         INTEGER NOT NULL,
+                       utc         TEXT NOT NULL,
+                       provider    TEXT NOT NULL,
+                       event_id    TEXT NOT NULL,
+                       channel     TEXT NOT NULL,
+                       computer    TEXT NOT NULL,
+                       pid         INTEGER,
+                       process     TEXT,
+                       verdict     TEXT NOT NULL,
+                       source      TEXT NOT NULL,
+                       PRIMARY KEY (case_id, seq)
+                     );
+                     CREATE INDEX IF NOT EXISTS idx_evtx_case ON evtx_events(case_id);",
+                )
+                .map_err(|e| format!("تعذر إنشاء جدول أحداث EVTX: {e}"))?;
             }
             other => return Err(format!("ترحيل غير معروف: {other}")),
         }
@@ -1420,6 +1442,22 @@ pub fn rebuild_search(conn: &Connection, case_id: &str) -> Result<i64, String> {
             m.pid,
         ));
     }
+    for event in evtx_events(conn, case_id, 100_000)? {
+        rows.push((
+            "event".to_string(),
+            format!("{} · {}", event.provider, event.event_id),
+            format!(
+                "{} {} {} {}",
+                event.utc,
+                event.channel,
+                event.process.unwrap_or_default(),
+                event.computer
+            )
+            .trim()
+            .to_string(),
+            event.pid,
+        ));
+    }
 
     {
         let mut stmt = tx
@@ -1644,6 +1682,105 @@ pub fn plugin_timings(conn: &Connection) -> Result<Vec<PluginTiming>, String> {
         out.push(row.map_err(|e| format!("تعذر قراءة زمن إضافة: {e}"))?);
     }
     Ok(out)
+}
+
+/// One imported event log record, already linked to a process when the PID
+/// existed in the image at that moment.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct EvtxRow {
+    pub utc: String,
+    pub provider: String,
+    pub event_id: String,
+    pub channel: String,
+    pub computer: String,
+    pub pid: Option<i64>,
+    pub process: Option<String>,
+    /// matched | before-process | no-process
+    pub verdict: String,
+    pub source: String,
+}
+
+/// Replaces the events of one source file, so importing the same log twice
+/// updates it instead of doubling it; other logs of the case are kept.
+pub fn replace_evtx_events(
+    conn: &mut Connection,
+    case_id: &str,
+    source: &str,
+    rows: &[EvtxRow],
+) -> Result<(), String> {
+    let tx = conn
+        .transaction()
+        .map_err(|e| format!("تعذر بدء حفظ الأحداث: {e}"))?;
+    tx.execute(
+        "DELETE FROM evtx_events WHERE case_id = ?1 AND source = ?2",
+        params![case_id, source],
+    )
+    .map_err(|e| format!("تعذر تحديث أحداث المصدر: {e}"))?;
+    {
+        let mut stmt = tx
+            .prepare(
+                "INSERT INTO evtx_events (case_id, seq, utc, provider, event_id, channel, computer, pid, process, verdict, source)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            )
+            .map_err(|e| format!("تعذر تهيئة حفظ الأحداث: {e}"))?;
+        for (i, row) in rows.iter().enumerate() {
+            stmt.execute(params![
+                case_id,
+                i as i64,
+                row.utc,
+                row.provider,
+                row.event_id,
+                row.channel,
+                row.computer,
+                row.pid,
+                row.process,
+                row.verdict,
+                row.source
+            ])
+            .map_err(|e| format!("تعذر حفظ حدث: {e}"))?;
+        }
+    }
+    tx.commit()
+        .map_err(|e| format!("تعذر إنهاء حفظ الأحداث: {e}"))
+}
+
+pub fn evtx_events(conn: &Connection, case_id: &str, limit: i64) -> Result<Vec<EvtxRow>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT utc, provider, event_id, channel, computer, pid, process, verdict, source
+             FROM evtx_events WHERE case_id = ?1 ORDER BY utc DESC, seq DESC LIMIT ?2",
+        )
+        .map_err(|e| format!("تعذر قراءة الأحداث: {e}"))?;
+    let rows = stmt
+        .query_map(params![case_id, limit], |row| {
+            Ok(EvtxRow {
+                utc: row.get(0)?,
+                provider: row.get(1)?,
+                event_id: row.get(2)?,
+                channel: row.get(3)?,
+                computer: row.get(4)?,
+                pid: row.get(5)?,
+                process: row.get(6)?,
+                verdict: row.get(7)?,
+                source: row.get(8)?,
+            })
+        })
+        .map_err(|e| format!("تعذر تنفيذ استعلام الأحداث: {e}"))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| format!("تعذر قراءة حدث: {e}"))?);
+    }
+    Ok(out)
+}
+
+pub fn evtx_count(conn: &Connection, case_id: &str) -> Result<i64, String> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM evtx_events WHERE case_id = ?1",
+        params![case_id],
+        |row| row.get(0),
+    )
+    .map_err(|e| format!("تعذر عد الأحداث: {e}"))
 }
 
 #[cfg(test)]

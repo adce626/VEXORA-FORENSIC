@@ -2,7 +2,16 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 
 export type Lang = "ar" | "en";
 export type Accent = "mint" | "blue" | "violet" | "amber";
-export type Route = "main" | "analysis" | "archive" | "compare" | "ioc" | "plugins" | "reports" | "settings";
+export type Route =
+  | "main"
+  | "analysis"
+  | "questions"
+  | "archive"
+  | "compare"
+  | "ioc"
+  | "plugins"
+  | "reports"
+  | "settings";
 
 export type Settings = {
   volPath: string;
@@ -67,7 +76,17 @@ type Store = {
 
 const StoreContext = createContext<Store | null>(null);
 
-const ROUTES: Route[] = ["main", "analysis", "archive", "compare", "ioc", "plugins", "reports", "settings"];
+const ROUTES: Route[] = [
+  "main",
+  "analysis",
+  "questions",
+  "archive",
+  "compare",
+  "ioc",
+  "plugins",
+  "reports",
+  "settings",
+];
 
 function routeFromHash(): Route {
   const h = window.location.hash.replace(/^#\/?/, "");

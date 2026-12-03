@@ -7,6 +7,7 @@ import { APP_NAME, APP_TAGLINE } from "../version";
 const ITEMS: { route: Route; icon: IconName; ar: string; en: string }[] = [
   { route: "main", icon: "newCase", ar: "قضية جديدة", en: "New case" },
   { route: "analysis", icon: "analysis", ar: "لوحة التحليل", en: "Analysis" },
+  { route: "questions", icon: "analysis", ar: "أسئلة التحقيق", en: "Questions" },
   { route: "archive", icon: "archive", ar: "أرشيف القضايا", en: "Archive" },
   { route: "compare", icon: "archive", ar: "مقارنة صور", en: "Compare images" },
   { route: "ioc", icon: "archive", ar: "بحث المؤشرات", en: "IOC search" },
