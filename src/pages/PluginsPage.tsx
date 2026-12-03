@@ -5,9 +5,11 @@ import { CATS, PLUGINS, PROFILES, type PluginCat, type ProfileId } from "../data
 import { isEnabled, pluginsFor, togglePlugin, useProfileOverrides } from "../data/profileStore";
 import { YaraPanel } from "../components/YaraPanel";
 import * as ipc from "../lib/ipc";
+import { useCases } from "../state/caseStore";
 
 export function PluginsPage() {
   const { lang } = useStore();
+  const { osDetection } = useCases();
   const [cat, setCat] = useState<PluginCat | "all">("all");
   const [profile, setProfile] = useState<ProfileId>("malware");
   const overrides = useProfileOverrides();
@@ -39,7 +41,10 @@ export function PluginsPage() {
   }, [activeKey, activeCount]);
 
   const timingFor = (id: string) => estimate?.perPlugin.find((p) => p.plugin === id) ?? null;
-  const shown = PLUGINS.filter((p) => cat === "all" || p.cat === cat);
+  const osFamily = osDetection?.family ?? "windows";
+  const osPrefix = osFamily === "linux" ? "linux." : osFamily === "macos" ? "mac." : "windows.";
+  const osPlugins = PLUGINS.filter((p) => p.id.startsWith(osPrefix) || p.id === "banners.Banners" || p.id === "timeliner.Timeliner");
+  const shown = osPlugins.filter((p) => cat === "all" || p.cat === cat);
   const catMeta = (id: PluginCat) => CATS.find((c) => c.id === id) ?? CATS[0];
 
   return (
