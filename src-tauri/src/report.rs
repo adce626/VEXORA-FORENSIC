@@ -712,7 +712,12 @@ fn report_html(data: &ReportData) -> String {
         ),
         (
             L(data, "نظام التشغيل", "Operating system"),
-            case.os_name.clone().unwrap_or_else(|| "—".into()),
+            match (case.os_name.clone(), case.os_family.clone()) {
+                (Some(name), Some(fam)) if !name.to_lowercase().contains(&fam) => format!("{name} ({fam})"),
+                (Some(name), _) => name,
+                (None, Some(fam)) => fam,
+                _ => "—".to_string(),
+            },
         ),
         (
             L(data, "إصدار Volatility", "Volatility version"),
@@ -1425,18 +1430,24 @@ fn docx_document(data: &ReportData) -> String {
         format!("المحلل: {}", analyst_str)
     };
     docx_line(&mut paragraphs, &line_analyst);
+    let os_display = match (case.os_name.clone(), case.os_family.clone()) {
+        (Some(name), Some(fam)) if !name.to_lowercase().contains(&fam) => format!("{name} ({fam})"),
+        (Some(name), _) => name,
+        (None, Some(fam)) => fam,
+        _ => "—".to_string(),
+    };
     let line_created = if data.report_lang == "en" {
         format!(
             "Created: {} · OS: {} · Volatility: {}",
             case.created_utc,
-            case.os_name.clone().unwrap_or_else(|| "—".into()),
+            os_display.clone(),
             case.vol_version.clone().unwrap_or_else(|| "—".into())
         )
     } else {
         format!(
             "أُنشئت: {} · نظام: {} · Volatility: {}",
             case.created_utc,
-            case.os_name.clone().unwrap_or_else(|| "—".into()),
+            os_display.clone(),
             case.vol_version.clone().unwrap_or_else(|| "—".into())
         )
     };
