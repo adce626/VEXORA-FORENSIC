@@ -6,11 +6,9 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 #[derive(Serialize, Deserialize, Clone)]
-
 #[serde(rename_all = "camelCase")]
 
 pub struct IocHit {
-
     pub ioc: String,
 
     pub ioc_type: String,
@@ -28,17 +26,12 @@ pub struct IocHit {
     pub source_plugin: Option<String>,
 
     pub source_line: Option<i64>,
-
 }
 
-
-
 #[derive(Serialize, Clone)]
-
 #[serde(rename_all = "camelCase")]
 
 pub struct IocSearchResult {
-
     pub iocs: Vec<String>,
 
     pub hits: Vec<IocHit>,
@@ -46,15 +39,12 @@ pub struct IocSearchResult {
     pub cases_scanned: usize,
 
     /// True when the hit cap was reached, so the list is not complete evidence.
-
     pub truncated: bool,
 
     /// Extracted-file hashes available to match hash indicators against.
-
     pub hashed_files: usize,
 
     pub note: String,
-
 }
 
 const IOC_HIT_LIMIT: usize = 500;
@@ -65,10 +55,9 @@ const RAW_SCAN_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Real top-level domains, so `readme.txt` stays a filename and not a "domain".
 const KNOWN_TLDS: [&str; 40] = [
-    "com", "net", "org", "info", "biz", "edu", "gov", "mil", "int", "io", "co", "ai",
-    "app", "dev", "me", "tv", "cc", "xyz", "top", "online", "site", "store", "cloud",
-    "ru", "cn", "ir", "tr", "de", "fr", "uk", "nl", "pl", "ua", "br", "in", "jp",
-    "kr", "sa", "ae", "eg",
+    "com", "net", "org", "info", "biz", "edu", "gov", "mil", "int", "io", "co", "ai", "app", "dev",
+    "me", "tv", "cc", "xyz", "top", "online", "site", "store", "cloud", "ru", "cn", "ir", "tr",
+    "de", "fr", "uk", "nl", "pl", "ua", "br", "in", "jp", "kr", "sa", "ae", "eg",
 ];
 
 /// Normalises defanged indicators (`hxxp://`, `[.]`, `[:]`) pasted from reports.
@@ -128,8 +117,8 @@ fn classify_ioc(s: &str) -> String {
     }
 
     let exec_exts = [
-        ".exe", ".dll", ".sys", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".scr", ".com",
-        ".msi", ".jar", ".lnk",
+        ".exe", ".dll", ".sys", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".scr", ".com", ".msi",
+        ".jar", ".lnk",
     ];
     if exec_exts.iter().any(|e| lower.ends_with(e)) {
         return "filename".into();
@@ -153,12 +142,9 @@ fn classify_ioc(s: &str) -> String {
     "filename".into()
 }
 
-
-
 /// Matches hash indicators against the SHA-256 of files already extracted from memory.
 
 fn add_file_hash_hits(
-
     conn: &rusqlite::Connection,
 
     case_id: &str,
@@ -166,79 +152,48 @@ fn add_file_hash_hits(
     iocs: &[(String, String)],
 
     hits: &mut Vec<IocHit>,
-
 ) {
-
     let hashes: Vec<(String, String)> = iocs
-
         .iter()
-
         .filter(|(_, kind)| kind == "hash")
-
         .map(|(ioc, kind)| (ioc.to_lowercase(), kind.clone()))
-
         .collect();
 
     if hashes.is_empty() {
-
         return;
-
     }
 
     let files = db::file_hashes(conn, case_id, 5000).unwrap_or_default();
 
     if files.is_empty() {
-
         return;
-
     }
 
     for (ioc, ioc_type) in &hashes {
-
         for file in &files {
-
             if hits.len() >= IOC_HIT_LIMIT {
-
                 return;
-
             }
 
             if file.sha256.eq_ignore_ascii_case(ioc) {
-
                 push_hit(
-
                     hits,
-
                     ioc,
-
                     ioc_type,
-
                     case_id,
-
                     "file",
-
                     format!("{} ({} بايت)", file.name, file.size),
-
                     file.path.clone(),
-
                     None,
-
                     Some("windows.dumpfiles.DumpFiles".to_string()),
-
                     None,
-
                 );
-
             }
-
         }
-
     }
-
 }
 
 fn push_hit(
-
     hits: &mut Vec<IocHit>,
 
     ioc: &str,
@@ -258,17 +213,12 @@ fn push_hit(
     source_plugin: Option<String>,
 
     source_line: Option<i64>,
-
 ) {
-
     if hits.len() >= 500 {
-
         return;
-
     }
 
     hits.push(IocHit {
-
         ioc: ioc.to_string(),
 
         ioc_type: ioc_type.to_string(),
@@ -286,15 +236,10 @@ fn push_hit(
         source_plugin,
 
         source_line,
-
     });
-
 }
 
-
-
 fn search_case(
-
     conn: &rusqlite::Connection,
 
     case_id: &str,
@@ -302,15 +247,11 @@ fn search_case(
     iocs: &[(String, String)],
 
     hits: &mut Vec<IocHit>,
-
 ) {
-
     let record = match db::get_case(conn, case_id) {
-
         Ok(Some(r)) => r,
 
         _ => return,
-
     };
 
     let procs = db::procs(conn, case_id).unwrap_or_default();
@@ -321,296 +262,158 @@ fn search_case(
 
     let findings = db::findings(conn, case_id).unwrap_or_default();
 
-
-
     for (ioc, ioc_type) in iocs {
-
         if hits.len() >= 500 {
-
             break;
-
         }
 
         let needle = ioc.to_lowercase();
 
-
-
         for p in &procs {
-
             if hits.len() >= 500 {
-
                 break;
-
             }
 
             let blob = format!(
-
                 "{} {} {} {}",
-
                 p.pid,
-
                 p.name,
-
                 p.path.clone().unwrap_or_default(),
-
                 p.cmd.clone().unwrap_or_default()
-
             )
-
             .to_lowercase();
 
             if blob.contains(&needle) {
-
                 push_hit(
-
                     hits,
-
                     ioc,
-
                     ioc_type,
-
                     case_id,
-
                     "process",
-
                     format!("{} (PID {})", p.name, p.pid),
-
                     p.cmd.clone().or(p.path.clone()).unwrap_or_default(),
-
                     Some(p.pid),
-
                     p.source_plugin.clone(),
-
                     p.source_line,
-
                 );
-
             }
-
         }
-
-
 
         for c in &net {
-
             if hits.len() >= 500 {
-
                 break;
-
             }
 
             let blob = format!(
-
                 "{} {} {} {} {} {} {}",
-
-                c.owner,
-
-                c.pid,
-
-                c.proto,
-
-                c.local_addr,
-
-                c.local_port,
-
-                c.foreign_addr,
-
-                c.foreign_port
-
+                c.owner, c.pid, c.proto, c.local_addr, c.local_port, c.foreign_addr, c.foreign_port
             )
-
             .to_lowercase();
 
             if blob.contains(&needle) {
-
                 push_hit(
-
                     hits,
-
                     ioc,
-
                     ioc_type,
-
                     case_id,
-
                     "network",
-
                     format!("{} · {}:{}", c.owner, c.foreign_addr, c.foreign_port),
-
                     format!(
-
                         "{} {}:{} -> {}:{} ({})",
-
                         c.proto,
-
                         c.local_addr,
-
                         c.local_port,
-
                         c.foreign_addr,
-
                         c.foreign_port,
-
                         c.state
-
                     ),
-
                     Some(c.pid),
-
                     c.source_plugin.clone(),
-
                     c.source_line,
-
                 );
-
             }
-
         }
-
-
 
         for m in &mem {
-
             if hits.len() >= 500 {
-
                 break;
-
             }
 
             let blob = format!(
-
                 "{} {} {} {} {}",
-
-                m.pid,
-
-                m.process,
-
-                m.protection,
-
-                m.start_vpn,
-
-                m.end_vpn
-
+                m.pid, m.process, m.protection, m.start_vpn, m.end_vpn
             )
-
             .to_lowercase();
 
             if blob.contains(&needle) {
-
                 push_hit(
-
                     hits,
-
                     ioc,
-
                     ioc_type,
-
                     case_id,
-
                     "memory",
-
                     format!("{} (PID {})", m.process, m.pid),
-
                     format!("{} {}-{}", m.protection, m.start_vpn, m.end_vpn),
-
                     Some(m.pid),
-
                     m.source_plugin.clone(),
-
                     m.source_line,
-
                 );
-
             }
-
         }
-
-
 
         for f in &findings {
-
             if hits.len() >= 500 {
-
                 break;
-
             }
 
             let blob = format!(
-
                 "{} {} {} {}",
-
                 f.rule_id,
-
                 f.evidence,
-
                 f.target.clone().unwrap_or_default(),
-
                 f.pid
-
             )
-
             .to_lowercase();
 
             if blob.contains(&needle) {
-
                 push_hit(
-
                     hits,
-
                     ioc,
-
                     ioc_type,
-
                     case_id,
-
                     "finding",
-
                     format!("{} · PID {}", f.rule_id, f.pid),
-
                     f.evidence.clone(),
-
                     Some(f.pid),
-
                     f.source_plugin.clone(),
-
                     f.source_line,
-
                 );
-
             }
-
         }
-
     }
-
-
 
     // Raw plugin outputs: per matching line, with plugin + line for traceability.
 
     let raw_dir = std::path::PathBuf::from(&record.case_dir).join("raw");
 
     if let Ok(entries) = std::fs::read_dir(&raw_dir) {
-
-        let mut files: Vec<std::path::PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+        let mut files: Vec<std::path::PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .collect();
 
         files.sort();
 
         for path in files {
-
             if hits.len() >= 500 {
-
                 break;
-
             }
 
             let plugin = path
-
                 .file_stem()
-
                 .and_then(|s| s.to_str())
-
                 .unwrap_or("")
-
                 .to_string();
 
             // Skip oversized raw outputs instead of reading them whole into memory.
@@ -618,127 +421,79 @@ fn search_case(
             let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
 
             if size > RAW_SCAN_MAX_BYTES {
-
                 continue;
-
             }
 
             let content = match std::fs::read_to_string(&path) {
-
                 Ok(c) => c,
 
                 Err(_) => continue,
-
             };
 
             for (ioc, ioc_type) in iocs {
-
                 if hits.len() >= 500 {
-
                     break;
-
                 }
 
                 let needle = ioc.to_lowercase();
 
                 for (idx, line) in content.lines().enumerate() {
-
                     if hits.len() >= 500 {
-
                         break;
-
                     }
 
                     if line.to_lowercase().contains(&needle) {
-
                         push_hit(
-
                             hits,
-
                             ioc,
-
                             ioc_type,
-
                             case_id,
-
                             "raw",
-
                             format!("{}:{}", plugin, idx + 1),
-
                             line.trim().to_string(),
-
                             None,
-
                             Some(plugin.clone()),
-
                             Some((idx + 1) as i64),
-
                         );
-
                     }
-
                 }
-
             }
-
         }
-
     }
-
 }
-
-
 
 #[tauri::command]
 
 pub fn ioc_search(
-
     state: State<'_, AppState>,
 
     case_ids: Vec<String>,
 
     iocs_text: String,
-
 ) -> Result<IocSearchResult, String> {
-
     let mut iocs: Vec<String> = Vec::new();
 
-    for part in iocs_text.split(|c: char| {
-
-        c.is_whitespace() || c == ',' || c == ';' || c == '|'
-
-    }) {
-
+    for part in iocs_text.split(|c: char| c.is_whitespace() || c == ',' || c == ';' || c == '|') {
         let t = normalize_ioc(part.trim().trim_matches('"').trim_matches('\''));
 
         if !t.is_empty() && !iocs.iter().any(|x| x.eq_ignore_ascii_case(&t)) {
-
             iocs.push(t);
-
         }
-
     }
 
     if iocs.is_empty() {
-
         return Err("لم تُحدَّد مؤشرات للبحث.".to_string());
-
     }
 
-    let classified: Vec<(String, String)> = iocs.iter().map(|s| (s.clone(), classify_ioc(s))).collect();
-
-
+    let classified: Vec<(String, String)> =
+        iocs.iter().map(|s| (s.clone(), classify_ioc(s))).collect();
 
     let conn = lock(&state)?;
 
     let scan_ids: Vec<String> = if case_ids.is_empty() {
-
         db::list_cases(&conn)?.into_iter().map(|c| c.id).collect()
-
     } else {
-
         case_ids.clone()
-
     };
 
     let mut hits: Vec<IocHit> = Vec::new();
@@ -750,11 +505,8 @@ pub fn ioc_search(
     let mut hashed_files = 0usize;
 
     for cid in &scan_ids {
-
         if db::get_case(&conn, cid)?.is_none() {
-
             continue;
-
         }
 
         scanned += 1;
@@ -766,16 +518,11 @@ pub fn ioc_search(
         search_case(&conn, cid, &classified, &mut hits);
 
         if hits.len() >= IOC_HIT_LIMIT {
-
             truncated = true;
 
             break;
-
         }
-
     }
-
-
 
     Ok(IocSearchResult {
 
@@ -806,49 +553,32 @@ pub fn ioc_search(
         ),
 
     })
-
 }
-
-
 
 /// IOC lists exported from Excel or Windows tools are often UTF-16 with a BOM.
 
 fn decode_text(bytes: &[u8]) -> String {
-
     if bytes.starts_with(&[0xFF, 0xFE]) {
-
         let units: Vec<u16> = bytes[2..]
-
             .chunks_exact(2)
-
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-
             .collect();
 
         return String::from_utf16_lossy(&units);
-
     }
 
     if bytes.starts_with(&[0xFE, 0xFF]) {
-
         let units: Vec<u16> = bytes[2..]
-
             .chunks_exact(2)
-
             .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
-
             .collect();
 
         return String::from_utf16_lossy(&units);
-
     }
 
     String::from_utf8_lossy(bytes)
-
         .trim_start_matches('\u{feff}')
-
         .to_string()
-
 }
 
 /// Reads an external IOC list (UTF-8 or UTF-16), capped so a stray binary file
@@ -858,7 +588,6 @@ fn decode_text(bytes: &[u8]) -> String {
 #[tauri::command]
 
 pub fn read_text_file(path: String) -> Result<String, String> {
-
     const MAX: u64 = 4 * 1024 * 1024;
 
     let path = std::path::PathBuf::from(path.trim().trim_matches('"'));
@@ -866,27 +595,19 @@ pub fn read_text_file(path: String) -> Result<String, String> {
     let meta = std::fs::metadata(&path).map_err(|e| format!("تعذر قراءة الملف: {e}"))?;
 
     if !meta.is_file() {
-
         return Err("المسار ليس ملفاً.".to_string());
-
     }
 
     if meta.len() > MAX {
-
         return Err(format!(
-
             "الملف كبير جداً ({} بايت)؛ الحد الأقصى 4 ميغابايت لقائمة مؤشرات.",
-
             meta.len()
-
         ));
-
     }
 
     let bytes = std::fs::read(&path).map_err(|e| format!("تعذر قراءة الملف: {e}"))?;
 
     Ok(decode_text(&bytes))
-
 }
 
 /// Writes the hits of one IOC search as CSV so they can be shared or imported
@@ -894,9 +615,8 @@ pub fn read_text_file(path: String) -> Result<String, String> {
 /// still applies, and `truncated` stays visible in the page next to the button.
 #[tauri::command]
 pub fn ioc_export_csv(hits: Vec<IocHit>, path: String) -> Result<usize, String> {
-    let mut out = String::from(
-        "ioc,ioc_type,case_id,kind,title,detail,pid,source_plugin,source_line\n",
-    );
+    let mut out =
+        String::from("ioc,ioc_type,case_id,kind,title,detail,pid,source_plugin,source_line\n");
 
     for hit in &hits {
         let pid = hit.pid.map(|p| p.to_string()).unwrap_or_default();

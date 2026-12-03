@@ -76,7 +76,12 @@ fn dump_files_blocking(app: AppHandle, input: DumpFilesInput) -> Result<DumpFile
         extra.push("--pid".to_string());
         extra.push(pid.to_string());
     }
-    if let Some(filter) = input.filter.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+    if let Some(filter) = input
+        .filter
+        .as_deref()
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+    {
         extra.push("--filter".to_string());
         extra.push(filter.to_string());
         extra.push("--ignore-case".to_string());
@@ -97,9 +102,8 @@ fn dump_files_blocking(app: AppHandle, input: DumpFilesInput) -> Result<DumpFile
 
     if out.timed_out {
         let secs = input.timeout_secs.unwrap_or(0);
-        let message = format!(
-            "انتهت مهلة الاستخراج بعد {secs} ثانية وأُوقفت؛ يمكن رفع المهلة من الإعدادات."
-        );
+        let message =
+            format!("انتهت مهلة الاستخراج بعد {secs} ثانية وأُوقفت؛ يمكن رفع المهلة من الإعدادات.");
         let conn = lock(&state)?;
         let _ = db::insert_run(
             &conn,

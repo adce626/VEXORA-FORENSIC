@@ -122,7 +122,9 @@ pub fn load(dir: &Path) -> Result<Rules, String> {
             Ok(Rules {
                 file,
                 path,
-                warning: Some(format!("rules.json غير صالح ({err}); استُخدمت القواعد المرفقة.")),
+                warning: Some(format!(
+                    "rules.json غير صالح ({err}); استُخدمت القواعد المرفقة."
+                )),
             })
         }
     }
@@ -184,20 +186,18 @@ fn first_hit<'a>(needles: &'a [String], haystack: &str) -> Option<&'a str> {
         .map(|s| s.as_str())
 }
 
-fn finding(
-    kind: &str,
-    pid: i64,
-    rule: &Rule,
-    state: &str,
-    evidence: String,
-) -> FindingRow {
+fn finding(kind: &str, pid: i64, rule: &Rule, state: &str, evidence: String) -> FindingRow {
     FindingRow {
         kind: kind.to_string(),
         pid,
         rule_id: rule.id.clone(),
         tone: rule.tone.clone(),
         state: state.to_string(),
-        weight: if rule.tone == "danger" { rule.weight.max(0) } else { 0 },
+        weight: if rule.tone == "danger" {
+            rule.weight.max(0)
+        } else {
+            0
+        },
         evidence,
         target: None,
         source_plugin: None,
@@ -208,12 +208,7 @@ fn finding(
     }
 }
 
-pub fn evaluate(
-    rules: &Rules,
-    procs: &[ProcRow],
-    net: &[NetRow],
-    mem: &[MemRow],
-) -> Evaluation {
+pub fn evaluate(rules: &Rules, procs: &[ProcRow], net: &[NetRow], mem: &[MemRow]) -> Evaluation {
     let file = &rules.file;
     let by_pid: HashMap<i64, &ProcRow> = procs.iter().map(|p| (p.pid, p)).collect();
     let mut findings: Vec<FindingRow> = Vec::new();
@@ -243,14 +238,12 @@ pub fn evaluate(
                     .names
                     .iter()
                     .any(|n| n.eq_ignore_ascii_case(&proc.name))
-                    .then(|| {
-                        vec![
-                            ("name", proc.name.clone()),
-                            ("pid", proc.pid.to_string()),
-                        ]
-                    }),
+                    .then(|| vec![("name", proc.name.clone()), ("pid", proc.pid.to_string())]),
                 "name_in_and_cmd_contains" => {
-                    let named = params.names.iter().any(|n| n.eq_ignore_ascii_case(&proc.name));
+                    let named = params
+                        .names
+                        .iter()
+                        .any(|n| n.eq_ignore_ascii_case(&proc.name));
                     if !named {
                         None
                     } else {
@@ -264,7 +257,10 @@ pub fn evaluate(
                     }
                 }
                 "masquerade" => {
-                    let named = params.names.iter().any(|n| n.eq_ignore_ascii_case(&proc.name));
+                    let named = params
+                        .names
+                        .iter()
+                        .any(|n| n.eq_ignore_ascii_case(&proc.name));
                     // `\SystemRoot\System32\...` is how the kernel reports its own
                     // files; explorer.exe and dwm.exe live directly in \Windows.
                     // A user profile that happens to contain a "Windows" folder
@@ -561,7 +557,10 @@ mod tests {
         }];
         let ev = evaluate(&rules(), &[], &net, &[]);
         assert_eq!(ev.score, 0);
-        assert!(ev.findings.iter().any(|f| f.rule_id == "NS-001" && f.weight == 0));
+        assert!(ev
+            .findings
+            .iter()
+            .any(|f| f.rule_id == "NS-001" && f.weight == 0));
         assert!(evaluate(
             &rules(),
             &[],

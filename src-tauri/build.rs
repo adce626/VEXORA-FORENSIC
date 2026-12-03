@@ -34,8 +34,8 @@ fn main() {
     // print anything. Embed the same manifest (see `app.manifest`) into every
     // target ourselves so tests and the app load the same v6 side-by-side
     // assembly. tauri-build still compiles the icon and version resource.
-    let attributes = Attributes::new()
-        .windows_attributes(WindowsAttributes::new_without_app_manifest());
+    let attributes =
+        Attributes::new().windows_attributes(WindowsAttributes::new_without_app_manifest());
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 
     #[cfg(windows)]
