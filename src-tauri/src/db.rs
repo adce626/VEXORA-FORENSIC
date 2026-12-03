@@ -1151,6 +1151,45 @@ pub fn audit_rows(conn: &Connection, case_id: &str) -> Result<Vec<AuditRow>, Str
     Ok(rows)
 }
 
+/// One row of the audit chain with everything needed to recompute its hash
+/// outside this application: the case id is part of the link.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainRow {
+    pub id: i64,
+    pub case_id: String,
+    pub utc: String,
+    pub action: String,
+    pub detail: String,
+    pub prev_hash: String,
+    pub hash: String,
+}
+
+pub fn audit_chain_rows(conn: &Connection) -> Result<Vec<ChainRow>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, COALESCE(case_id, ''), utc, action, detail, prev_hash, hash
+             FROM audit ORDER BY id ASC",
+        )
+        .map_err(|e| format!("تعذر قراءة سلسلة التدقيق: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(ChainRow {
+                id: row.get(0)?,
+                case_id: row.get(1)?,
+                utc: row.get(2)?,
+                action: row.get(3)?,
+                detail: row.get(4)?,
+                prev_hash: row.get(5)?,
+                hash: row.get(6)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
 pub fn audit(
     conn: &Connection,
     case_id: Option<&str>,

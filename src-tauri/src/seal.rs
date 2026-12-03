@@ -235,7 +235,9 @@ pub fn package(conn: &Connection, case_id: &str) -> Result<PackageResult, String
     let reports = report_files(&reports_dir(&record));
     let created_utc = crate::timefmt::now_utc();
 
-    let audit_rows = db::audit_rows(conn, case_id)?;
+    // The full chain, with case ids and links, so a third party can recompute
+    // every hash without this application.
+    let audit_rows = db::audit_chain_rows(conn)?;
     let summary = serde_json::json!({
         "runs": count(conn, "SELECT COUNT(*) FROM plugin_runs WHERE case_id = ?1", case_id),
         "processes": count(conn, "SELECT COUNT(*) FROM procs WHERE case_id = ?1", case_id),
@@ -265,9 +267,13 @@ pub fn package(conn: &Connection, case_id: &str) -> Result<PackageResult, String
         serde_json::to_vec_pretty(&summary).map_err(|e| format!("تعذر تسجيل النتائج: {e}"))?;
     let seal_json = serde_json::to_vec_pretty(&serde_json::json!({
         "sealed": seal.is_some(),
+        "caseId": record.id,
         "sealedUtc": seal.as_ref().map(|s| &s.sealed_utc),
         "sealHash": seal.as_ref().map(|s| &s.seal_hash),
         "chainHead": seal.as_ref().map(|s| &s.chain_head),
+        // The exact string the seal hash was computed over; a pretty-printed
+        // copy of the same array would not reproduce the hash.
+        "reportsJson": seal.as_ref().map(|s| &s.reports),
         "reports": serde_json::from_str::<Vec<ReportFile>>(seal.as_ref().map(|s| s.reports.as_str()).unwrap_or("[]")).unwrap_or_default(),
     }))
     .map_err(|e| format!("تعذر تسجيل الختم: {e}"))?;

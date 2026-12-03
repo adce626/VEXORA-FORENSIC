@@ -1,7 +1,7 @@
 {
   "name": "forensic-studio",
   "private": true,
-  "version": "2.0.7",
+  "version": "2.0.8",
   "type": "module",
   "description": "VEXORA — FORENSIC INTELLIGENCE STUDIO: Windows memory forensics on Volatility 3",
   "license": "SEE LICENSE IN LICENSE",
@@ -12,6 +12,7 @@
     "tauri": "tauri",
     "icon": "node scripts/make-icon.mjs && tauri icon app-icon.png",
     "bump": "node scripts/bump-version.mjs",
+    "verify:build": "cargo build --release --manifest-path verify/Cargo.toml",
     "smoke:browserless": "node scripts/smoke-browserless.mjs"
   },
   "dependencies": {
