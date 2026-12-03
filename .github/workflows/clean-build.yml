@@ -10,10 +10,20 @@ jobs:
   build-and-test:
     name: Build + test on a clean Windows runner
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Cache bundled engine
+        uses: actions/cache@v4
+        with:
+          path: engine
+          key: vexora-engine-${{ runner.os }}-py3.12.10
+
+      - name: Fetch bundled Volatility engine
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-engine.ps1
+        shell: pwsh
 
       - name: Setup Node
         uses: actions/setup-node@v4
