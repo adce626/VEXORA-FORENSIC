@@ -15,6 +15,6 @@ secrets/
 
 # Case folders and local run artifacts
 cases/
-screenshots/
+/screenshots/
 dev-run.log
 *.log
