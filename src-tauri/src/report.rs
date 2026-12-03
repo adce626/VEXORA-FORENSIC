@@ -966,7 +966,11 @@ fn report_html(data: &ReportData) -> String {
             ]);
         }
         if data.report_lang == "en" { body.push_str("<section><h2>Memory regions (malfind)</h2>"); } else { body.push_str("<section><h2>مناطق الذاكرة (malfind)</h2>"); }
-        body.push_str(&html_table(&["PID", "القاعدة", "النوع", "الدليل"], rows));
+        if data.report_lang == "en" {
+            body.push_str(&html_table(&["PID", "Rule", "Type", "Evidence"], rows));
+        } else {
+            body.push_str(&html_table(&["PID", "القاعدة", "النوع", "الدليل"], rows));
+        }
         body.push_str("</section>");
     }
 
@@ -991,7 +995,7 @@ fn report_html(data: &ReportData) -> String {
         }
         if data.report_lang == "en" { body.push_str("<section><h2>Network connections</h2>"); } else { body.push_str("<section><h2>اتصالات الشبكة</h2>"); }
         body.push_str(&html_table(
-            &["العملية", "البروتوكول", "الطرف", "المنفذ", "الحالة"],
+            if data.report_lang == "en" { &["Process", "Protocol", "Endpoint", "Port", "State"] } else { &["العملية", "البروتوكول", "الطرف", "المنفذ", "الحالة"] },
             rows,
         ));
         body.push_str("</section>");
@@ -1001,12 +1005,20 @@ fn report_html(data: &ReportData) -> String {
             rows.push(vec![row.key.clone(), row.value.clone()]);
         }
         if data.report_lang == "en" { body.push_str("<section><h2>System info (windows.info)</h2>"); } else { body.push_str("<section><h2>بيانات النظام (windows.info)</h2>"); }
-        body.push_str(&html_table(&["المتغير", "القيمة"], rows));
+        if data.report_lang == "en" {
+            body.push_str(&html_table(&["Variable", "Value"], rows));
+        } else {
+            body.push_str(&html_table(&["المتغير", "القيمة"], rows));
+        }
         body.push_str("</section>");
 
         if data.report_lang == "en" { body.push_str("<section><h2>Timeline (UTC)</h2>"); } else { body.push_str("<section><h2>الخط الزمني (UTC)</h2>"); }
         if data.timeline.is_empty() {
-            body.push_str("<p class=\"muted\">لا أحداث لعرضها.</p>");
+            if data.report_lang == "en" {
+                body.push_str("<p class=\"muted\">No events to display.</p>");
+            } else {
+                body.push_str("<p class=\"muted\">لا أحداث لعرضها.</p>");
+            }
         } else {
             body.push_str("<ul class=\"mono\" style=\"font-size:11px\">");
             for event in data.timeline.iter().take(200) {
