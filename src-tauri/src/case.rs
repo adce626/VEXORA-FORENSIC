@@ -2957,6 +2957,8 @@ pub async fn restore_package_cmd(
 
 #[derive(serde::Deserialize)]
 pub struct DetectOsInput {
+    #[serde(default)]
+    pub case_id: Option<String>,
     pub vol_path: String,
     pub image_path: String,
     pub offline: bool,
@@ -2981,7 +2983,7 @@ pub async fn detect_os(app: AppHandle, input: DetectOsInput) -> Result<OsDetecti
         .map_err(|e| format!("فشل كشف نظام التشغيل: {e}"))?
 }
 
-fn detect_os_blocking(_app: AppHandle, input: DetectOsInput) -> Result<OsDetection, String> {
+fn detect_os_blocking(app: AppHandle, input: DetectOsInput) -> Result<OsDetection, String> {
     let engine = vol::resolve_engine(&input.vol_path)?;
     let opts = vol::RunOpts {
         offline: input.offline,
@@ -3018,6 +3020,13 @@ fn detect_os_blocking(_app: AppHandle, input: DetectOsInput) -> Result<OsDetecti
         "unknown"
     };
     let supported = family == "windows" || family == "linux" || family == "macos";
+    if let Some(cid) = input.case_id.as_deref() {
+        if let Some(state) = app.try_state::<AppState>() {
+            if let Ok(conn) = lock(&state) {
+                let _ = db::set_case_status(&conn, cid, "created", None, Some(family));
+            }
+        }
+    }
     Ok(OsDetection {
         family: family.to_string(),
         banner,

@@ -152,6 +152,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
     setOsDetection(null);
     try {
       const det = await ipc.detectOs({
+        caseId: null,
         volPath: settings.volPath,
         imagePath: path,
         offline: settings.offline,

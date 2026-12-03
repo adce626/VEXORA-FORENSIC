@@ -223,7 +223,7 @@ hand-written string, not to correct it.
 <details>
 <summary><b>Not yet verified</b> (stated plainly, because a claim without a test is not a result)</summary>
 
-- Linux images and `.lime` — the Windows path is the tested one
+- Linux/macOS images — OS detection (banners) and raw plugin runs are available; structured parsing and OS-aware analysis are not yet implemented
 - Installation on a genuinely clean VM (no WebView2, no Rust, no Node)
 - Browserless mode, case-archive restore
 - A real court-style handover: sealing a live case and opening its package on another machine

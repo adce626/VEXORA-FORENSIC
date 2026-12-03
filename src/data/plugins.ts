@@ -28,6 +28,13 @@ export const CATS: { id: PluginCat | "all"; key: string; tint: string }[] = [
 
 export const PLUGINS: Plugin[] = [
   { id: "windows.info.Info", cat: "sys", key: "plugin-windows-info-info", symbols: true },
+  { id: "banners.Banners", cat: "sys", key: "plugin-banners-banners" },
+  { id: "linux.pslist.PsList", cat: "proc", key: "plugin-linux-pslist-pslist", symbols: true },
+  { id: "linux.pstree.PsTree", cat: "proc", key: "plugin-linux-pstree-pstree", symbols: true },
+  { id: "linux.bash.Bash", cat: "proc", key: "plugin-linux-bash-bash", symbols: true },
+  { id: "mac.pslist.PsList", cat: "proc", key: "plugin-mac-pslist-pslist", symbols: true },
+  { id: "mac.pstree.PsTree", cat: "proc", key: "plugin-mac-pstree-pstree", symbols: true },
+  { id: "mac.bash.Bash", cat: "proc", key: "plugin-mac-bash-bash", symbols: true },
   { id: "windows.svcscan.SvcScan", cat: "sys", key: "plugin-windows-svcscan-svcscan", symbols: true },
   { id: "windows.pslist.PsList", cat: "proc", key: "plugin-windows-pslist-pslist", symbols: true },
   { id: "windows.psscan.PsScan", cat: "proc", key: "plugin-windows-psscan-psscan", symbols: true },
