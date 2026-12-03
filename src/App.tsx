@@ -4,6 +4,7 @@ import { GlobalSearch } from "./components/GlobalSearch";
 import { Rail, Sidebar } from "./components/Nav";
 import { MainPage } from "./pages/MainPage";
 import { AnalysisPage } from "./pages/AnalysisPage";
+import { QuestionsPage } from "./pages/QuestionsPage";
 import { ComparePage } from "./pages/ComparePage";
 import { IocPage } from "./pages/IocPage";
 import { ArchivePage } from "./pages/ArchivePage";
@@ -168,6 +169,7 @@ function Shell() {
         <main className={`fs-main${route === "analysis" ? "" : " dotted"}`}>
           {route === "main" ? <MainPage /> : null}
           {route === "analysis" ? <AnalysisPage data={data} detail={detail} /> : null}
+          {route === "questions" ? <QuestionsPage /> : null}
           {route === "archive" ? <ArchivePage cases={summaries} onOpen={openCase} /> : null}
           {route === "compare" ? <ComparePage /> : null}
           {route === "ioc" ? <IocPage /> : null}

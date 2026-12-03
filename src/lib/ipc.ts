@@ -543,6 +543,70 @@ export type ScanEstimate = {
 
 export const scanEstimate = (plugins: string[]) =>
   invoke<ScanEstimate>("scan_estimate", { plugins });
+
+/** One investigation question, answered from the stored case data. */
+export type Question = {
+  id: string;
+  prompt: string;
+  status: "flagged" | "clear" | "unknown";
+  answer: string;
+  evidence: string[];
+  pids: number[];
+  needs: string;
+};
+
+export const investigationQuestions = (caseId: string) =>
+  invoke<Question[]>("investigation_questions", { caseId });
+
+export type InjectionRegion = {
+  start: string;
+  end: string;
+  protection: string;
+  sizeBytes: number | null;
+  execWrite: boolean;
+};
+
+export type InjectionProcess = {
+  pid: number;
+  process: string;
+  score: number;
+  verdict: string;
+  reasons: string[];
+  regions: InjectionRegion[];
+  peers: string[];
+};
+
+export type LabReport = { processes: InjectionProcess[]; regions: number; note: string };
+
+export const injectionLab = (caseId: string) => invoke<LabReport>("injection_lab", { caseId });
+
+export type EvtxRow = {
+  utc: string;
+  provider: string;
+  eventId: string;
+  channel: string;
+  computer: string;
+  pid: number | null;
+  process: string | null;
+  verdict: "matched" | "before-process" | "no-process";
+  source: string;
+};
+
+export type EvtxLedger = { rows: EvtxRow[]; total: number };
+
+export type EvtxImport = {
+  imported: number;
+  linked: number;
+  beforeProcess: number;
+  source: string;
+  durationMs: number;
+};
+
+export const importEvtx = (input: { caseId: string; path: string; limit?: number }) =>
+  invoke<EvtxImport>("import_evtx", { input });
+
+export const evtxEvents = (caseId: string, limit?: number) =>
+  invoke<EvtxLedger>("evtx_events", { caseId, limit });
 export const stopScan = () => invoke<void>("stop_scan");
 
 export type ScanProgress = {

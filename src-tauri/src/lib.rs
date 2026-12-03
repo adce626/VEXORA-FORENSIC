@@ -1,6 +1,8 @@
 pub mod db;
+pub mod evtx;
 pub mod hash;
 pub mod parse;
+pub mod questions;
 pub mod report;
 pub mod rules;
 pub mod timefmt;
@@ -87,6 +89,10 @@ pub fn run() {
             case::rules_info,
             case::export_report,
             case::scan_estimate,
+            questions::investigation_questions,
+            questions::injection_lab,
+            evtx::import_evtx,
+            evtx::evtx_events,
             case::case_storage,
             case::clear_dumps,
             case::delete_case,
