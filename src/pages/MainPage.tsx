@@ -1,4 +1,4 @@
-import { pick, t } from "../i18n";
+import { t } from "../i18n";
 import { useEffect, useMemo, useState } from "react";
 import { useStore } from "../state/store";
 import { formatBytes } from "../lib/fmt";
@@ -367,8 +367,8 @@ export function MainPage() {
                   </span>
                   <span style={{ fontSize: 12, color: p.tint }}>{on ? (t(lang, "selected")) : ""}</span>
                 </span>
-                <span style={{ fontSize: 17, fontWeight: 700 }}>{pick(lang, p)}</span>
-                <span style={{ fontSize: 13, color: "var(--ink-2)" }}>{pick(lang, { ar: p.desc, en: p.descEn })}</span>
+                <span style={{ fontSize: 17, fontWeight: 700 }}>{t(lang, p.key)}</span>
+                <span style={{ fontSize: 13, color: "var(--ink-2)" }}>{t(lang, p.descKey)}</span>
                 <span dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)", textAlign: "start" }}>
                   {pluginsFor(p.id, overrides).map(shortPluginName).join(" · ") || (t(lang, "no-plugins"))}
                 </span>
