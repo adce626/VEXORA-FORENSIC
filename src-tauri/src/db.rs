@@ -210,6 +210,8 @@ pub struct SealRow {
     /// JSON array of `{name, size, sha256}` for the exported reports.
     pub reports: String,
     pub seal_hash: String,
+    pub signature: Option<String>,
+    pub public_key: Option<String>,
     pub reopened_utc: Option<String>,
     pub reopen_reason: Option<String>,
 }
@@ -423,7 +425,7 @@ CREATE INDEX IF NOT EXISTS idx_filehash_sha ON file_hashes(case_id, sha256);
 
 /// Schema version stored in `PRAGMA user_version`. Add a step to [`migrate`]
 /// and raise this together, never on its own.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// The chain starts from a fixed, all-zero link so the first row is verifiable
 /// without a special case in the walker.
@@ -539,6 +541,33 @@ fn migrate(conn: &mut Connection) -> Result<(), String> {
                 )
                 .map_err(|e| format!("تعذر إضافة سلسلة التدقيق: {e}"))?;
                 chain_existing_audit(&tx)?;
+            }
+            5 => {
+                // Analyst signature columns on the seal: the seal gains an
+                // Ed25519 signature so a package can be verified against the
+                // analyst's key, not only recomputed.
+                let sig_exists: bool = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM pragma_table_info('case_seals') WHERE name = 'signature'",
+                        [],
+                        |row| row.get::<_, i64>(0).map(|n| n > 0),
+                    )
+                    .unwrap_or(false);
+                if !sig_exists {
+                    tx.execute_batch("ALTER TABLE case_seals ADD COLUMN signature TEXT;")
+                        .map_err(|e| format!("تعذر إضافة عمود signature: {e}"))?;
+                }
+                let pk_exists: bool = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM pragma_table_info('case_seals') WHERE name = 'public_key'",
+                        [],
+                        |row| row.get::<_, i64>(0).map(|n| n > 0),
+                    )
+                    .unwrap_or(false);
+                if !pk_exists {
+                    tx.execute_batch("ALTER TABLE case_seals ADD COLUMN public_key TEXT;")
+                        .map_err(|e| format!("تعذر إضافة عمود public_key: {e}"))?;
+                }
             }
             other => return Err(format!("ترحيل غير معروف: {other}")),
         }
@@ -1322,11 +1351,13 @@ pub fn insert_seal(
     chain_head: &str,
     reports: &str,
     seal_hash: &str,
+    signature: Option<&str>,
+    public_key: Option<&str>,
 ) -> Result<i64, String> {
     conn.execute(
-        "INSERT INTO case_seals (case_id, sealed_utc, chain_head, reports, seal_hash)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![case_id, sealed_utc, chain_head, reports, seal_hash],
+        "INSERT INTO case_seals (case_id, sealed_utc, chain_head, reports, seal_hash, signature, public_key)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![case_id, sealed_utc, chain_head, reports, seal_hash, signature, public_key],
     )
     .map_err(|e| format!("تعذر حفظ ختم القضية: {e}"))?;
     Ok(conn.last_insert_rowid())
@@ -1335,7 +1366,7 @@ pub fn insert_seal(
 /// The seal that is still in force (not reopened), if any.
 pub fn open_seal(conn: &Connection, case_id: &str) -> Result<Option<SealRow>, String> {
     conn.query_row(
-        "SELECT id, case_id, sealed_utc, chain_head, reports, seal_hash, reopened_utc, reopen_reason
+        "SELECT id, case_id, sealed_utc, chain_head, reports, seal_hash, signature, public_key, reopened_utc, reopen_reason
          FROM case_seals WHERE case_id = ?1 AND reopened_utc IS NULL
          ORDER BY id DESC LIMIT 1",
         params![case_id],
@@ -1347,8 +1378,10 @@ pub fn open_seal(conn: &Connection, case_id: &str) -> Result<Option<SealRow>, St
                 chain_head: row.get(3)?,
                 reports: row.get(4)?,
                 seal_hash: row.get(5)?,
-                reopened_utc: row.get(6)?,
-                reopen_reason: row.get(7)?,
+                signature: row.get(6)?,
+                public_key: row.get(7)?,
+                reopened_utc: row.get(8)?,
+                reopen_reason: row.get(9)?,
             })
         },
     )

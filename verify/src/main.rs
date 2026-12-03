@@ -6,6 +6,7 @@
 //! every check passed; 1 means the package does not hold together; 2 means the
 //! file could not be read at all.
 
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::process::ExitCode;
@@ -306,6 +307,48 @@ fn verify(bytes: &[u8]) -> Report {
                 }
             }
         }
+        // Signature check (optional): a seal may be unsigned (older packages),
+        // but a present signature must verify against its embedded public key.
+        let signature = text(&seal, "signature");
+        let public_key = text(&seal, "publicKey");
+        let sig_ok = match (signature.as_deref(), public_key.as_deref()) {
+            (Some(sig_hex), Some(pk_hex)) => {
+                let sig_bytes = hex::decode(sig_hex).unwrap_or_default();
+                let pk_bytes = hex::decode(pk_hex).unwrap_or_default();
+                if sig_bytes.len() == 64 && pk_bytes.len() == 32 {
+                    let mut sig_arr = [0u8; 64];
+                    sig_arr.copy_from_slice(&sig_bytes);
+                    let mut pk_arr = [0u8; 32];
+                    pk_arr.copy_from_slice(&pk_bytes);
+                    if let Ok(vk) = VerifyingKey::from_bytes(&pk_arr) {
+                        let signature = Signature::from_bytes(&sig_arr);
+                        let preimage = format!("{case_id}\n{sealed_utc}\n{seal_head}\n{reports_json}");
+                        vk.verify(preimage.as_bytes(), &signature).is_ok()
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+            (None, None) => true, // unsigned, acceptable
+            _ => false,          // half-present
+        };
+        let sig_detail = match (signature.as_deref(), public_key.as_deref(), sig_ok) {
+            (Some(_), Some(pk), true) => {
+                let fp = sha256_hex(&hex::decode(pk).unwrap_or_default());
+                format!("التوقيع: سليم بمفتاح {}", &fp[..16])
+            }
+            (Some(_), Some(_), false) => "التوقيع: لا يطابق (الختم مُعدَّل أو مفتاح خاطئ).".to_string(),
+            (None, None, _) => "التوقيع: غير موقّعة (حزمة قديمة أو بلا مفتاح Analyst).".to_string(),
+            _ => "التوقيع: بيانات التوقيع ناقصة.".to_string(),
+        };
+        if !sig_ok {
+            ok = false;
+            detail = sig_detail.clone();
+        }
+        // Record signature as its own check line.
+        report.record("التوقيع", sig_ok, sig_detail);
         report.record("الختم", ok, detail);
     } else {
         report.record(
@@ -545,7 +588,7 @@ mod tests {
         let bytes = build(true, b"%PDF-1.4");
         let report = verify(&bytes);
         assert!(report.ok(), "failures: {:?}", report.failures);
-        assert_eq!(report.checks.len(), 7);
+        assert_eq!(report.checks.len(), 8);
     }
 
     #[test]

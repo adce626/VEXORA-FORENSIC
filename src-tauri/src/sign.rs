@@ -1,0 +1,85 @@
+//! Analyst signing key for the seal.
+//!
+//! The seal today binds the case, the moment, the chain head and the report
+//! hashes, but anyone who holds the database can recompute all of them. A
+//! signature with a key that lives outside the database makes that
+//! recomputation detectable: the signer is whoever holds the private key, and
+//! a package whose signature does not verify was not sealed by them.
+//!
+//! The key is created once, on first seal, and stored in the app data folder
+//! (never in a case folder and never in the database). Losing it only means
+//! older seals verify as "unsigned" — nothing is destroyed.
+
+use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const KEY_FILE: &str = "analyst.key";
+const PUB_FILE: &str = "analyst.pub";
+
+/// Loads the analyst keypair, creating it on first use. Returns the signing
+/// key and its verifying key.
+pub fn load_or_create(data_dir: &Path) -> Result<(SigningKey, VerifyingKey), String> {
+    let key_path = data_dir.join(KEY_FILE);
+    let pub_path = data_dir.join(PUB_FILE);
+    if key_path.exists() && pub_path.exists() {
+        let seed = fs::read(&key_path).map_err(|e| format!("تعذر قراءة مفتاح Analyst: {e}"))?;
+        if seed.len() != 32 {
+            return Err("مفتاح Analyst تالف (طول خاطئ).".to_string());
+        }
+        let mut bytes = [0u8; 32];
+        bytes.copy_from_slice(&seed);
+        let signing = SigningKey::from_bytes(&bytes);
+        let verifying = signing.verifying_key();
+        // Keep the stored public key in sync (in case it was edited).
+        let _ = fs::write(&pub_path, verifying.to_bytes());
+        return Ok((signing, verifying));
+    }
+    fs::create_dir_all(data_dir).map_err(|e| format!("تعذر إنشاء مجلد البيانات: {e}"))?;
+    let mut seed = [0u8; 32];
+    getrandom::getrandom(&mut seed).map_err(|e| format!("تعذر توليد مفتاح Analyst: {e}"))?;
+    let signing = SigningKey::from_bytes(&seed);
+    let verifying = signing.verifying_key();
+    fs::write(&key_path, signing.to_bytes()).map_err(|e| format!("تعذر حفظ المفتاح الخاص: {e}"))?;
+    fs::write(&pub_path, verifying.to_bytes()).map_err(|e| format!("تعذر حفظ المفتاح العام: {e}"))?;
+    Ok((signing, verifying))
+}
+
+/// Signs `message` with the analyst key, returning (signature bytes, public key bytes).
+pub fn sign(data_dir: &Path, message: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let (signing, verifying) = load_or_create(data_dir)?;
+    let signature = signing.sign(message);
+    Ok((signature.to_bytes().to_vec(), verifying.to_bytes().to_vec()))
+}
+
+/// Verifies `signature` over `message` with `pubkey`.
+pub fn verify(message: &[u8], signature: &[u8], pubkey: &[u8]) -> bool {
+    if signature.len() != 64 || pubkey.len() != 32 {
+        return false;
+    }
+    let mut sig_bytes = [0u8; 64];
+    sig_bytes.copy_from_slice(signature);
+    let mut pk_bytes = [0u8; 32];
+    pk_bytes.copy_from_slice(pubkey);
+    let Ok(verifying) = VerifyingKey::from_bytes(&pk_bytes) else {
+        return false;
+    };
+    let signature = ed25519_dalek::Signature::from_bytes(&sig_bytes);
+    verifying.verify(message, &signature).is_ok()
+}
+
+/// Short, stable fingerprint of a public key: first 16 hex chars of its SHA-256.
+pub fn fingerprint(pubkey: &[u8]) -> String {
+    crate::hash::sha256_hex(pubkey)[..16].to_string()
+}
+
+/// Path of the private key file (for backup/export by the analyst).
+pub fn private_key_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(KEY_FILE)
+}
+
+/// Path of the public key file.
+pub fn public_key_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(PUB_FILE)
+}

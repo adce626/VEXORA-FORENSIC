@@ -6,6 +6,7 @@ pub mod questions;
 pub mod report;
 pub mod rules;
 pub mod seal;
+pub mod sign;
 pub mod timefmt;
 pub mod vol;
 
