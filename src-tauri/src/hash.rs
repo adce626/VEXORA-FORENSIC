@@ -19,6 +19,14 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 
+/// SHA-256 of an in-memory buffer, lowercase hex. Used for audit-chain links
+/// and package manifests, where the data is already in memory.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hex(&hasher.finalize())
+}
+
 pub fn sha256_file(path: &Path, mut on_progress: impl FnMut(u64, u64)) -> Result<String, String> {
     let file = File::open(path).map_err(|e| format!("تعذر فتح الملف للقراءة: {e}"))?;
     let total = file

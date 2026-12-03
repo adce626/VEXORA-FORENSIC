@@ -255,6 +255,46 @@ export const exportReport = (input: {
   verifyImage: boolean;
 }) => invoke<ExportResult>("export_report", { input });
 
+export type AuditChain = {
+  ok: boolean;
+  entries: number;
+  head: string;
+  brokenAt: number | null;
+  checkedUtc: string;
+};
+
+export type SealReport = { name: string; size: number; sha256: string };
+
+export type SealInfo = {
+  sealed: boolean;
+  sealedUtc: string | null;
+  sealHash: string | null;
+  chainOk: boolean;
+  chainEntries: number;
+  chainHead: string;
+  brokenAt: number | null;
+  reports: SealReport[];
+  reportsMatch: boolean | null;
+  reopenReason: string | null;
+};
+
+export type PackageResult = {
+  path: string;
+  bytes: number;
+  sha256: string;
+  files: number;
+  sealed: boolean;
+  createdUtc: string;
+  chainHead: string;
+};
+
+export const auditChain = () => invoke<AuditChain>("audit_chain");
+export const sealState = (caseId: string) => invoke<SealInfo>("seal_state", { caseId });
+export const sealCase = (caseId: string) => invoke<SealInfo>("seal_case", { caseId });
+export const reopenCase = (caseId: string, reason: string) =>
+  invoke<SealInfo>("reopen_case", { caseId, reason });
+export const exportPackage = (caseId: string) => invoke<PackageResult>("export_package", { caseId });
+
 export type NoteRow = {
   id: number;
   caseId: string;
@@ -625,5 +665,8 @@ export function onScanProgress(cb: (p: ScanProgress) => void): Promise<UnlistenF
 export type HashProgress = { done: number; total: number; percent: number };
 
 export function onHashProgress(cb: (p: HashProgress) => void): Promise<UnlistenFn> {
+  // Outside the Tauri shell there is no event bridge; subscribing would only
+  // throw into the console of the plain browser preview.
+  if (!isDesktop()) return Promise.resolve(() => {});
   return listen<HashProgress>("fs://hash", (event) => cb(event.payload));
 }

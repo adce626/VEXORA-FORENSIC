@@ -4,7 +4,7 @@ use crate::db::{
     self, AssessmentRow, CaseDetail, CaseListItem, CaseRecord, MemRow, NetRow, ProcRow, TimelineRow,
 };
 
-use crate::{hash, parse, report, rules, timefmt, vol};
+use crate::{hash, parse, report, rules, seal, timefmt, vol};
 
 use serde::{Deserialize, Serialize};
 
@@ -677,6 +677,8 @@ fn create_case_blocking(app: AppHandle, input: CreateCaseInput) -> Result<CaseRe
         vol_version: input.vol_version.clone(),
 
         os_name: None,
+
+        sealed_utc: None,
     };
 
     {
@@ -828,6 +830,8 @@ fn run_info_blocking(app: AppHandle, input: RunInput) -> Result<CaseDetail, Stri
 
     let record = {
         let conn = lock(&state)?;
+
+        db::ensure_open(&conn, &input.case_id)?;
 
         db::get_case(&conn, &input.case_id)?
             .ok_or_else(|| format!("القضية غير موجودة: {}", input.case_id))?
@@ -1090,6 +1094,8 @@ fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, Str
 
     let record = {
         let conn = lock(&state)?;
+
+        db::ensure_open(&conn, &input.case_id)?;
 
         db::get_case(&conn, &input.case_id)?
             .ok_or_else(|| format!("القضية غير موجودة: {}", input.case_id))?
@@ -1577,7 +1583,56 @@ pub fn audit_note(
 ) -> Result<(), String> {
     let conn = lock(&state)?;
 
-    db::audit(&conn, Some(&case_id), &action, &detail)
+    db::audit(&conn, Some(&case_id), &action, &detail).map(|_| ())
+}
+
+/// Walks the audit hash chain. A single edited or removed row is reported,
+/// which is what makes the trail evidence rather than a log file.
+#[tauri::command]
+pub fn audit_chain(state: State<'_, AppState>) -> Result<db::AuditChain, String> {
+    let conn = lock(&state)?;
+    db::verify_chain(&conn)
+}
+
+/// Seal state, chain health and whether the reports still match the seal.
+#[tauri::command]
+pub fn seal_state(state: State<'_, AppState>, case_id: String) -> Result<seal::SealInfo, String> {
+    let conn = lock(&state)?;
+    seal::state(&conn, &case_id)
+}
+
+/// Freezes a case that already has an exported report.
+#[tauri::command]
+pub fn seal_case(state: State<'_, AppState>, case_id: String) -> Result<seal::SealInfo, String> {
+    let conn = lock(&state)?;
+    seal::seal(&conn, &case_id)
+}
+
+/// Reopens a sealed case; the reason is mandatory and enters the chain.
+#[tauri::command]
+pub fn reopen_case(
+    state: State<'_, AppState>,
+    case_id: String,
+    reason: String,
+) -> Result<seal::SealInfo, String> {
+    let conn = lock(&state)?;
+    seal::reopen(&conn, &case_id, &reason)
+}
+
+/// Builds a self-contained ZIP with the audit chain, the seal, the reports and
+/// a manifest that hashes every part. The image itself is cited by hash only.
+#[tauri::command]
+pub async fn export_package(
+    app: AppHandle,
+    case_id: String,
+) -> Result<seal::PackageResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let conn = lock(&state)?;
+        seal::package(&conn, &case_id)
+    })
+    .await
+    .map_err(|e| format!("فشل بناء حزمة القضية: {e}"))?
 }
 
 /// Adds an analyst note (notebook) to a case or a specific process.
@@ -1603,6 +1658,8 @@ pub struct AddNoteInput {
 
 pub fn add_note(state: State<'_, AppState>, input: AddNoteInput) -> Result<i64, String> {
     let conn = lock(&state)?;
+
+    db::ensure_open(&conn, &input.case_id)?;
 
     let id = db::insert_note(
         &conn,
@@ -1637,6 +1694,10 @@ pub fn list_notes(state: State<'_, AppState>, case_id: String) -> Result<Vec<db:
 pub fn set_note_status(state: State<'_, AppState>, id: i64, status: String) -> Result<(), String> {
     let conn = lock(&state)?;
 
+    if let Some(case_id) = db::note_case_id(&conn, id)? {
+        db::ensure_open(&conn, &case_id)?;
+    }
+
     db::set_note_status(&conn, id, &status)
 }
 
@@ -1644,6 +1705,10 @@ pub fn set_note_status(state: State<'_, AppState>, id: i64, status: String) -> R
 
 pub fn delete_note(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = lock(&state)?;
+
+    if let Some(case_id) = db::note_case_id(&conn, id)? {
+        db::ensure_open(&conn, &case_id)?;
+    }
 
     db::delete_note(&conn, id)
 }
@@ -2763,6 +2828,7 @@ pub fn clear_dumps(state: State<'_, AppState>, case_id: String) -> Result<CaseSt
     let conn = lock(&state)?;
     let record =
         db::get_case(&conn, &case_id)?.ok_or_else(|| format!("القضية غير موجودة: {case_id}"))?;
+    db::ensure_open(&conn, &case_id)?;
     let dump_dir = PathBuf::from(&record.case_dir).join("dump");
     if dump_dir.is_dir() {
         std::fs::remove_dir_all(&dump_dir).map_err(|e| format!("تعذر مسح مجلد الاستخراج: {e}"))?;
@@ -2792,6 +2858,7 @@ pub fn delete_case(
     let conn = lock(&state)?;
     let record =
         db::get_case(&conn, &case_id)?.ok_or_else(|| format!("القضية غير موجودة: {case_id}"))?;
+    db::ensure_open(&conn, &case_id)?;
     let dir = PathBuf::from(&record.case_dir);
     if PathBuf::from(&record.image_path).starts_with(&dir) {
         return Err(
@@ -2832,6 +2899,8 @@ pub async fn export_report(
         let state = app.state::<AppState>();
 
         let mut conn = lock(&state)?;
+
+        db::ensure_open(&conn, &input.case_id)?;
 
         // Re-hashing the image for a full integrity check can take minutes; stream it.
 

@@ -5,6 +5,7 @@ pub mod parse;
 pub mod questions;
 pub mod report;
 pub mod rules;
+pub mod seal;
 pub mod timefmt;
 pub mod vol;
 
@@ -96,6 +97,11 @@ pub fn run() {
             case::case_storage,
             case::clear_dumps,
             case::delete_case,
+            case::audit_chain,
+            case::seal_state,
+            case::seal_case,
+            case::reopen_case,
+            case::export_package,
         ])
         .run(tauri::generate_context!())
         .expect("error while running VEXORA");

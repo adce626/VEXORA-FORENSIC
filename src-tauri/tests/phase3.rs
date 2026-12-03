@@ -35,6 +35,7 @@ fn hash_and_case_roundtrip() {
         status: "created".into(),
         vol_version: None,
         os_name: None,
+        sealed_utc: None,
     };
     db::insert_case(&conn, &record).unwrap();
     assert_eq!(db::list_cases(&conn).unwrap().len(), 1);

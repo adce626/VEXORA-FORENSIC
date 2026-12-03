@@ -1,7 +1,19 @@
 import { t } from "../i18n";
 import { useEffect, useState } from "react";
 import { useStore } from "../state/store";
-import { exportReport, onHashProgress, type ExportFormat, type ExportResult } from "../lib/ipc";
+import {
+  auditChain,
+  exportPackage,
+  exportReport,
+  onHashProgress,
+  reopenCase,
+  sealCase,
+  sealState,
+  type ExportFormat,
+  type ExportResult,
+  type PackageResult,
+  type SealInfo,
+} from "../lib/ipc";
 import type { CaseData } from "../types";
 
 type Tpl = "exec" | "tech" | "custody";
@@ -26,6 +38,11 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
   const [exported, setExported] = useState<ExportResult | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [hashPercent, setHashPercent] = useState<number | null>(null);
+  const [sealInfo, setSealInfo] = useState<SealInfo | null>(null);
+  const [pkg, setPkg] = useState<PackageResult | null>(null);
+  const [reason, setReason] = useState("");
+  const [sealBusy, setSealBusy] = useState(false);
+  const [sealError, setSealError] = useState<string | null>(null);
 
   // A full integrity check re-hashes the image; show that instead of a frozen spinner.
   useEffect(() => {
@@ -35,6 +52,80 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
     });
     return () => unlisten?.();
   }, []);
+
+  // Chain health and seal state are read from the case itself, not cached.
+  useEffect(() => {
+    if (!data) {
+      setSealInfo(null);
+      return;
+    }
+    const id = data.id;
+    void sealState(id)
+      .then(setSealInfo)
+      .catch(() => setSealInfo(null));
+  }, [data]);
+
+  const refreshChain = async () => {
+    if (!data) return;
+    setSealError(null);
+    try {
+      const chain = await auditChain();
+      setSealInfo((prev) =>
+        prev
+          ? {
+              ...prev,
+              chainOk: chain.ok,
+              chainEntries: chain.entries,
+              chainHead: chain.head,
+              brokenAt: chain.brokenAt,
+            }
+          : prev,
+      );
+    } catch (e) {
+      setSealError(String(e));
+    }
+  };
+
+  const runSeal = async () => {
+    if (!data) return;
+    setSealBusy(true);
+    setSealError(null);
+    try {
+      setSealInfo(await sealCase(data.id));
+    } catch (e) {
+      setSealError(String(e));
+    } finally {
+      setSealBusy(false);
+    }
+  };
+
+  const runReopen = async () => {
+    if (!data) return;
+    setSealBusy(true);
+    setSealError(null);
+    try {
+      setSealInfo(await reopenCase(data.id, reason));
+      setReason("");
+    } catch (e) {
+      setSealError(String(e));
+    } finally {
+      setSealBusy(false);
+    }
+  };
+
+  const runPackage = async () => {
+    if (!data) return;
+    setSealBusy(true);
+    setSealError(null);
+    setPkg(null);
+    try {
+      setPkg(await exportPackage(data.id));
+    } catch (e) {
+      setSealError(String(e));
+    } finally {
+      setSealBusy(false);
+    }
+  };
 
   const current = TEMPLATES.find((t) => t.id === tpl) ?? TEMPLATES[1];
   const canExport = Boolean(data);
@@ -323,6 +414,114 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
           </footer>
         </article>
       </div>
+
+      <section
+        className="card"
+        style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 18 }}
+      >
+        <div>
+          <h2 className="fs-h2" style={{ margin: 0 }}>{t(lang, "readiness")}</h2>
+          <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--ink-3)" }}>
+            {t(lang, "readiness-sub")}
+          </p>
+        </div>
+
+        {sealInfo ? (
+          <>
+            <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "baseline", fontSize: 13 }}>
+              <span>
+                <b>{t(lang, "audit-chain")}: </b>
+                <span style={{ color: sealInfo.chainOk ? "var(--accent-text)" : "#FF9DA8" }}>
+                  {sealInfo.chainOk
+                    ? t(lang, "chain-ok", { n: sealInfo.chainEntries })
+                    : t(lang, "chain-broken", { id: sealInfo.brokenAt ?? 0 })}
+                </span>
+              </span>
+              <button type="button" className="btn soft" onClick={() => void refreshChain()}>
+                {t(lang, "chain-verify")}
+              </button>
+              <button type="button" className="btn soft" disabled={sealBusy} onClick={() => void runPackage()}>
+                {t(lang, "export-package")}
+              </button>
+            </div>
+            <div
+              dir="ltr"
+              style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)", overflowWrap: "anywhere" }}
+            >
+              {t(lang, "chain-head")}: {sealInfo.chainHead.slice(0, 32)}…
+            </div>
+
+            <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "baseline", fontSize: 13 }}>
+              <span>
+                {sealInfo.sealed && sealInfo.sealedUtc
+                  ? t(lang, "case-sealed", { utc: sealInfo.sealedUtc })
+                  : t(lang, "case-not-sealed")}
+              </span>
+              {sealInfo.sealed ? (
+                <span style={{ color: sealInfo.reportsMatch ? "var(--accent-text)" : "#FF9DA8" }}>
+                  {sealInfo.reportsMatch
+                    ? t(lang, "reports-match")
+                    : t(lang, "reports-changed")}
+                </span>
+              ) : null}
+            </div>
+            {sealInfo.sealed && sealInfo.sealHash ? (
+              <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)" }}>
+                {t(lang, "seal-hash")}: {sealInfo.sealHash.slice(0, 32)}…
+              </div>
+            ) : null}
+
+            {!sealInfo.sealed ? (
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={sealBusy || !sealInfo.reports.length}
+                  onClick={() => void runSeal()}
+                  title={sealInfo.reports.length ? undefined : t(lang, "seal-needs-report")}
+                >
+                  {t(lang, "seal-now")}
+                </button>
+                <span style={{ fontSize: 12, color: "var(--ink-4)" }}>
+                  {sealInfo.reports.length ? "" : t(lang, "seal-needs-report")}
+                </span>
+              </div>
+            ) : (
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <input
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder={t(lang, "reopen-reason")}
+                  aria-label={t(lang, "reopen-reason")}
+                  style={{ flex: "1 1 240px", padding: "8px 10px", borderRadius: 10 }}
+                />
+                <button
+                  type="button"
+                  className="btn soft"
+                  disabled={sealBusy || !reason.trim()}
+                  onClick={() => void runReopen()}
+                >
+                  {t(lang, "reopen-case")}
+                </button>
+              </div>
+            )}
+
+            {pkg ? (
+              <div style={{ fontSize: 12, color: "var(--accent-text)", overflowWrap: "anywhere" }}>
+                <div dir="ltr" style={{ fontFamily: "var(--mono)" }}>{pkg.path}</div>
+                {t(lang, "package-done", {
+                  files: pkg.files,
+                  bytes: pkg.bytes,
+                  sha: pkg.sha256.slice(0, 16),
+                })}
+              </div>
+            ) : null}
+            {sealError ? <div style={{ fontSize: 12, color: "#FF9DA8" }}>{sealError}</div> : null}
+          </>
+        ) : (
+          <div style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "no-open-case")}</div>
+        )}
+      </section>
     </div>
   );
 }

@@ -363,6 +363,8 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
     let record = {
         let conn = lock(&state)?;
 
+        db::ensure_open(&conn, &input.case_id)?;
+
         db::get_case(&conn, &input.case_id)?
             .ok_or_else(|| format!("القضية غير موجودة: {}", input.case_id))?
     };
