@@ -305,9 +305,9 @@ fn cover_html(data: &ReportData) -> String {
     let l_footer = L(data, "هذا الرأس يُعاد حسابه من الحزمة وحدها — انظر «كيف يُعاد الحساب» في آخر التقرير.",
         "This head is recomputed from the package alone - see \"How to recompute\" at the end of the report.");
     let state = if data.chain_ok {
-        L(data, "سليمة", "intact")
+        L(data, if data.report_lang == "en" { "intact" } else { "سليمة" }, "intact")
     } else {
-        L(data, "مكسورة", "broken")
+        L(data, if data.report_lang == "en" { "broken" } else { "مكسورة" }, "broken")
     };
     let seal = esc(&seal_line(data));
     format!(
@@ -1461,9 +1461,9 @@ fn docx_document(data: &ReportData) -> String {
             data.chain_head,
             data.chain_entries,
             if data.chain_ok {
-                "سليمة"
+                if data.report_lang == "en" { "intact" } else { "سليمة" }
             } else {
-                "مكسورة"
+                if data.report_lang == "en" { "broken" } else { "مكسورة" }
             }
         ),
     );
@@ -1482,16 +1482,16 @@ fn docx_document(data: &ReportData) -> String {
             .map(|n| n == case.image_size)
             .unwrap_or(false)
         {
-            "الحجم الحالي مطابق للحجم المحفوظ (مقارنة حجم فقط)."
+            if data.report_lang == "en" { "Current size matches stored size (size comparison only)." } else { "الحجم الحالي مطابق للحجم المحفوظ (مقارنة حجم فقط)." }
         } else {
-            "تعذّر التحقق من الحجم الحالي أو تغيّر — راجع الصورة قبل الاعتماد."
+            if data.report_lang == "en" { "Could not verify current size or it changed - review the image before relying on it." } else { "تعذّر التحقق من الحجم الحالي أو تغيّر — راجع الصورة قبل الاعتماد." }
         },
     );
     docx_line(
         &mut paragraphs,
         match &data.image_sha256_now {
             Some(digest) if digest.eq_ignore_ascii_case(&case.sha256) => {
-                "بصمة SHA-256 الحالية مطابقة للمحفوظة (تحقق كامل)."
+                if data.report_lang == "en" { "Current SHA-256 matches the stored one (full verification)." } else { "بصمة SHA-256 الحالية مطابقة للمحفوظة (تحقق كامل)." }
             }
             Some(_) => "بصمة SHA-256 الحالية غير مطابقة للمحفوظة — أوقف الاعتماد وراجع الصورة.",
             None => "لم يُطلب تحقق كامل؛ المقارنة بالحجم فقط ولا تثبت سلامة البايتات.",
@@ -1499,7 +1499,7 @@ fn docx_document(data: &ReportData) -> String {
     );
     docx_line(
         &mut paragraphs,
-        "الصورة قُرئت للقراءة فقط ولم تُكتب أي تغييرات عليها.",
+        if data.report_lang == "en" { "The image was read read-only and no changes were written to it." } else { "الصورة قُرئت للقراءة فقط ولم تُكتب أي تغييرات عليها." },
     );
 
     docx_heading(&mut paragraphs, if data.report_lang == "en" { "Assessment" } else { "التقييم" });
@@ -1518,10 +1518,10 @@ fn docx_document(data: &ReportData) -> String {
             );
             docx_line(
                 &mut paragraphs,
-                "القواعد والبطاقات استكشافية مرشّحة تحتاج مراجعة المحلل.",
+                if data.report_lang == "en" { "Rules and cards are exploratory candidates requiring analyst review." } else { "القواعد والبطاقات استكشافية مرشّحة تحتاج مراجعة المحلل." },
             );
         }
-        None => docx_line(&mut paragraphs, "لم يُقيَّم هذا الدليل بعد."),
+        None => if data.report_lang == "en" { docx_line(&mut paragraphs, "This evidence has not been evaluated yet."); } else { docx_line(&mut paragraphs, "لم يُقيَّم هذا الدليل بعد."); },
     }
 
     if is_custody(data) || data.include_tree {
@@ -1558,7 +1558,7 @@ fn docx_document(data: &ReportData) -> String {
     if data.include_mitre {
         docx_heading(&mut paragraphs, if data.report_lang == "en" { "Candidate ATT&CK techniques (needs review)" } else { "تقنيات ATT&CK المرشّحة (بحاجة لمراجعة)" });
         if data.attack.is_empty() {
-            docx_line(&mut paragraphs, "لا بطاقة بدون دليل من إحدى الإضافات.");
+            if data.report_lang == "en" { docx_line(&mut paragraphs, "No card without evidence from one of the plugins."); } else { docx_line(&mut paragraphs, "لا بطاقة بدون دليل من إحدى الإضافات."); };
         }
         for card in &data.attack {
             docx_mono(
@@ -1575,7 +1575,7 @@ fn docx_document(data: &ReportData) -> String {
         docx_heading(&mut paragraphs, if data.report_lang == "en" { "Indicators of compromise" } else { "مؤشرات الاختراق" });
         let targets = ioc_targets(data);
         if targets.is_empty() {
-            docx_line(&mut paragraphs, "لا مؤشرات شبكية بلغت وزن الخطر.");
+            if data.report_lang == "en" { docx_line(&mut paragraphs, "No network indicators reached risk weight."); } else { docx_line(&mut paragraphs, "لا مؤشرات شبكية بلغت وزن الخطر."); };
         }
         for target in targets {
             docx_mono(&mut paragraphs, &target);
@@ -1585,7 +1585,7 @@ fn docx_document(data: &ReportData) -> String {
     if data.include_yara {
         docx_heading(&mut paragraphs, if data.report_lang == "en" { "YARA matches" } else { "مطابقات YARA" });
         if data.yara.is_empty() {
-            docx_line(&mut paragraphs, "لا مطابقات YARA محفوظة لهذه القضية.");
+            if data.report_lang == "en" { docx_line(&mut paragraphs, "No YARA matches saved for this case."); } else { docx_line(&mut paragraphs, "لا مطابقات YARA محفوظة لهذه القضية."); };
         } else {
             if let Some(first) = data.yara.first() {
                 docx_mono(&mut paragraphs, &format!("rules: {}", first.rules_path));
