@@ -1285,7 +1285,11 @@ fn report_html(data: &ReportData) -> String {
         if data.report_lang == "en" {
             body.push_str(&html_table(&["Time", "Action", "Detail"], rows));
         } else {
+            if data.report_lang == "en" {
+            body.push_str(&html_table(&["Time", "Action", "Detail"], rows));
+        } else {
             body.push_str(&html_table(&["الوقت", "الإجراء", "التفصيل"], rows));
+        }
         }
         body.push_str("</section>");
     }
