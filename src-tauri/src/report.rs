@@ -1326,7 +1326,7 @@ fn docx_document(data: &ReportData) -> String {
 
     // The cover carries the chain head: it is the one value a reader can check
     // against the package without opening this report in any application.
-    docx_heading(&mut paragraphs, "الغلاف");
+    docx_heading(&mut paragraphs, if data.report_lang == "en" { "Cover" } else { "الغلاف" });
     docx_line(
         &mut paragraphs,
         &format!("رقم القضية: {} · الصورة: {}", case.id, case.image_name),
@@ -1336,7 +1336,7 @@ fn docx_document(data: &ReportData) -> String {
         &mut paragraphs,
         &format!("exported_utc: {}", data.exported_utc),
     );
-    docx_heading(&mut paragraphs, "رأس سلسلة التدقيق");
+    docx_heading(&mut paragraphs, if data.report_lang == "en" { "Chain of custody header" } else { "رأس سلسلة التدقيق" });
     docx_mono(
         &mut paragraphs,
         &format!(
@@ -1356,7 +1356,7 @@ fn docx_document(data: &ReportData) -> String {
         "هذا الرأس يُعاد حسابه من audit.json داخل الحزمة؛ انظر «كيف يُعاد الحساب» في آخر التقرير.",
     );
 
-    docx_heading(&mut paragraphs, "سلامة الدليل");
+    docx_heading(&mut paragraphs, if data.report_lang == "en" { "Evidence integrity" } else { "سلامة الدليل" });
     docx_mono(&mut paragraphs, &format!("SHA-256: {}", case.sha256));
     docx_line(
         &mut paragraphs,
@@ -1385,7 +1385,7 @@ fn docx_document(data: &ReportData) -> String {
         "الصورة قُرئت للقراءة فقط ولم تُكتب أي تغييرات عليها.",
     );
 
-    docx_heading(&mut paragraphs, "التقييم");
+    docx_heading(&mut paragraphs, if data.report_lang == "en" { "Assessment" } else { "التقييم" });
     match &data.assessment {
         Some(a) => {
             docx_line(
@@ -1408,7 +1408,7 @@ fn docx_document(data: &ReportData) -> String {
     }
 
     if is_custody(data) || data.include_tree {
-        docx_heading(&mut paragraphs, "سلسلة العمليات");
+        docx_heading(&mut paragraphs, if data.report_lang == "en" { "Process tree" } else { "سلسلة العمليات" });
         let names: Vec<String> = data
             .procs
             .iter()
@@ -1426,7 +1426,7 @@ fn docx_document(data: &ReportData) -> String {
     }
 
     if is_tech(data) || (data.include_tree && !is_custody(data)) {
-        docx_heading(&mut paragraphs, "نتائج قواعد العمليات");
+        docx_heading(&mut paragraphs, if data.report_lang == "en" { "Heuristic rule findings" } else { "نتائج قواعد العمليات" });
         for finding in data.findings.iter().filter(|f| f.kind == "proc").take(200) {
             docx_mono(
                 &mut paragraphs,
@@ -1439,7 +1439,7 @@ fn docx_document(data: &ReportData) -> String {
     }
 
     if data.include_mitre {
-        docx_heading(&mut paragraphs, "تقنيات ATT&CK المرشّحة (بحاجة لمراجعة)");
+        docx_heading(&mut paragraphs, if data.report_lang == "en" { "Candidate ATT&CK techniques (needs review)" } else { "تقنيات ATT&CK المرشّحة (بحاجة لمراجعة)" });
         if data.attack.is_empty() {
             docx_line(&mut paragraphs, "لا بطاقة بدون دليل من إحدى الإضافات.");
         }
@@ -1455,7 +1455,7 @@ fn docx_document(data: &ReportData) -> String {
     }
 
     if data.include_ioc {
-        docx_heading(&mut paragraphs, "مؤشرات الاختراق");
+        docx_heading(&mut paragraphs, if data.report_lang == "en" { "Indicators of compromise" } else { "مؤشرات الاختراق" });
         let targets = ioc_targets(data);
         if targets.is_empty() {
             docx_line(&mut paragraphs, "لا مؤشرات شبكية بلغت وزن الخطر.");
@@ -1466,7 +1466,7 @@ fn docx_document(data: &ReportData) -> String {
     }
 
     if data.include_yara {
-        docx_heading(&mut paragraphs, "مطابقات YARA");
+        docx_heading(&mut paragraphs, if data.report_lang == "en" { "YARA matches" } else { "مطابقات YARA" });
         if data.yara.is_empty() {
             docx_line(&mut paragraphs, "لا مطابقات YARA محفوظة لهذه القضية.");
         } else {
@@ -1509,7 +1509,7 @@ fn docx_document(data: &ReportData) -> String {
     }
 
     if !data.events.is_empty() {
-        docx_heading(&mut paragraphs, "سجل الأحداث (EVTX)");
+        docx_heading(&mut paragraphs, if data.report_lang == "en" { "Event log (EVTX)" } else { "سجل الأحداث (EVTX)" });
         let matched = data
             .events
             .iter()
@@ -1546,7 +1546,7 @@ fn docx_document(data: &ReportData) -> String {
     }
 
     if data.include_files {
-        docx_heading(&mut paragraphs, "الملفات المستخرجة والبصمات");
+        docx_heading(&mut paragraphs, if data.report_lang == "en" { "Extracted files and hashes" } else { "الملفات المستخرجة والبصمات" });
         if data.files.is_empty() {
             docx_line(&mut paragraphs, "لا ملفات مستخرجة من الذاكرة لهذه القضية.");
         }
@@ -1559,7 +1559,7 @@ fn docx_document(data: &ReportData) -> String {
     }
 
     if !data.contradictions.is_empty() {
-        docx_heading(&mut paragraphs, "مراجعة التناقضات");
+        docx_heading(&mut paragraphs, if data.report_lang == "en" { "Contradiction review" } else { "مراجعة التناقضات" });
         for c in &data.contradictions {
             docx_mono(
                 &mut paragraphs,
@@ -1569,7 +1569,7 @@ fn docx_document(data: &ReportData) -> String {
     }
 
     if is_tech(data) || is_custody(data) {
-        docx_heading(&mut paragraphs, "سجل التدقيق (UTC)");
+        docx_heading(&mut paragraphs, if data.report_lang == "en" { "Audit log (UTC)" } else { "سجل التدقيق (UTC)" });
         for entry in &data.audit {
             docx_mono(
                 &mut paragraphs,
@@ -1580,7 +1580,7 @@ fn docx_document(data: &ReportData) -> String {
 
     how_docx(&mut paragraphs, data);
 
-    docx_heading(&mut paragraphs, "بيانات التصدير");
+    docx_heading(&mut paragraphs, if data.report_lang == "en" { "Export data" } else { "بيانات التصدير" });
     docx_mono(
         &mut paragraphs,
         &format!("exported_utc: {}", data.exported_utc),
