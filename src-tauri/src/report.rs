@@ -1285,11 +1285,7 @@ fn report_html(data: &ReportData) -> String {
         if data.report_lang == "en" {
             body.push_str(&html_table(&["Time", "Action", "Detail"], rows));
         } else {
-            if data.report_lang == "en" {
-            body.push_str(&html_table(&["Time", "Action", "Detail"], rows));
-        } else {
             body.push_str(&html_table(&["الوقت", "الإجراء", "التفصيل"], rows));
-        }
         }
         body.push_str("</section>");
     }
@@ -1352,7 +1348,7 @@ fn report_html(data: &ReportData) -> String {
 </header>
 {cover}
 {body}
-<footer>VEXORA {version} · FORENSIC INTELLIGENCE STUDIO · سجل تدقيق UTC · الوقت: {exported} · SHA-256 للصورة: {sha}</footer>
+<footer>VEXORA {version} · FORENSIC INTELLIGENCE STUDIO · {audit_label} · الوقت: {exported} · SHA-256 للصورة: {sha}</footer>
 </body></html>"#,
         dir = if data.report_lang == "en" {
             "ltr"
@@ -1373,6 +1369,7 @@ fn report_html(data: &ReportData) -> String {
         cover = cover_html(data),
         exported = esc(&data.exported_utc),
         sha = esc(&case.sha256),
+        audit_label = if data.report_lang == "en" { "audit log UTC" } else { "سجل تدقيق UTC" },
         version = env!("CARGO_PKG_VERSION"),
     )
 }
@@ -1409,72 +1406,67 @@ fn docx_document(data: &ReportData) -> String {
 
     docx_heading(&mut paragraphs, &format!("{title} — {}", case.id));
     // A report is only trustworthy if it says which build produced it.
-    docx_line(
-        &mut paragraphs,
-        &format!(
-            "VEXORA {} — FORENSIC INTELLIGENCE STUDIO · تصدير {}",
-            env!("CARGO_PKG_VERSION"),
-            data.exported_utc
-        ),
-    );
-    docx_line(
-        &mut paragraphs,
-        &format!(
-            "الصورة: {} · الحجم: {} بايت",
-            case.image_name, case.image_size
-        ),
-    );
-    docx_line(
-        &mut paragraphs,
-        &format!(
-            "المحلل: {}",
-            if case.analyst.is_empty() {
-                "—"
-            } else {
-                &case.analyst
-            }
-        ),
-    );
-    docx_line(
-        &mut paragraphs,
-        &format!(
+    let line_ver = if data.report_lang == "en" {
+        format!("VEXORA {} — FORENSIC INTELLIGENCE STUDIO · export {}", env!("CARGO_PKG_VERSION"), data.exported_utc)
+    } else {
+        format!("VEXORA {} — FORENSIC INTELLIGENCE STUDIO · تصدير {}", env!("CARGO_PKG_VERSION"), data.exported_utc)
+    };
+    docx_line(&mut paragraphs, &line_ver);
+    let line_img = if data.report_lang == "en" {
+        format!("Image: {} · Size: {} bytes", case.image_name, case.image_size)
+    } else {
+        format!("الصورة: {} · الحجم: {} بايت", case.image_name, case.image_size)
+    };
+    docx_line(&mut paragraphs, &line_img);
+    let analyst_str = if case.analyst.is_empty() { "—".to_string() } else { case.analyst.clone() };
+    let line_analyst = if data.report_lang == "en" {
+        format!("Analyst: {}", analyst_str)
+    } else {
+        format!("المحلل: {}", analyst_str)
+    };
+    docx_line(&mut paragraphs, &line_analyst);
+    let line_created = if data.report_lang == "en" {
+        format!(
+            "Created: {} · OS: {} · Volatility: {}",
+            case.created_utc,
+            case.os_name.clone().unwrap_or_else(|| "—".into()),
+            case.vol_version.clone().unwrap_or_else(|| "—".into())
+        )
+    } else {
+        format!(
             "أُنشئت: {} · نظام: {} · Volatility: {}",
             case.created_utc,
             case.os_name.clone().unwrap_or_else(|| "—".into()),
             case.vol_version.clone().unwrap_or_else(|| "—".into())
-        ),
-    );
+        )
+    };
+    docx_line(&mut paragraphs, &line_created);
 
     // The cover carries the chain head: it is the one value a reader can check
     // against the package without opening this report in any application.
     docx_heading(&mut paragraphs, if data.report_lang == "en" { "Cover" } else { "الغلاف" });
-    docx_line(
-        &mut paragraphs,
-        &format!("رقم القضية: {} · الصورة: {}", case.id, case.image_name),
-    );
+    let line_case = if data.report_lang == "en" {
+        format!("Case ID: {} · Image: {}", case.id, case.image_name)
+    } else {
+        format!("رقم القضية: {} · الصورة: {}", case.id, case.image_name)
+    };
+    docx_line(&mut paragraphs, &line_case);
     docx_mono(&mut paragraphs, &format!("image_sha256: {}", case.sha256));
     docx_mono(
         &mut paragraphs,
         &format!("exported_utc: {}", data.exported_utc),
     );
     docx_heading(&mut paragraphs, if data.report_lang == "en" { "Chain of custody header" } else { "رأس سلسلة التدقيق" });
-    docx_mono(
-        &mut paragraphs,
-        &format!(
-            "{} · {} رابطاً · {}",
-            data.chain_head,
-            data.chain_entries,
-            if data.chain_ok {
-                if data.report_lang == "en" { "intact" } else { "سليمة" }
-            } else {
-                if data.report_lang == "en" { "broken" } else { "مكسورة" }
-            }
-        ),
-    );
+    let line_links = if data.report_lang == "en" {
+        format!("{} · {} links · {}", data.chain_head, data.chain_entries, if data.chain_ok { "intact" } else { "broken" })
+    } else {
+        format!("{} · {} رابطاً · {}", data.chain_head, data.chain_entries, if data.chain_ok { "سليمة" } else { "مكسورة" })
+    };
+    docx_mono(&mut paragraphs, &line_links);
     docx_line(&mut paragraphs, &seal_line(data));
     docx_line(
         &mut paragraphs,
-        "هذا الرأس يُعاد حسابه من audit.json داخل الحزمة؛ انظر «كيف يُعاد الحساب» في آخر التقرير.",
+        if data.report_lang == "en" { "This header is recomputed from audit.json inside the package; see \"How it is recomputed\" at the end of the report." } else { "هذا الرأس يُعاد حسابه من audit.json داخل الحزمة؛ انظر «كيف يُعاد الحساب» في آخر التقرير." },
     );
 
     docx_heading(&mut paragraphs, if data.report_lang == "en" { "Evidence integrity" } else { "سلامة الدليل" });
@@ -1497,8 +1489,8 @@ fn docx_document(data: &ReportData) -> String {
             Some(digest) if digest.eq_ignore_ascii_case(&case.sha256) => {
                 if data.report_lang == "en" { "Current SHA-256 matches the stored one (full verification)." } else { "بصمة SHA-256 الحالية مطابقة للمحفوظة (تحقق كامل)." }
             }
-            Some(_) => "بصمة SHA-256 الحالية غير مطابقة للمحفوظة — أوقف الاعتماد وراجع الصورة.",
-            None => "لم يُطلب تحقق كامل؛ المقارنة بالحجم فقط ولا تثبت سلامة البايتات.",
+            Some(_) => if data.report_lang == "en" { "Current SHA-256 does not match the stored one - stop relying and review the image." } else { "بصمة SHA-256 الحالية غير مطابقة للمحفوظة — أوقف الاعتماد وراجع الصورة." },
+            None => if data.report_lang == "en" { "Full verification was not requested; comparison is by size only and does not prove byte integrity." } else { "لم يُطلب تحقق كامل؛ المقارنة بالحجم فقط ولا تثبت سلامة البايتات." },
         },
     );
     docx_line(
@@ -1509,17 +1501,12 @@ fn docx_document(data: &ReportData) -> String {
     docx_heading(&mut paragraphs, if data.report_lang == "en" { "Assessment" } else { "التقييم" });
     match &data.assessment {
         Some(a) => {
-            docx_line(
-                &mut paragraphs,
-                &format!(
-                    "الدرجة {}/100 — {} · قواعد: {} · ملاحظات: {} · بلغ وزن الخطر: {}",
-                    a.score,
-                    level_ar(&a.level),
-                    a.rules_count,
-                    data.findings.len(),
-                    a.matched
-                ),
-            );
+            let line_score = if data.report_lang == "en" {
+                format!("Score {}/100 — {} · rules: {} · findings: {} · weighted risk: {}", a.score, level_label(&data.report_lang, &a.level), a.rules_count, data.findings.len(), a.matched)
+            } else {
+                format!("الدرجة {}/100 — {} · قواعد: {} · ملاحظات: {} · بلغ وزن الخطر: {}", a.score, level_ar(&a.level), a.rules_count, data.findings.len(), a.matched)
+            };
+            docx_line(&mut paragraphs, &line_score);
             docx_line(
                 &mut paragraphs,
                 if data.report_lang == "en" { "Rules and cards are exploratory candidates requiring analyst review." } else { "القواعد والبطاقات استكشافية مرشّحة تحتاج مراجعة المحلل." },
