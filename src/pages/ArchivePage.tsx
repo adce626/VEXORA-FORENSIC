@@ -7,11 +7,11 @@ import { EmptyState, FolderIcon } from "../components/Bits";
 import * as ipc from "../lib/ipc";
 import { useCases } from "../state/caseStore";
 
-const KIND: Record<CaseSummary["level"], { ar: string; tint: string; pill: string }> = {
-  high: { ar: "خطر عالٍ", tint: "#FF8C98", pill: "#351820" },
-  sus: { ar: "مشبوه", tint: "#FFC76E", pill: "#2C2210" },
-  clean: { ar: "لا مؤشرات", tint: "#3EF0C0", pill: "#0F2C29" },
-  pending: { ar: "بانتظار المراجعة", tint: "#A9B7D9", pill: "#1A2443" },
+const KIND: Record<CaseSummary["level"], { tint: string; pill: string }> = {
+  high: { tint: "#FF8C98", pill: "#351820" },
+  sus: { tint: "#FFC76E", pill: "#2C2210" },
+  clean: { tint: "#3EF0C0", pill: "#0F2C29" },
+  pending: { tint: "#A9B7D9", pill: "#1A2443" },
 };
 
 export function ArchivePage({ cases, onOpen }: { cases: CaseSummary[]; onOpen: (id: string) => Promise<void> | void }) {
@@ -184,7 +184,7 @@ export function ArchivePage({ cases, onOpen }: { cases: CaseSummary[]; onOpen: (
                   <strong dir="ltr" style={{ fontFamily: "var(--display)", fontSize: 19 }}>
                     {c.id}
                   </strong>
-                  <span style={{ padding: "4px 12px", borderRadius: 99, background: k.pill, color: k.tint, fontSize: 13 }}>{k.ar}</span>
+                  <span style={{ padding: "4px 12px", borderRadius: 99, background: k.pill, color: k.tint, fontSize: 13 }}>{t(lang, `level-${c.level}`)}</span>
                 </div>
                 <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 13, color: "#C8D3EE", textAlign: "start" }}>
                   {c.image}
