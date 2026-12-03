@@ -1603,9 +1603,14 @@ pub fn seal_state(state: State<'_, AppState>, case_id: String) -> Result<seal::S
 
 /// Freezes a case that already has an exported report.
 #[tauri::command]
-pub fn seal_case(state: State<'_, AppState>, case_id: String) -> Result<seal::SealInfo, String> {
+pub fn seal_case(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    case_id: String,
+) -> Result<seal::SealInfo, String> {
     let conn = lock(&state)?;
-    seal::seal(&conn, &case_id)
+    let data_dir = app.path().app_local_data_dir().ok();
+    seal::seal(&conn, &case_id, data_dir.as_deref())
 }
 
 /// Reopens a sealed case; the reason is mandatory and enters the chain.

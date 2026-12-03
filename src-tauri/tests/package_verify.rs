@@ -83,13 +83,17 @@ fn the_independent_verifier_accepts_a_real_package_and_catches_edits() {
     // A chain the verifier can walk: a creation, a run and the export.
     db::audit(&conn, Some(&record.id), "case.created", "sha256=dd").unwrap();
     db::audit(&conn, Some(&record.id), "plugin.run", "windows.info.Info").unwrap();
-    seal::seal(&conn, &record.id).unwrap();
+    seal::seal(&conn, &record.id, Some(&dir)).unwrap();
     let package = seal::package(&conn, &record.id).unwrap();
     assert!(package.sealed);
 
     let (code, text) = run(&bin, Path::new(&package.path));
     assert_eq!(code, Some(0), "verifier rejected a real package:\n{text}");
     assert!(text.contains("سليمة"), "unexpected output:\n{text}");
+    assert!(
+        text.contains("التوقيع: سليم"),
+        "signature not verified:\n{text}"
+    );
 
     // Editing the report inside the package must be refused: the CRC first,
     // then the manifest hash.

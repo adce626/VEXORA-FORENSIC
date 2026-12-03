@@ -39,6 +39,10 @@ pub struct SealInfo {
     /// disk still hash to what the seal recorded.
     pub reports_match: Option<bool>,
     pub reopen_reason: Option<String>,
+    /// Hex-encoded Ed25519 signature over the seal preimage, if signed.
+    pub signature: Option<String>,
+    /// Hex-encoded public key that verifies the signature.
+    pub public_key: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -108,7 +112,7 @@ pub fn state(conn: &Connection, case_id: &str) -> Result<SealInfo, String> {
     let seal = db::open_seal(conn, case_id)?;
     let current = report_files(&reports_dir(&record));
 
-    let (reports, reports_match, sealed_utc, seal_hash, reason) = match &seal {
+    let (reports, reports_match, sealed_utc, seal_hash, reason, signature, public_key) = match &seal {
         Some(row) => {
             let recorded: Vec<ReportFile> = serde_json::from_str(&row.reports).unwrap_or_default();
             let same = recorded.len() == current.len()
@@ -119,9 +123,11 @@ pub fn state(conn: &Connection, case_id: &str) -> Result<SealInfo, String> {
                 Some(row.sealed_utc.clone()),
                 Some(row.seal_hash.clone()),
                 row.reopen_reason.clone(),
+                row.signature.clone(),
+                row.public_key.clone(),
             )
         }
-        None => (current, None, None, None, None),
+        None => (current, None, None, None, None, None, None),
     };
 
     Ok(SealInfo {
@@ -135,6 +141,8 @@ pub fn state(conn: &Connection, case_id: &str) -> Result<SealInfo, String> {
         reports,
         reports_match,
         reopen_reason: reason,
+        signature,
+        public_key,
     })
 }
 
@@ -143,7 +151,7 @@ pub fn state(conn: &Connection, case_id: &str) -> Result<SealInfo, String> {
 /// A case with no report has nothing to certify, and a broken chain must be
 /// investigated rather than frozen — so both are refused with a message that
 /// says which one it is.
-pub fn seal(conn: &Connection, case_id: &str) -> Result<SealInfo, String> {
+pub fn seal(conn: &Connection, case_id: &str, key_dir: Option<&Path>) -> Result<SealInfo, String> {
     let record =
         db::get_case(conn, case_id)?.ok_or_else(|| format!("القضية غير موجودة: {case_id}"))?;
     if record.sealed_utc.is_some() {
@@ -175,7 +183,26 @@ pub fn seal(conn: &Connection, case_id: &str) -> Result<SealInfo, String> {
         &format!("reports={}", reports.len()),
     )?;
     let hash = seal_hash(case_id, &sealed_utc, &head, &reports_json);
-    db::insert_seal(conn, case_id, &sealed_utc, &head, &reports_json, &hash)?;
+    // Sign the seal preimage with the analyst's key, if one is available.
+    // The signature is optional: a missing key leaves the seal valid but
+    // unsigned, so old databases and headless tests keep working.
+    let (signature, public_key) = match key_dir {
+        Some(dir) => match crate::sign::sign(dir, format!("{case_id}\n{sealed_utc}\n{head}\n{reports_json}").as_bytes()) {
+            Ok((sig, pk)) => (Some(hex::encode(sig)), Some(hex::encode(pk))),
+            Err(_) => (None, None),
+        },
+        None => (None, None),
+    };
+    db::insert_seal(
+        conn,
+        case_id,
+        &sealed_utc,
+        &head,
+        &reports_json,
+        &hash,
+        signature.as_deref(),
+        public_key.as_deref(),
+    )?;
     db::set_sealed(conn, case_id, Some(&sealed_utc))?;
     let _ = db::append_audit_file(
         Path::new(&record.case_dir),
@@ -271,6 +298,8 @@ pub fn package(conn: &Connection, case_id: &str) -> Result<PackageResult, String
         "sealedUtc": seal.as_ref().map(|s| &s.sealed_utc),
         "sealHash": seal.as_ref().map(|s| &s.seal_hash),
         "chainHead": seal.as_ref().map(|s| &s.chain_head),
+        "signature": seal.as_ref().and_then(|s| s.signature.clone()),
+        "publicKey": seal.as_ref().and_then(|s| s.public_key.clone()),
         // The exact string the seal hash was computed over; a pretty-printed
         // copy of the same array would not reproduce the hash.
         "reportsJson": seal.as_ref().map(|s| &s.reports),
@@ -329,6 +358,8 @@ pub fn package(conn: &Connection, case_id: &str) -> Result<PackageResult, String
         },
         "sealed": seal.is_some(),
         "sealHash": seal.as_ref().map(|s| &s.seal_hash),
+        "sealSignature": seal.as_ref().and_then(|s| s.signature.clone()),
+        "sealPublicKey": seal.as_ref().and_then(|s| s.public_key.clone()),
         "files": files,
     });
     let manifest_bytes =
@@ -413,7 +444,7 @@ mod tests {
     #[test]
     fn sealing_requires_an_exported_report() {
         let (conn, _record) = temp_case("noreport");
-        let err = seal(&conn, "FS-noreport").unwrap_err();
+        let err = seal(&conn, "FS-noreport", None).unwrap_err();
         assert!(err.contains("صدّر تقريراً"), "unexpected error: {err}");
         assert!(db::open_seal(&conn, "FS-noreport").unwrap().is_none());
     }
@@ -422,7 +453,7 @@ mod tests {
     fn a_sealed_case_freezes_changes_until_reopened_with_a_reason() {
         let (conn, record) = temp_case("freeze");
         write_report(&record, "FS-freeze-tech-1.pdf", b"%PDF-1.4 test");
-        let info = seal(&conn, &record.id).unwrap();
+        let info = seal(&conn, &record.id, None).unwrap();
         assert!(info.sealed && info.chain_ok);
         assert_eq!(
             info.reports_match,
@@ -452,7 +483,7 @@ mod tests {
     fn editing_a_report_after_sealing_is_visible() {
         let (conn, record) = temp_case("tamper");
         write_report(&record, "FS-tamper-tech-1.json", b"{\"score\":10}");
-        seal(&conn, &record.id).unwrap();
+        seal(&conn, &record.id, None).unwrap();
         write_report(&record, "FS-tamper-tech-1.json", b"{\"score\":90}");
         let state = state(&conn, &record.id).unwrap();
         assert_eq!(state.reports_match, Some(false));
@@ -462,7 +493,7 @@ mod tests {
     fn the_package_carries_every_part_and_its_hash() {
         let (conn, record) = temp_case("package");
         write_report(&record, "FS-package-tech-1.pdf", b"%PDF-1.4 test");
-        seal(&conn, &record.id).unwrap();
+        seal(&conn, &record.id, None).unwrap();
         let result = package(&conn, &record.id).unwrap();
         assert!(result.files >= 6, "files: {}", result.files);
         assert!(result.sealed);

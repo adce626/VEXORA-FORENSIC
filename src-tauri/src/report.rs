@@ -96,6 +96,8 @@ struct ReportData {
     seal_utc: Option<String>,
     seal_hash: Option<String>,
     seal_reopen_reason: Option<String>,
+    seal_signature: Option<String>,
+    seal_public_key: Option<String>,
 }
 
 fn verdict_ar(verdict: &str) -> &'static str {
@@ -217,6 +219,8 @@ fn collect(
         seal_utc: seal.as_ref().map(|s| s.sealed_utc.clone()),
         seal_hash: seal.as_ref().map(|s| s.seal_hash.clone()),
         seal_reopen_reason: seal.as_ref().and_then(|s| s.reopen_reason.clone()),
+        seal_signature: seal.as_ref().and_then(|s| s.signature.clone()),
+        seal_public_key: seal.as_ref().and_then(|s| s.public_key.clone()),
         case,
     })
 }
@@ -233,10 +237,15 @@ fn seal_line(data: &ReportData) -> String {
                 data.seal_utc.clone().unwrap_or_default(),
                 hash
             );
-            if let Some(reason) = &data.seal_reopen_reason {
+                            if let Some(reason) = &data.seal_reopen_reason {
                 line.push_str(&format!(
                     " · أُعيد فتح القضية بسبب: {reason} — الختم السابق يبقى مرجعاً"
                 ));
+            }
+            if let Some(pk) = &data.seal_public_key {
+                line.push_str(&format!(" · موقّعة بمفتاح {}", &pk[..16]));
+            } else {
+                line.push_str(" · غير موقّعة");
             }
             line
         }
@@ -1532,6 +1541,8 @@ pub fn export(
                     "chainHead": data.chain_head,
                     "sealedUtc": data.seal_utc,
                     "sealHash": data.seal_hash,
+                    "sealSignature": data.seal_signature,
+                    "sealPublicKey": data.seal_public_key,
                     "reopenReason": data.seal_reopen_reason,
                     "verifier": "vexora-verify",
                 },
