@@ -39,6 +39,13 @@ pub struct ExportRequest {
     /// Re-hashes the whole image at export time (slow, but proves the bytes are unchanged).
     #[serde(default)]
     pub verify_image: bool,
+    /// Report language: "ar" (RTL) or "en" (LTR). Independent of UI language.
+    #[serde(default = "default_report_lang")]
+    pub report_lang: String,
+}
+
+fn default_report_lang() -> String {
+    "ar".to_string()
 }
 
 #[derive(Serialize)]
@@ -78,6 +85,7 @@ struct ReportData {
     attack: Vec<AttackSummary>,
     exported_utc: String,
     template: String,
+    report_lang: String,
     include_tree: bool,
     include_mitre: bool,
     include_ioc: bool,
@@ -202,6 +210,7 @@ fn collect(
         attack,
         exported_utc: timefmt::now_utc(),
         template: req.template.clone(),
+        report_lang: req.report_lang.clone(),
         include_tree: req.include_tree,
         include_mitre: req.include_mitre,
         include_ioc: req.include_ioc,
@@ -991,7 +1000,7 @@ fn report_html(data: &ReportData) -> String {
 
     format!(
         r#"<!doctype html>
-<html dir="rtl" lang="ar"><head><meta charset="utf-8">
+<html dir="{dir}" lang="{lang}"><head><meta charset="utf-8">
 <title>{title} — {id}</title>
 <style>
   @page {{ size: A4; margin: 16mm 14mm; }}
@@ -1039,6 +1048,12 @@ fn report_html(data: &ReportData) -> String {
 {body}
 <footer>VEXORA {version} · FORENSIC INTELLIGENCE STUDIO · سجل تدقيق UTC · الوقت: {exported} · SHA-256 للصورة: {sha}</footer>
 </body></html>"#,
+        dir = if data.report_lang == "en" {
+            "ltr"
+        } else {
+            "rtl"
+        },
+        lang = esc(&data.report_lang),
         title = esc(title),
         id = esc(&case.id),
         image = esc(&case.image_name),
@@ -1505,8 +1520,18 @@ pub(crate) fn zip_read(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         }
     }
     let eocd = eocd.ok_or_else(|| "أرشيف ZIP تالف: لم يُعثر على EOCD.".to_string())?;
-    let central_offset = u32::from_le_bytes([bytes[eocd + 16], bytes[eocd + 17], bytes[eocd + 18], bytes[eocd + 19]]) as usize;
-    let central_size = u32::from_le_bytes([bytes[eocd + 12], bytes[eocd + 13], bytes[eocd + 14], bytes[eocd + 15]]) as usize;
+    let central_offset = u32::from_le_bytes([
+        bytes[eocd + 16],
+        bytes[eocd + 17],
+        bytes[eocd + 18],
+        bytes[eocd + 19],
+    ]) as usize;
+    let central_size = u32::from_le_bytes([
+        bytes[eocd + 12],
+        bytes[eocd + 13],
+        bytes[eocd + 14],
+        bytes[eocd + 15],
+    ]) as usize;
     let num_entries = u16::from_le_bytes([bytes[eocd + 10], bytes[eocd + 11]]) as usize;
 
     let mut out = Vec::new();
@@ -1516,17 +1541,35 @@ pub(crate) fn zip_read(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         if pos + 46 > central_end || pos + 46 > bytes.len() {
             break;
         }
-        if bytes[pos] != 0x50 || bytes[pos + 1] != 0x4b || bytes[pos + 2] != 0x01 || bytes[pos + 3] != 0x02
+        if bytes[pos] != 0x50
+            || bytes[pos + 1] != 0x4b
+            || bytes[pos + 2] != 0x01
+            || bytes[pos + 3] != 0x02
         {
             return Err("أرشيف ZIP تالف: ترويسة مركزية غير صالحة.".to_string());
         }
         let method = u16::from_le_bytes([bytes[pos + 10], bytes[pos + 11]]);
-        let crc = u32::from_le_bytes([bytes[pos + 16], bytes[pos + 17], bytes[pos + 18], bytes[pos + 19]]);
-        let size = u32::from_le_bytes([bytes[pos + 20], bytes[pos + 21], bytes[pos + 22], bytes[pos + 23]]) as usize;
+        let crc = u32::from_le_bytes([
+            bytes[pos + 16],
+            bytes[pos + 17],
+            bytes[pos + 18],
+            bytes[pos + 19],
+        ]);
+        let size = u32::from_le_bytes([
+            bytes[pos + 20],
+            bytes[pos + 21],
+            bytes[pos + 22],
+            bytes[pos + 23],
+        ]) as usize;
         let name_len = u16::from_le_bytes([bytes[pos + 28], bytes[pos + 29]]) as usize;
         let extra_len = u16::from_le_bytes([bytes[pos + 30], bytes[pos + 31]]) as usize;
         let comment_len = u16::from_le_bytes([bytes[pos + 32], bytes[pos + 33]]) as usize;
-        let local_offset = u32::from_le_bytes([bytes[pos + 42], bytes[pos + 43], bytes[pos + 44], bytes[pos + 45]]) as usize;
+        let local_offset = u32::from_le_bytes([
+            bytes[pos + 42],
+            bytes[pos + 43],
+            bytes[pos + 44],
+            bytes[pos + 45],
+        ]) as usize;
         let name = String::from_utf8_lossy(&bytes[pos + 46..pos + 46 + name_len]).to_string();
         pos += 46 + name_len + extra_len + comment_len;
 
@@ -1541,8 +1584,10 @@ pub(crate) fn zip_read(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         if local_offset + 30 > bytes.len() {
             return Err("أرشيف ZIP تالف: إزاحة محلية غير صالحة.".to_string());
         }
-        let l_name_len = u16::from_le_bytes([bytes[local_offset + 26], bytes[local_offset + 27]]) as usize;
-        let l_extra_len = u16::from_le_bytes([bytes[local_offset + 28], bytes[local_offset + 29]]) as usize;
+        let l_name_len =
+            u16::from_le_bytes([bytes[local_offset + 26], bytes[local_offset + 27]]) as usize;
+        let l_extra_len =
+            u16::from_le_bytes([bytes[local_offset + 28], bytes[local_offset + 29]]) as usize;
         let data_start = local_offset + 30 + l_name_len + l_extra_len;
         let data_end = data_start + size;
         if data_end > bytes.len() {
@@ -2371,6 +2416,7 @@ mod export_tests {
             include_yara: false,
             include_files: false,
             verify_image: false,
+            report_lang: "ar".into(),
         }
     }
 

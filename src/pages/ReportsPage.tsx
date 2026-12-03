@@ -32,6 +32,7 @@ const TEMPLATES: { id: Tpl; ar: string; desc: string; title: string }[] = [
 export function ReportsPage({ data }: { data: CaseData | null }) {
   const { lang, settings } = useStore();
   const [tpl, setTpl] = useState<Tpl>("tech");
+  const [reportLang, setReportLang] = useState<"ar" | "en">(lang);
   const [tree, setTree] = useState(true);
   const [mitre, setMitre] = useState(true);
   const [ioc, setIoc] = useState(true);
@@ -186,6 +187,7 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
         includeYara: yara,
         includeFiles: files,
         verifyImage: verify,
+        reportLang: reportLang,
       });
       setExported(result);
     } catch (e) {
@@ -232,6 +234,14 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
               );
             })}
           </div>
+
+          <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12 }}>
+            {t(lang, "report-language")}
+            <select value={reportLang} onChange={(e) => setReportLang(e.currentTarget.value as "ar" | "en")} style={{ padding: "4px 8px", borderRadius: 8 }}>
+              <option value="ar">العربية</option>
+              <option value="en">English</option>
+            </select>
+          </label>
 
           <fieldset
             style={{
