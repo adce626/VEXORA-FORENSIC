@@ -13,7 +13,7 @@ byte for byte, an audit trail chained by hash, and reports a third party can che
 application.
 
 [![CI](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml/badge.svg)](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml)
-![version](https://img.shields.io/badge/version-2.0.11-6f2a8f)
+![version](https://img.shields.io/badge/version-2.0.13-6f2a8f)
 ![tests](https://img.shields.io/badge/tests-65%20passing-3EF0C0)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0a7ea4)
 ![engine](https://img.shields.io/badge/engine-Volatility%203.2.28.2-111111)
