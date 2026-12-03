@@ -222,7 +222,7 @@ pub fn parse_linux_sockstat(rows: &[Value]) -> Vec<NetConn> {
                 owner: text(obj.get("Process Name"))
                     .or_else(|| text(obj.get("Process")))
                     .unwrap_or_else(|| "—".to_string()),
-                pid: num(obj.get("PID")).or_else(|| num(obj.get("TID"))).unwrap_or(0),
+                pid: num(obj.get("PID")).unwrap_or(0),
                 proto: text(obj.get("Proto")).unwrap_or_default(),
                 local_addr: text(obj.get("Source Addr"))
                     .or_else(|| text(obj.get("LocalAddr")))

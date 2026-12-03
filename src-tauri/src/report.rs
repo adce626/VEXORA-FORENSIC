@@ -133,6 +133,15 @@ fn verdict_label(lang: &str, verdict: &str) -> &'static str {
     }
 }
 
+fn os_display(case: &CaseRecord) -> String {
+    match (case.os_name.clone(), case.os_family.clone()) {
+        (Some(name), Some(fam)) if !name.to_lowercase().contains(&fam) => format!("{name} ({fam})"),
+        (Some(name), _) => name,
+        (None, Some(fam)) => fam,
+        _ => "—".to_string(),
+    }
+}
+
 fn level_ar(level: &str) -> &'static str {
     match level {
         "high" => "خطر عالٍ",
@@ -712,12 +721,7 @@ fn report_html(data: &ReportData) -> String {
         ),
         (
             L(data, "نظام التشغيل", "Operating system"),
-            match (case.os_name.clone(), case.os_family.clone()) {
-                (Some(name), Some(fam)) if !name.to_lowercase().contains(&fam) => format!("{name} ({fam})"),
-                (Some(name), _) => name,
-                (None, Some(fam)) => fam,
-                _ => "—".to_string(),
-            },
+            os_display(case),
         ),
         (
             L(data, "إصدار Volatility", "Volatility version"),
@@ -1430,24 +1434,19 @@ fn docx_document(data: &ReportData) -> String {
         format!("المحلل: {}", analyst_str)
     };
     docx_line(&mut paragraphs, &line_analyst);
-    let os_display = match (case.os_name.clone(), case.os_family.clone()) {
-        (Some(name), Some(fam)) if !name.to_lowercase().contains(&fam) => format!("{name} ({fam})"),
-        (Some(name), _) => name,
-        (None, Some(fam)) => fam,
-        _ => "—".to_string(),
-    };
+    let os_label = os_display(case);
     let line_created = if data.report_lang == "en" {
         format!(
             "Created: {} · OS: {} · Volatility: {}",
             case.created_utc,
-            os_display.clone(),
+            os_label.clone(),
             case.vol_version.clone().unwrap_or_else(|| "—".into())
         )
     } else {
         format!(
             "أُنشئت: {} · نظام: {} · Volatility: {}",
             case.created_utc,
-            os_display.clone(),
+            os_label.clone(),
             case.vol_version.clone().unwrap_or_else(|| "—".into())
         )
     };
