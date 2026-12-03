@@ -76,3 +76,53 @@ jobs:
       - name: cargo test --locked
         working-directory: src-tauri
         run: cargo test --locked
+
+  # A run that scans a real memory image, not just the unit tests. It needs an
+  # image this repository must not carry: set two repository variables
+  # (`Settings → Secrets and variables → Actions → Variables`):
+  #   FS_TEST_IMAGE_URL    — a 50–100 MB Windows memory image
+  #   FS_TEST_IMAGE_SHA256 — its SHA-256, checked before use
+  # Until they are set the job is skipped, visibly, instead of pretending.
+  engine-image:
+    name: Engine against a real image
+    runs-on: windows-latest
+    timeout-minutes: 60
+    if: ${{ vars.FS_TEST_IMAGE_URL != '' && vars.FS_TEST_IMAGE_SHA256 != '' }}
+
+    env:
+      CARGO_TERM_COLOR: always
+      CI: "true"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Cache the bundled engine
+        uses: actions/cache@v4
+        with:
+          path: engine
+          key: engine-${{ runner.os }}-${{ hashFiles('scripts/engine-requirements.txt') }}-${{ hashFiles('scripts/fetch-engine.ps1') }}
+
+      - name: Build the bundled engine
+        shell: powershell
+        run: ./scripts/fetch-engine.ps1
+
+      - name: Download the test image and check its hash
+        shell: powershell
+        run: |
+          Invoke-WebRequest -Uri "${{ vars.FS_TEST_IMAGE_URL }}" -OutFile "$env:RUNNER_TEMP\test-image.mem"
+          $actual = (Get-FileHash "$env:RUNNER_TEMP\test-image.mem" -Algorithm SHA256).Hash.ToLower()
+          $expected = "${{ vars.FS_TEST_IMAGE_SHA256 }}".ToLower()
+          if ($actual -ne $expected) { throw "test image hash mismatch: $actual" }
+          "FS_TEST_IMAGE=$env:RUNNER_TEMP\test-image.mem" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      # phase3 always runs its offline units; with FS_TEST_IMAGE set it also
+      # runs windows.info.Info through the same code path the application uses.
+      - name: Scan the real image
+        working-directory: src-tauri
+        run: cargo test --locked --test phase3
