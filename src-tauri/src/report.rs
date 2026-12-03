@@ -1050,17 +1050,24 @@ fn report_html(data: &ReportData) -> String {
                         e.provider.clone(),
                         e.event_id.clone(),
                         e.process.clone().unwrap_or_else(|| "—".into()),
-                        verdict_ar(&e.verdict).to_string(),
+                        verdict_label(&data.report_lang, &e.verdict).to_string(),
                     ]
                 })
                 .collect();
             if data.report_lang == "en" { body.push_str("<section><h2>Event log (EVTX)</h2>"); } else { body.push_str("<section><h2>سجل الأحداث (EVTX)</h2>"); }
-            body.push_str(&format!(
-                "<p class=\"muted\">{} حدثاً مستورداً؛ رُبط كل حدث بعملية من الصورة حين وُجدت.</p>",
-                data.events.len()
-            ));
+            if data.report_lang == "en" {
+                body.push_str(&format!(
+                    "<p class=\"muted\">{} events imported; each event was matched to a process from the image when found.</p>",
+                    data.events.len()
+                ));
+            } else {
+                body.push_str(&format!(
+                    "<p class=\"muted\">{} حدثاً مستورداً؛ رُبط كل حدث بعملية من الصورة حين وُجدت.</p>",
+                    data.events.len()
+                ));
+            }
             body.push_str(&html_table(
-                &["الوقت (UTC)", "المزوّد", "المعرّف", "العملية", "الربط"],
+                if data.report_lang == "en" { &["Time (UTC)", "Provider", "ID", "Process", "Link"] } else { &["الوقت (UTC)", "المزوّد", "المعرّف", "العملية", "الربط"] },
                 rows,
             ));
             body.push_str("</section>");
@@ -1070,7 +1077,11 @@ fn report_html(data: &ReportData) -> String {
     if data.include_mitre {
         if data.report_lang == "en" { body.push_str("<section><h2>Candidate ATT&CK techniques (needs review)</h2>"); } else { body.push_str("<section><h2>تقنيات ATT&CK المرشّحة (بحاجة لمراجعة)</h2>"); }
         if data.attack.is_empty() {
-            body.push_str("<p class=\"muted\">لا بطاقة بدون دليل من إحدى الإضافات.</p>");
+            if data.report_lang == "en" {
+                body.push_str("<p class=\"muted\">No card without evidence from one of the plugins.</p>");
+            } else {
+                body.push_str("<p class=\"muted\">لا بطاقة بدون دليل من إحدى الإضافات.</p>");
+            }
         } else {
             body.push_str("<ul class=\"attack\">");
             for card in &data.attack {
@@ -1093,7 +1104,11 @@ fn report_html(data: &ReportData) -> String {
         if data.report_lang == "en" { body.push_str("<section><h2>Indicators of compromise</h2>"); } else { body.push_str("<section><h2>مؤشرات الاختراق</h2>"); }
         let targets = ioc_targets(data);
         if targets.is_empty() {
-            body.push_str("<p class=\"muted\">لا مؤشرات شبكية بلغت وزن الخطر.</p>");
+            if data.report_lang == "en" {
+                body.push_str("<p class=\"muted\">No network indicators reached risk weight.</p>");
+            } else {
+                body.push_str("<p class=\"muted\">لا مؤشرات شبكية بلغت وزن الخطر.</p>");
+            }
         } else {
             body.push_str("<ul class=\"ioc\">");
             for target in targets {
@@ -1107,16 +1122,30 @@ fn report_html(data: &ReportData) -> String {
     if data.include_yara {
         if data.report_lang == "en" { body.push_str("<section><h2>YARA matches</h2>"); } else { body.push_str("<section><h2>مطابقات YARA</h2>"); }
         if data.yara.is_empty() {
-            body.push_str("<p class=\"muted\">لا مطابقات YARA محفوظة لهذه القضية.</p>");
+            if data.report_lang == "en" {
+                body.push_str("<p class=\"muted\">No YARA matches saved for this case.</p>");
+            } else {
+                body.push_str("<p class=\"muted\">لا مطابقات YARA محفوظة لهذه القضية.</p>");
+            }
         } else {
             if let Some(first) = data.yara.first() {
-                body.push_str(&format!(
-                    "<p class=\"muted\">القواعد: <span class=\"mono\">{}</span> · SHA-256: <span class=\"mono\">{}</span> · وقت الفحص: <span class=\"mono\">{}</span> · الإضافة: <span class=\"mono\">{}</span></p>",
-                    esc(&first.rules_path),
-                    esc(&first.rules_sha256),
-                    esc(&first.scanned_utc),
-                    esc(&first.plugin)
-                ));
+                if data.report_lang == "en" {
+                    body.push_str(&format!(
+                        "<p class=\"muted\">Rules: <span class=\"mono\">{}</span> · SHA-256: <span class=\"mono\">{}</span> · Scan time: <span class=\"mono\">{}</span> · Plugin: <span class=\"mono\">{}</span></p>",
+                        esc(&first.rules_path),
+                        esc(&first.rules_sha256),
+                        esc(&first.scanned_utc),
+                        esc(&first.plugin)
+                    ));
+                } else {
+                    body.push_str(&format!(
+                        "<p class=\"muted\">القواعد: <span class=\"mono\">{}</span> · SHA-256: <span class=\"mono\">{}</span> · وقت الفحص: <span class=\"mono\">{}</span> · الإضافة: <span class=\"mono\">{}</span></p>",
+                        esc(&first.rules_path),
+                        esc(&first.rules_sha256),
+                        esc(&first.scanned_utc),
+                        esc(&first.plugin)
+                    ));
+                }
             }
             body.push_str("<ul class=\"ioc\">");
             for count in &data.yara_counts {
