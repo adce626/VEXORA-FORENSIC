@@ -33,6 +33,7 @@ export type CaseRecord = {
   status: string;
   volVersion: string | null;
   osName: string | null;
+  osFamily: string | null;
 };
 
 export type CaseListItem = {
@@ -43,6 +44,7 @@ export type CaseListItem = {
   createdUtc: string;
   status: string;
   osName: string | null;
+  osFamily: string | null;
   score: number | null;
   level: string | null;
 };
