@@ -157,9 +157,7 @@ function Shell() {
 
   const engineLabel = engine
     ? `Volatility ${engine.version}`
-    : lang === "ar"
-      ? "Volatility — لم يُفحص بعد"
-      : "Volatility — not checked yet";
+    : `Volatility — ${t(lang, "engine-not-checked")}`;
 
   return (
     <>

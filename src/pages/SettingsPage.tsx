@@ -17,7 +17,6 @@ import { Toggle } from "../components/Bits";
 export function SettingsPage() {
   const { lang, settings, update } = useStore();
   const { engine, engineError, probeEngine } = useCases();
-  const ar = lang === "ar";
   const [saved, setSaved] = useState(false);
   const [rules, setRules] = useState<RulesInfo | null>(null);
   const [integrity, setIntegrity] = useState<EngineIntegrity | null>(null);
@@ -258,8 +257,8 @@ export function SettingsPage() {
                   key={c.id}
                   type="button"
                   aria-pressed={on}
-                  aria-label={ar ? c.name : c.nameEn}
-                  title={ar ? c.name : c.nameEn}
+                  aria-label={t(lang, c.key)}
+                  title={t(lang, c.key)}
                   onClick={() => update({ accent: c.id })}
                   style={{
                     width: 48,

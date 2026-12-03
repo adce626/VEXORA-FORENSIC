@@ -23,10 +23,10 @@ import type { CaseData } from "../types";
 
 type Tpl = "exec" | "tech" | "custody";
 
-const TEMPLATES: { id: Tpl; ar: string; desc: string; title: string }[] = [
-  { id: "exec", ar: "تقرير تنفيذي", desc: "ملخص مختصر للإدارة", title: "التقرير التنفيذي" },
-  { id: "tech", ar: "تقرير تقني", desc: "الأدلة والتفاصيل للمحلل", title: "التقرير الجنائي التقني" },
-  { id: "custody", ar: "سلسلة حيازة الدليل", desc: "البصمات وسجل التعامل", title: "سجل حيازة الدليل" },
+const TEMPLATES: { id: Tpl; key: string; descKey: string; titleKey: string }[] = [
+  { id: "exec", key: "tpl-exec", descKey: "tpl-exec-desc", titleKey: "tpl-exec-title" },
+  { id: "tech", key: "tpl-tech", descKey: "tpl-tech-desc", titleKey: "tpl-tech-title" },
+  { id: "custody", key: "tpl-custody", descKey: "tpl-custody-desc", titleKey: "tpl-custody-title" },
 ];
 
 export function ReportsPage({ data }: { data: CaseData | null }) {
@@ -209,14 +209,14 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
         <section style={{ flex: "1 1 290px", display: "flex", flexDirection: "column", gap: 12 }}>
           <div className="card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <h2 className="fs-h2">{t(lang, "report-template")}</h2>
-            {TEMPLATES.map((t) => {
-              const on = tpl === t.id;
+            {TEMPLATES.map((item) => {
+              const on = tpl === item.id;
               return (
                 <button
-                  key={t.id}
+                  key={item.id}
                   type="button"
                   aria-pressed={on}
-                  onClick={() => setTpl(t.id)}
+                  onClick={() => setTpl(item.id)}
                   style={{
                     textAlign: "start",
                     minHeight: 56,
@@ -227,9 +227,9 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
                     color: "var(--ink)",
                   }}
                 >
-                  <b>{t.ar}</b>
+                  <b>{t(lang, item.key)}</b>
                   <br />
-                  <span style={{ fontSize: 12, color: "var(--ink-3)" }}>{t.desc}</span>
+                  <span style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, item.descKey)}</span>
                 </button>
               );
             })}
@@ -367,7 +367,7 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
         >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, paddingBottom: 14, borderBottom: "4px solid #121A33" }}>
             <div>
-              <div style={{ fontSize: 22, fontWeight: 700 }}>{current.title}</div>
+              <div style={{ fontSize: 22, fontWeight: 700 }}>{t(lang, current.titleKey)}</div>
               <div style={{ fontSize: 13, color: "#4A5578" }}>{data ? `${data.id} · ${data.image}` : `${t(lang, "case-3")} — · —`}</div>
             </div>
             <span style={{ padding: "6px 14px", borderRadius: 99, background: "#FFE1E5", color: "#9C1530", fontWeight: 700 }}>

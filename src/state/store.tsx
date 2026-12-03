@@ -30,11 +30,11 @@ export type Settings = {
   timezone: string;
 };
 
-export const ACCENTS: { id: Accent; name: string; nameEn: string; hex: string }[] = [
-  { id: "mint", name: "نعناعي", nameEn: "Mint", hex: "#3EF0C0" },
-  { id: "blue", name: "أزرق", nameEn: "Blue", hex: "#6CC4FF" },
-  { id: "violet", name: "بنفسجي", nameEn: "Violet", hex: "#B4A9FF" },
-  { id: "amber", name: "كهرماني", nameEn: "Amber", hex: "#FFB547" },
+export const ACCENTS: { id: Accent; key: string; hex: string }[] = [
+  { id: "mint", key: "accent-mint", hex: "#3EF0C0" },
+  { id: "blue", key: "accent-blue", hex: "#6CC4FF" },
+  { id: "violet", key: "accent-violet", hex: "#B4A9FF" },
+  { id: "amber", key: "accent-amber", hex: "#FFB547" },
 ];
 
 export const DEFAULT_SETTINGS: Settings = {
