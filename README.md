@@ -7,7 +7,7 @@
 **FORENSIC INTELLIGENCE STUDIO** — a Windows memory-forensics workbench that runs the whole investigation on your own machine: no cloud, no uploads, no internet.
 
 [![CI](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml/badge.svg)](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml)
-![version](https://img.shields.io/badge/version-2.0.6-6f2a8f)
+![version](https://img.shields.io/badge/version-2.0.7-6f2a8f)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0a7ea4)
 ![engine](https://img.shields.io/badge/engine-Volatility%203.2.28.2-111111)
 ![stack](https://img.shields.io/badge/Tauri%202%20·%20React%20·%20Rust-24C8DB)

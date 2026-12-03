@@ -232,6 +232,7 @@ fn import_blocking(app: AppHandle, input: EvtxImportInput) -> Result<EvtxImport,
     }
 
     let mut conn = lock(&state)?;
+    db::ensure_open(&conn, &case.id)?;
     let procs = db::procs(&conn, &case.id)?;
     let rows = link_events(&events, &procs, &input.path);
     db::replace_evtx_events(&mut conn, &case.id, &input.path, &rows)?;

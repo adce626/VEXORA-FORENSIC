@@ -18,6 +18,9 @@ pub struct CaseRecord {
     pub status: String,
     pub vol_version: Option<String>,
     pub os_name: Option<String>,
+    /// Set when the case is sealed; every mutating command refuses to run
+    /// while it is present.
+    pub sealed_utc: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -182,6 +185,33 @@ pub struct AuditRow {
     pub utc: String,
     pub action: String,
     pub detail: String,
+}
+
+/// Result of walking the audit hash chain from its first link to its head.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditChain {
+    pub ok: bool,
+    pub entries: i64,
+    pub head: String,
+    /// The id of the first entry that does not match its own link.
+    pub broken_at: Option<i64>,
+    pub checked_utc: String,
+}
+
+/// One seal: a promise that the case was exported at this point in the chain.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct SealRow {
+    pub id: i64,
+    pub case_id: String,
+    pub sealed_utc: String,
+    pub chain_head: String,
+    /// JSON array of `{name, size, sha256}` for the exported reports.
+    pub reports: String,
+    pub seal_hash: String,
+    pub reopened_utc: Option<String>,
+    pub reopen_reason: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -393,7 +423,26 @@ CREATE INDEX IF NOT EXISTS idx_filehash_sha ON file_hashes(case_id, sha256);
 
 /// Schema version stored in `PRAGMA user_version`. Add a step to [`migrate`]
 /// and raise this together, never on its own.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
+
+/// The chain starts from a fixed, all-zero link so the first row is verifiable
+/// without a special case in the walker.
+pub const CHAIN_SEED: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+/// One link: the previous hash plus the row's canonical fields. Any change to
+/// `utc`, `action` or `detail` breaks the link, and the break is localised.
+pub fn audit_hash(
+    prev: &str,
+    id: i64,
+    utc: &str,
+    case_id: &str,
+    action: &str,
+    detail: &str,
+) -> String {
+    crate::hash::sha256_hex(
+        format!("{prev}\n{id}\n{utc}\n{case_id}\n{action}\n{detail}").as_bytes(),
+    )
+}
 
 /// Columns added after the first shipped schema. SQLite has no
 /// `ADD COLUMN IF NOT EXISTS`, so each one is checked before it is added; the
@@ -469,6 +518,28 @@ fn migrate(conn: &mut Connection) -> Result<(), String> {
                 )
                 .map_err(|e| format!("تعذر إنشاء جدول أحداث EVTX: {e}"))?;
             }
+            4 => {
+                // The audit trail becomes a hash chain, and a sealed case
+                // records the reports it was exported with.
+                tx.execute_batch(
+                    "ALTER TABLE audit ADD COLUMN prev_hash TEXT NOT NULL DEFAULT '';
+                     ALTER TABLE audit ADD COLUMN hash TEXT NOT NULL DEFAULT '';
+                     ALTER TABLE cases ADD COLUMN sealed_utc TEXT;
+                     CREATE TABLE IF NOT EXISTS case_seals (
+                       id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                       case_id       TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+                       sealed_utc    TEXT NOT NULL,
+                       chain_head    TEXT NOT NULL,
+                       reports       TEXT NOT NULL,
+                       seal_hash     TEXT NOT NULL,
+                       reopened_utc  TEXT,
+                       reopen_reason TEXT
+                     );
+                     CREATE INDEX IF NOT EXISTS idx_seal_case ON case_seals(case_id);",
+                )
+                .map_err(|e| format!("تعذر إضافة سلسلة التدقيق: {e}"))?;
+                chain_existing_audit(&tx)?;
+            }
             other => return Err(format!("ترحيل غير معروف: {other}")),
         }
         tx.pragma_update(None, "user_version", step)
@@ -496,6 +567,44 @@ fn add_columns(conn: &Connection) -> Result<(), String> {
             )
             .map_err(|e| format!("تعذر إضافة العمود {table}.{column}: {e}"))?;
         }
+    }
+    Ok(())
+}
+
+/// Fills `prev_hash`/`hash` for audit rows written before the chain existed.
+/// Recomputing from the stored fields keeps old cases verifiable instead of
+/// leaving their whole trail unverifiable.
+fn chain_existing_audit(conn: &Connection) -> Result<(), String> {
+    let rows: Vec<(i64, String, String, String, String)> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, COALESCE(case_id, ''), utc, action, detail FROM audit ORDER BY id ASC",
+            )
+            .map_err(|e| format!("تعذر قراءة سجل التدقيق: {e}"))?;
+        let iter = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        iter.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
+    };
+
+    let mut prev = CHAIN_SEED.to_string();
+    for (id, case_id, utc, action, detail) in rows {
+        let hash = audit_hash(&prev, id, &utc, &case_id, &action, &detail);
+        conn.execute(
+            "UPDATE audit SET prev_hash = ?2, hash = ?3 WHERE id = ?1",
+            params![id, prev, hash],
+        )
+        .map_err(|e| format!("تعذر ربط سطر تدقيق: {e}"))?;
+        prev = hash;
     }
     Ok(())
 }
@@ -549,11 +658,11 @@ fn row_to_case(row: &rusqlite::Row<'_>) -> rusqlite::Result<CaseRecord> {
         status: row.get(8)?,
         vol_version: row.get(9)?,
         os_name: row.get(10)?,
+        sealed_utc: row.get(11)?,
     })
 }
 
-const CASE_COLS: &str =
-    "id, image_path, image_name, image_size, sha256, created_utc, analyst, case_dir, status, vol_version, os_name";
+const CASE_COLS: &str = "id, image_path, image_name, image_size, sha256, created_utc, analyst, case_dir, status, vol_version, os_name, sealed_utc";
 
 pub fn get_case(conn: &Connection, id: &str) -> Result<Option<CaseRecord>, String> {
     conn.query_row(
@@ -1047,13 +1156,186 @@ pub fn audit(
     case_id: Option<&str>,
     action: &str,
     detail: &str,
+) -> Result<String, String> {
+    // One transaction: the previous link, the new row and its hash either all
+    // land or none do, so the chain never has a gap.
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| format!("تعذر بدء معاملة التدقيق: {e}"))?;
+    let prev: String = tx
+        .query_row(
+            "SELECT hash FROM audit ORDER BY id DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("تعذر قراءة آخر رابط تدقيق: {e}"))?
+        .filter(|hash: &String| !hash.is_empty())
+        .unwrap_or_else(|| CHAIN_SEED.to_string());
+    let utc = crate::timefmt::now_utc();
+    tx.execute(
+        "INSERT INTO audit (case_id, utc, action, detail, prev_hash) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![case_id, utc, action, detail, prev],
+    )
+    .map_err(|e| format!("تعذر كتابة سجل التدقيق: {e}"))?;
+    let id = tx.last_insert_rowid();
+    let hash = audit_hash(&prev, id, &utc, case_id.unwrap_or(""), action, detail);
+    tx.execute(
+        "UPDATE audit SET hash = ?2 WHERE id = ?1",
+        params![id, hash],
+    )
+    .map_err(|e| format!("تعذر ربط سجل التدقيق: {e}"))?;
+    tx.commit()
+        .map_err(|e| format!("تعذر إنهاء سطر التدقيق: {e}"))?;
+    Ok(hash)
+}
+
+/// Walks the whole chain and returns the first row that does not match.
+/// A single edited or deleted row shows up here; nothing else can hide.
+pub fn verify_chain(conn: &Connection) -> Result<AuditChain, String> {
+    let rows: Vec<(i64, String, String, String, String, String, String)> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, COALESCE(case_id, ''), utc, action, detail, prev_hash, hash
+                 FROM audit ORDER BY id ASC",
+            )
+            .map_err(|e| format!("تعذر قراءة سلسلة التدقيق: {e}"))?;
+        let iter = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        iter.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
+    };
+
+    let mut prev = CHAIN_SEED.to_string();
+    let mut ok = true;
+    let mut broken_at = None;
+    let mut head = CHAIN_SEED.to_string();
+    for (id, case_id, utc, action, detail, prev_hash, hash) in &rows {
+        let expect = audit_hash(&prev, *id, utc, case_id, action, detail);
+        if *prev_hash != prev || *hash != expect {
+            ok = false;
+            if broken_at.is_none() {
+                broken_at = Some(*id);
+            }
+        }
+        // Follow the stored link so a single bad row does not cascade into
+        // reporting every later row as broken too.
+        prev = hash.clone();
+        head = hash.clone();
+    }
+    Ok(AuditChain {
+        ok,
+        entries: rows.len() as i64,
+        head,
+        broken_at,
+        checked_utc: crate::timefmt::now_utc(),
+    })
+}
+
+/// Refuses any change to a sealed case. The message tells the analyst how to
+/// reopen it, because a silent refusal would look like a broken button.
+pub fn ensure_open(conn: &Connection, case_id: &str) -> Result<(), String> {
+    let sealed: Option<String> = conn
+        .query_row(
+            "SELECT sealed_utc FROM cases WHERE id = ?1",
+            params![case_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("تعذر قراءة حالة الختم: {e}"))?
+        .flatten();
+    match sealed {
+        Some(utc) => Err(format!(
+            "القضية مختومة منذ {utc}؛ أعد فتحها بسبب مكتوب قبل أي تعديل."
+        )),
+        None => Ok(()),
+    }
+}
+
+pub fn set_sealed(
+    conn: &Connection,
+    case_id: &str,
+    sealed_utc: Option<&str>,
 ) -> Result<(), String> {
     conn.execute(
-        "INSERT INTO audit (case_id, utc, action, detail) VALUES (?1, ?2, ?3, ?4)",
-        params![case_id, crate::timefmt::now_utc(), action, detail],
+        "UPDATE cases SET sealed_utc = ?2 WHERE id = ?1",
+        params![case_id, sealed_utc],
     )
     .map(|_| ())
-    .map_err(|e| format!("تعذر كتابة سجل التدقيق: {e}"))
+    .map_err(|e| format!("تعذر تحديث ختم القضية: {e}"))
+}
+
+pub fn insert_seal(
+    conn: &Connection,
+    case_id: &str,
+    sealed_utc: &str,
+    chain_head: &str,
+    reports: &str,
+    seal_hash: &str,
+) -> Result<i64, String> {
+    conn.execute(
+        "INSERT INTO case_seals (case_id, sealed_utc, chain_head, reports, seal_hash)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![case_id, sealed_utc, chain_head, reports, seal_hash],
+    )
+    .map_err(|e| format!("تعذر حفظ ختم القضية: {e}"))?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// The seal that is still in force (not reopened), if any.
+pub fn open_seal(conn: &Connection, case_id: &str) -> Result<Option<SealRow>, String> {
+    conn.query_row(
+        "SELECT id, case_id, sealed_utc, chain_head, reports, seal_hash, reopened_utc, reopen_reason
+         FROM case_seals WHERE case_id = ?1 AND reopened_utc IS NULL
+         ORDER BY id DESC LIMIT 1",
+        params![case_id],
+        |row| {
+            Ok(SealRow {
+                id: row.get(0)?,
+                case_id: row.get(1)?,
+                sealed_utc: row.get(2)?,
+                chain_head: row.get(3)?,
+                reports: row.get(4)?,
+                seal_hash: row.get(5)?,
+                reopened_utc: row.get(6)?,
+                reopen_reason: row.get(7)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(|e| format!("تعذر قراءة ختم القضية: {e}"))
+}
+
+/// The case a note belongs to, used to apply the seal to note edits that only
+/// carry a note id.
+pub fn note_case_id(conn: &Connection, id: i64) -> Result<Option<String>, String> {
+    conn.query_row(
+        "SELECT case_id FROM notes WHERE id = ?1",
+        params![id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(|e| format!("تعذر قراءة ملاحظة: {e}"))
+}
+
+pub fn reopen_seal(conn: &Connection, seal_id: i64, utc: &str, reason: &str) -> Result<(), String> {
+    conn.execute(
+        "UPDATE case_seals SET reopened_utc = ?2, reopen_reason = ?3 WHERE id = ?1",
+        params![seal_id, utc, reason],
+    )
+    .map(|_| ())
+    .map_err(|e| format!("تعذر فتح الختم: {e}"))
 }
 
 /// Append-only text mirror of the audit trail inside the case folder.
@@ -1808,6 +2090,7 @@ mod tests {
             status: "created".into(),
             vol_version: None,
             os_name: None,
+            sealed_utc: None,
         }
     }
 
@@ -1898,6 +2181,56 @@ mod tests {
     fn version(conn: &Connection) -> i64 {
         conn.query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap()
+    }
+
+    #[test]
+    fn the_audit_chain_locates_an_edited_row() {
+        let (conn, _dir) = tmp_db("chain");
+        insert_case(&conn, &sample("FS-CHAIN")).unwrap();
+        audit(&conn, Some("FS-CHAIN"), "case.created", "sha256=aa").unwrap();
+        audit(&conn, Some("FS-CHAIN"), "plugin.run", "windows.info.Info").unwrap();
+        let head = audit(&conn, Some("FS-CHAIN"), "report.export", "format=pdf").unwrap();
+        assert_eq!(head.len(), 64);
+
+        let intact = verify_chain(&conn).unwrap();
+        assert!(intact.ok, "a fresh chain must verify");
+        assert_eq!(intact.entries, 3);
+        assert_eq!(intact.broken_at, None);
+        assert_eq!(intact.head, head);
+
+        // Editing a detail in place is the obvious way to alter history; the
+        // chain must point at that exact row and nothing else.
+        conn.execute(
+            "UPDATE audit SET detail = 'windows.netscan.NetScan' WHERE action = 'plugin.run'",
+            [],
+        )
+        .unwrap();
+        let broken = verify_chain(&conn).unwrap();
+        assert!(!broken.ok);
+        assert_eq!(broken.entries, 3);
+        assert_eq!(broken.broken_at, Some(2));
+    }
+
+    #[test]
+    fn rows_written_before_the_chain_are_linked_on_upgrade() {
+        let (conn, _dir) = tmp_db("backfill");
+        insert_case(&conn, &sample("FS-BACKFILL")).unwrap();
+        audit(&conn, Some("FS-BACKFILL"), "case.created", "sha256=bb").unwrap();
+        audit(
+            &conn,
+            Some("FS-BACKFILL"),
+            "plugin.run",
+            "windows.info.Info",
+        )
+        .unwrap();
+        // The shape a 2.0.6 database has: rows without any link.
+        conn.execute("UPDATE audit SET prev_hash = '', hash = ''", [])
+            .unwrap();
+        assert!(!verify_chain(&conn).unwrap().ok);
+
+        chain_existing_audit(&conn).unwrap();
+        let linked = verify_chain(&conn).unwrap();
+        assert!(linked.ok && linked.entries == 2);
     }
 
     fn has_column(conn: &Connection, table: &str, column: &str) -> bool {

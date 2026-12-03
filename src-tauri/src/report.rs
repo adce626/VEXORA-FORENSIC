@@ -1056,9 +1056,12 @@ fn docx_package(data: &ReportData) -> Vec<u8> {
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
     let document = docx_document(data);
     zip_store(&[
-        ("[Content_Types].xml", content_types.as_bytes().to_vec()),
-        ("_rels/.rels", rels.as_bytes().to_vec()),
-        ("word/document.xml", document.into_bytes()),
+        (
+            "[Content_Types].xml".to_string(),
+            content_types.as_bytes().to_vec(),
+        ),
+        ("_rels/.rels".to_string(), rels.as_bytes().to_vec()),
+        ("word/document.xml".to_string(), document.into_bytes()),
     ])
 }
 
@@ -1083,7 +1086,8 @@ fn push_u32(out: &mut Vec<u8>, value: u32) {
 }
 
 /// Minimal ZIP writer (stored entries) so DOCX needs no extra crate.
-fn zip_store(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
+/// A stored-entry ZIP. Used for the DOCX package and for the case package.
+pub(crate) fn zip_store(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     let mut central: Vec<u8> = Vec::new();
     const DOS_TIME: u16 = 0;
@@ -1415,7 +1419,7 @@ mod tests {
 
     #[test]
     fn zip_store_is_a_valid_package() {
-        let bytes = zip_store(&[("a.txt", b"hello".to_vec())]);
+        let bytes = zip_store(&[("a.txt".to_string(), b"hello".to_vec())]);
         assert_eq!(&bytes[0..4], b"PK\x03\x04");
         assert_eq!(&bytes[bytes.len() - 22..bytes.len() - 18], b"PK\x05\x06");
         assert_eq!(crc32(b"hello"), 0x3610_A686);
@@ -1530,6 +1534,7 @@ mod export_tests {
             status: "scanned".into(),
             vol_version: Some("2.28.2".into()),
             os_name: Some("Windows 11".into()),
+            sealed_utc: None,
         };
         db::insert_case(&conn, &case).unwrap();
         db::insert_info_rows(
