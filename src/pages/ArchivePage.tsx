@@ -1,4 +1,4 @@
-import { pick, t } from "../i18n";
+import { t } from "../i18n";
 import { useState } from "react";
 import { useStore } from "../state/store";
 import { formatBytes } from "../lib/fmt";

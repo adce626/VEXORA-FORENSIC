@@ -1,4 +1,4 @@
-import { pick, t, type Lang } from "../i18n";
+import { t, type Lang } from "../i18n";
 import { APP_NAME, APP_TAGLINE, APP_VERSION } from "../version";
 import { useEffect, useRef, useState } from "react";
 import { ACCENTS, useStore } from "../state/store";
