@@ -236,6 +236,8 @@ fn import_blocking(app: AppHandle, input: EvtxImportInput) -> Result<EvtxImport,
     let procs = db::procs(&conn, &case.id)?;
     let rows = link_events(&events, &procs, &input.path);
     db::replace_evtx_events(&mut conn, &case.id, &input.path, &rows)?;
+    // The same events belong on the case timeline, not only in their own table.
+    let timeline_rows = db::merge_evtx_timeline(&conn, &case.id).unwrap_or(0);
     let _ = db::rebuild_search(&conn, &case.id);
 
     let duration_ms = started.elapsed().as_millis() as u64;
@@ -245,7 +247,7 @@ fn import_blocking(app: AppHandle, input: EvtxImportInput) -> Result<EvtxImport,
         .filter(|r| r.verdict == "before-process")
         .count();
     let detail = format!(
-        "source={} events={} linked={linked} before_process={before_process} ms={duration_ms}",
+        "source={} events={} linked={linked} before_process={before_process} timeline={timeline_rows} ms={duration_ms}",
         input.path,
         rows.len()
     );

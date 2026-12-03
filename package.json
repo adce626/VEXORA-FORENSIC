@@ -1,7 +1,7 @@
 {
   "name": "forensic-studio",
   "private": true,
-  "version": "2.0.8",
+  "version": "2.0.9",
   "type": "module",
   "description": "VEXORA — FORENSIC INTELLIGENCE STUDIO: Windows memory forensics on Volatility 3",
   "license": "SEE LICENSE IN LICENSE",

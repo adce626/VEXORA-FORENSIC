@@ -1714,7 +1714,12 @@ pub fn rebuild_search(conn: &Connection, case_id: &str) -> Result<i64, String> {
             Some(conn_row.pid),
         ));
     }
-    for event in timeline(conn, case_id)? {
+    // Event rows are already indexed from `evtx_events`; indexing the copied
+    // timeline rows as well would return every event twice.
+    for event in timeline(conn, case_id)?
+        .into_iter()
+        .filter(|e| e.kind != "event")
+    {
         rows.push((
             "timeline".to_string(),
             event.label,
@@ -2104,6 +2109,78 @@ pub fn evtx_count(conn: &Connection, case_id: &str) -> Result<i64, String> {
     .map_err(|e| format!("تعذر عد الأحداث: {e}"))
 }
 
+/// Copies the imported events into the case timeline as `kind = 'event'`, so
+/// they sit beside process and network activity instead of in a separate list.
+/// A re-import replaces its rows: the source rows are already replaced, so the
+/// timeline must not accumulate copies of the same log.
+pub fn merge_evtx_timeline(conn: &Connection, case_id: &str) -> Result<i64, String> {
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| format!("تعذر بدء دمج الأحداث: {e}"))?;
+    tx.execute(
+        "DELETE FROM timeline WHERE case_id = ?1 AND kind = 'event'",
+        params![case_id],
+    )
+    .map_err(|e| format!("تعذر تحديث أحداث الخط الزمني: {e}"))?;
+    let start: i64 = tx
+        .query_row(
+            "SELECT COALESCE(MAX(seq), -1) FROM timeline WHERE case_id = ?1",
+            params![case_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("تعذر قراءة الخط الزمني: {e}"))?;
+
+    let events: Vec<(String, String, String, Option<i64>, Option<String>, String)> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT utc, provider, event_id, pid, process, verdict FROM evtx_events
+                 WHERE case_id = ?1 ORDER BY utc ASC, seq ASC",
+            )
+            .map_err(|e| format!("تعذر قراءة الأحداث للخط الزمني: {e}"))?;
+        let iter = stmt
+            .query_map(params![case_id], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        iter.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
+    };
+
+    {
+        let mut stmt = tx
+            .prepare(
+                "INSERT INTO timeline (case_id, seq, utc, kind, label, source, tone)
+                 VALUES (?1, ?2, ?3, 'event', ?4, 'evtx', ?5)",
+            )
+            .map_err(|e| format!("تعذر تهيئة دمج الأحداث: {e}"))?;
+        for (i, (utc, provider, event_id, pid, process, verdict)) in events.iter().enumerate() {
+            let mut label = format!("{provider} #{event_id}");
+            match (process, pid) {
+                (Some(name), Some(id)) => label.push_str(&format!(" · {name} ({id})")),
+                (None, Some(id)) => label.push_str(&format!(" · PID {id}")),
+                _ => {}
+            }
+            let tone = if verdict == "before-process" {
+                "warn"
+            } else {
+                "accent"
+            };
+            stmt.execute(params![case_id, start + 1 + i as i64, utc, label, tone])
+                .map_err(|e| format!("تعذر حفظ حدث في الخط الزمني: {e}"))?;
+        }
+    }
+    tx.commit()
+        .map_err(|e| format!("تعذر إنهاء دمج الأحداث: {e}"))?;
+    Ok(events.len() as i64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2220,6 +2297,50 @@ mod tests {
     fn version(conn: &Connection) -> i64 {
         conn.query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap()
+    }
+
+    #[test]
+    fn imported_events_join_the_timeline_once() {
+        let (mut conn, _dir) = tmp_db("evtx-timeline");
+        insert_case(&conn, &sample("FS-EVTX")).unwrap();
+        let rows = [
+            EvtxRow {
+                utc: "2026-12-02T09:00:00Z".into(),
+                provider: "Service Control Manager".into(),
+                event_id: "7036".into(),
+                channel: "System".into(),
+                computer: "WS01".into(),
+                pid: Some(812),
+                process: None,
+                verdict: "before-process".into(),
+                source: "C:\\logs\\System.evtx".into(),
+            },
+            EvtxRow {
+                utc: "2026-12-02T09:58:00Z".into(),
+                provider: "Microsoft-Windows-Security-Auditing".into(),
+                event_id: "4688".into(),
+                channel: "Security".into(),
+                computer: "WS01".into(),
+                pid: Some(812),
+                process: Some("cmd.exe".into()),
+                verdict: "matched".into(),
+                source: "C:\\logs\\System.evtx".into(),
+            },
+        ];
+        replace_evtx_events(&mut conn, "FS-EVTX", "C:\\logs\\System.evtx", &rows).unwrap();
+        assert_eq!(merge_evtx_timeline(&conn, "FS-EVTX").unwrap(), 2);
+
+        let events = timeline(&conn, "FS-EVTX").unwrap();
+        assert_eq!(events.len(), 2);
+        assert!(events.iter().all(|e| e.kind == "event"));
+        assert_eq!(events[0].tone, "warn", "a reused PID must stand out");
+        assert!(events[1].label.contains("cmd.exe (812)"));
+
+        // Importing the same log again replaces its rows, so neither the events
+        // nor the timeline double up.
+        replace_evtx_events(&mut conn, "FS-EVTX", "C:\\logs\\System.evtx", &rows).unwrap();
+        assert_eq!(merge_evtx_timeline(&conn, "FS-EVTX").unwrap(), 2);
+        assert_eq!(timeline(&conn, "FS-EVTX").unwrap().len(), 2);
     }
 
     #[test]

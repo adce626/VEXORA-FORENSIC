@@ -68,6 +68,8 @@ struct ReportData {
     procs: Vec<ProcRow>,
     net: Vec<NetRow>,
     timeline: Vec<TimelineRow>,
+    /// Event log records imported for this case, with their process link.
+    events: Vec<db::EvtxRow>,
     findings: Vec<FindingRow>,
     notes: Vec<NoteRow>,
     contradictions: Vec<db::ContradictionRow>,
@@ -87,6 +89,14 @@ struct ReportData {
     image_sha256_now: Option<String>,
     files: Vec<db::FileHashRow>,
     image_size_now: Option<u64>,
+}
+
+fn verdict_ar(verdict: &str) -> &'static str {
+    match verdict {
+        "matched" => "مرتبط بعملية",
+        "before-process" => "قبل إنشاء العملية (إعادة استخدام PID)",
+        _ => "بلا عملية مطابقة",
+    }
 }
 
 fn level_ar(level: &str) -> &'static str {
@@ -169,6 +179,7 @@ fn collect(
         procs: db::procs(conn, &req.case_id)?,
         net: db::net(conn, &req.case_id)?,
         timeline: db::timeline(conn, &req.case_id)?,
+        events: db::evtx_events(conn, &req.case_id, 500)?,
         assessment: db::assessment(conn, &req.case_id)?,
         audit: db::audit_rows(conn, &req.case_id)?,
         findings,
@@ -568,6 +579,33 @@ fn report_html(data: &ReportData) -> String {
             body.push_str("</ul>");
         }
         body.push_str("</section>");
+
+        if !data.events.is_empty() {
+            let rows: Vec<Vec<String>> = data
+                .events
+                .iter()
+                .take(80)
+                .map(|e| {
+                    vec![
+                        e.utc.clone(),
+                        e.provider.clone(),
+                        e.event_id.clone(),
+                        e.process.clone().unwrap_or_else(|| "—".into()),
+                        verdict_ar(&e.verdict).to_string(),
+                    ]
+                })
+                .collect();
+            body.push_str("<section><h2>سجل الأحداث (EVTX)</h2>");
+            body.push_str(&format!(
+                "<p class=\"muted\">{} حدثاً مستورداً؛ رُبط كل حدث بعملية من الصورة حين وُجدت.</p>",
+                data.events.len()
+            ));
+            body.push_str(&html_table(
+                &["الوقت (UTC)", "المزوّد", "المعرّف", "العملية", "الربط"],
+                rows,
+            ));
+            body.push_str("</section>");
+        }
     }
 
     if data.include_mitre {
@@ -1002,6 +1040,30 @@ fn docx_document(data: &ReportData) -> String {
         }
     }
 
+    if !data.events.is_empty() {
+        docx_heading(&mut paragraphs, "سجل الأحداث (EVTX)");
+        docx_line(
+            &mut paragraphs,
+            &format!(
+                "{} حدثاً من سجلات Windows، رُبط كل حدث بعملية من الصورة حين وُجدت.",
+                data.events.len()
+            ),
+        );
+        for event in data.events.iter().take(REPORT_LIST_LIMIT as usize) {
+            docx_mono(
+                &mut paragraphs,
+                &format!(
+                    "{} · {} #{} · {} · {}",
+                    event.utc,
+                    event.provider,
+                    event.event_id,
+                    event.process.clone().unwrap_or_else(|| "—".into()),
+                    verdict_ar(&event.verdict)
+                ),
+            );
+        }
+    }
+
     if data.include_files {
         docx_heading(&mut paragraphs, "الملفات المستخرجة والبصمات");
         if data.files.is_empty() {
@@ -1211,6 +1273,8 @@ pub fn export(
                 "template": data.template,
                 "case": &data.case,
                 "assessment": &data.assessment,
+                "timeline": &data.timeline,
+                "events": &data.events,
                 "findings": &data.findings,
                 "yara": {
                     "rulesPath": data.yara.first().map(|m| &m.rules_path),
@@ -1597,6 +1661,38 @@ mod export_tests {
             }],
         )
         .unwrap();
+        db::replace_evtx_events(
+            &mut conn,
+            &case.id,
+            "C:\\logs\\Security.evtx",
+            &[
+                db::EvtxRow {
+                    utc: "2026-12-02T09:58:00Z".into(),
+                    provider: "Microsoft-Windows-Security-Auditing".into(),
+                    event_id: "4688".into(),
+                    channel: "Security".into(),
+                    computer: "WS01".into(),
+                    pid: Some(812),
+                    process: Some("cmd.exe".into()),
+                    verdict: "matched".into(),
+                    source: "C:\\logs\\Security.evtx".into(),
+                },
+                db::EvtxRow {
+                    utc: "2026-12-02T09:00:00Z".into(),
+                    provider: "Service Control Manager".into(),
+                    event_id: "7036".into(),
+                    channel: "System".into(),
+                    computer: "WS01".into(),
+                    pid: Some(812),
+                    process: None,
+                    verdict: "before-process".into(),
+                    source: "C:\\logs\\Security.evtx".into(),
+                },
+            ],
+        )
+        .unwrap();
+        db::merge_evtx_timeline(&conn, &case.id).unwrap();
+
         db::insert_note(
             &conn,
             &case.id,
@@ -1664,6 +1760,15 @@ mod export_tests {
             "the technical template carries the audit trail"
         );
         assert!(
+            document.contains("سجل الأحداث (EVTX)"),
+            "imported events must reach the report, not only the screen"
+        );
+        assert!(document.contains("Microsoft-Windows-Security-Auditing"));
+        assert!(
+            document.contains("قبل إنشاء العملية"),
+            "a reused PID must be labelled, not shown as a match"
+        );
+        assert!(
             document.contains("محلل &lt;تجريبي&gt;"),
             "user text must be escaped exactly once"
         );
@@ -1711,6 +1816,11 @@ mod export_tests {
         assert_eq!(parsed["integrity"]["imageSizeNow"], 4096);
         assert_eq!(parsed["includes"]["yara"], false);
         assert_eq!(parsed["assessment"]["level"], "sus");
+        // Imported events reach the report and the timeline, not only the UI.
+        assert_eq!(parsed["events"].as_array().unwrap().len(), 2);
+        assert_eq!(parsed["events"][1]["verdict"], "before-process");
+        assert_eq!(parsed["timeline"].as_array().unwrap().len(), 2);
+        assert_eq!(parsed["timeline"][0]["kind"], "event");
         assert_eq!(result.sha256.len(), 64);
         assert_eq!(result.bytes, text.len() as u64);
     }
