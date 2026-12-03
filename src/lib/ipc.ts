@@ -418,6 +418,23 @@ export type YaraStored = {
 export const yaraMatches = (caseId: string, limit?: number) =>
   invoke<YaraStored>("yara_matches", { caseId, limit });
 
+/** One rule after folding every scanner that matched it into a single line. */
+export type MergedYaraRule = {
+  rule: string;
+  confidence: "high" | "medium" | "low";
+  plugins: string[];
+  matches: number;
+  processes: number;
+  offsets: number;
+  sampleTarget: string | null;
+  reason: string;
+};
+
+export type YaraMerged = { rules: MergedYaraRule[]; total: number; note: string };
+
+export const yaraMerged = (caseId: string, limit?: number) =>
+  invoke<YaraMerged>("yara_merged", { caseId, limit });
+
 /** Rows written, matches the case holds, and whether the export cap was hit. */
 export type YaraExport = { rows: number; total: number; truncated: boolean };
 
@@ -513,6 +530,19 @@ export type ScanInput = {
 };
 
 export const runScan = (input: ScanInput) => invoke<CaseDetail>("run_scan", { input });
+
+/** Average cost of a plugin on this machine, from the runs that finished. */
+export type PluginTiming = { plugin: string; secs: number; samples: number };
+
+export type ScanEstimate = {
+  totalSecs: number;
+  samples: number;
+  perPlugin: PluginTiming[];
+  unknown: string[];
+};
+
+export const scanEstimate = (plugins: string[]) =>
+  invoke<ScanEstimate>("scan_estimate", { plugins });
 export const stopScan = () => invoke<void>("stop_scan");
 
 export type ScanProgress = {

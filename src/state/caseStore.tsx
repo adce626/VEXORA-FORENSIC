@@ -31,6 +31,8 @@ type CaseStore = {
   acceptBrowserFile: (name: string, size: number) => void;
   startAnalysis: (plugins: string[]) => Promise<void>;
   stopScan: () => Promise<void>;
+  /** Re-runs only the plugins that failed in the open case. */
+  rerunFailed: () => Promise<void>;
   openCase: (id: string) => Promise<void>;
   refreshCases: () => Promise<void>;
   probeEngine: (configured?: string) => Promise<void>;
@@ -247,6 +249,33 @@ export function CaseProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const rerunFailed = useCallback(async () => {
+    if (!detail || !ipc.isDesktop()) return;
+    const failed = detail.runs.filter((run) => !run.ok).map((run) => run.plugin);
+    if (failed.length === 0) return;
+    setError(null);
+    setBusy("scan");
+    try {
+      const updated = await ipc.runScan({
+        caseId: detail.record.id,
+        plugins: failed,
+        volPath: settings.volPath,
+        symbolsPath: settings.symbolsPath,
+        offline: settings.offline,
+        parallelism: settings.parallelism,
+        timeoutSecs: settings.scanTimeoutMin * 60,
+      });
+      setDetail(updated);
+      await refreshCases();
+    } catch (e) {
+      setError(String(e));
+      await refreshCases();
+    } finally {
+      setScan(null);
+      setBusy(null);
+    }
+  }, [detail, settings, refreshCases]);
+
   /** Re-hashes the opened case image; runs beside navigation, never blocking it. */
   const verifyOpenedCase = useCallback(
     async (id: string) => {
@@ -307,6 +336,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
       acceptBrowserFile,
       startAnalysis,
       stopScan,
+      rerunFailed,
       openCase,
       refreshCases,
       probeEngine,
@@ -330,6 +360,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
       acceptBrowserFile,
       startAnalysis,
       stopScan,
+      rerunFailed,
       openCase,
       refreshCases,
       probeEngine,

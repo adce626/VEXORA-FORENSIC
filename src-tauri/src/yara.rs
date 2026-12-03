@@ -298,6 +298,41 @@ pub fn yara_matches(
     })
 }
 
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+
+pub struct YaraMerged {
+    pub rules: Vec<db::MergedYaraRule>,
+
+    pub total: i64,
+
+    pub note: String,
+}
+
+/// Folded matches for a case, graded by how many independent scanners agree.
+
+#[tauri::command]
+
+pub fn yara_merged(
+    state: State<'_, AppState>,
+
+    case_id: String,
+
+    limit: Option<i64>,
+) -> Result<YaraMerged, String> {
+    let conn = lock(&state)?;
+
+    db::get_case(&conn, &case_id)?.ok_or_else(|| format!("القضية غير موجودة: {case_id}"))?;
+
+    Ok(YaraMerged {
+        rules: db::merged_yara_rules(&conn, &case_id, limit.unwrap_or(200).min(2000))?,
+
+        total: db::yara_match_total(&conn, &case_id)?,
+
+        note: "الثقة من اتفاق المصادر لا من عدد الصفوف: مطابقة من إضافتين مستقلتين أقوى من ألف صف من ماسح واحد.".to_string(),
+    })
+}
+
 /// Runs a YARA scan with analyst-chosen rules against the case image.
 
 /// The raw JSON output is kept under `raw/`, and the run is written to the audit log.
@@ -525,6 +560,8 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
         let mut conn = lock(&state)?;
 
         db::replace_yara_matches(&mut conn, &record.id, plugin, &stored_rows)?;
+
+        let _ = db::rebuild_search(&conn, &record.id);
 
         db::insert_run(
             &conn,

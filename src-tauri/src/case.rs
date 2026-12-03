@@ -1483,6 +1483,12 @@ fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, Str
 
     let conn = lock(&state)?;
 
+    // The search index is derived from the rows just written; a failure here
+    // must not hide the finished scan, so it is recorded instead of returned.
+    if let Err(e) = db::rebuild_search(&conn, &record.id) {
+        let _ = db::audit(&conn, Some(&record.id), "search.index", &e);
+    }
+
     detail(&conn, &record.id).map_err(|e: String| {
         let _ = app.emit("fs://run-error", &e);
 
@@ -1496,6 +1502,66 @@ pub fn stop_scan(state: State<'_, AppState>) -> Result<(), String> {
     state.scan.cancel();
 
     Ok(())
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+
+pub struct ScanEstimate {
+    pub total_secs: f64,
+
+    /// How many finished runs the longest-measured plugin averages over.
+    pub samples: i64,
+
+    pub per_plugin: Vec<db::PluginTiming>,
+
+    /// Plugins with no finished run yet, so the caller knows the total is partial.
+    pub unknown: Vec<String>,
+}
+
+/// Estimated duration of a plugin list, averaged from this machine's own
+/// finished runs. A planning aid only: the UI says so beside the number.
+
+#[tauri::command]
+
+pub fn scan_estimate(
+    state: State<'_, AppState>,
+
+    plugins: Vec<String>,
+) -> Result<ScanEstimate, String> {
+    let conn = lock(&state)?;
+
+    let timings = db::plugin_timings(&conn)?;
+
+    let mut total = 0.0;
+
+    let mut per_plugin: Vec<db::PluginTiming> = Vec::new();
+
+    let mut unknown: Vec<String> = Vec::new();
+
+    for id in &plugins {
+        match timings.iter().find(|t| &t.plugin == id) {
+            Some(t) => {
+                total += t.secs;
+
+                per_plugin.push(t.clone());
+            }
+
+            None => unknown.push(id.clone()),
+        }
+    }
+
+    let samples = per_plugin.iter().map(|t| t.samples).max().unwrap_or(0);
+
+    Ok(ScanEstimate {
+        total_secs: total,
+
+        samples,
+
+        per_plugin,
+
+        unknown,
+    })
 }
 
 #[tauri::command]
@@ -1614,7 +1680,9 @@ pub struct SearchHit {
     pub pid: Option<i64>,
 }
 
-/// Cross-case search over case metadata, processes, network, notes and findings.
+/// Cross-case search: the FTS5 index answers ordinary words, while the old
+/// substring scan is kept as a fallback for input the tokenizer cannot match
+/// (a fragment in the middle of a hash, for example), so no query regresses.
 
 #[tauri::command]
 
@@ -1625,7 +1693,7 @@ pub fn global_search(
 
     limit: Option<usize>,
 ) -> Result<Vec<SearchHit>, String> {
-    let needle = query.trim().to_lowercase();
+    let needle = query.trim();
 
     if needle.is_empty() {
         return Ok(Vec::new());
@@ -1635,7 +1703,75 @@ pub fn global_search(
 
     let conn = lock(&state)?;
 
-    let cases = db::list_cases(&conn)?;
+    let lower = needle.to_lowercase();
+
+    let mut hits: Vec<SearchHit> = Vec::new();
+
+    // Case metadata is not part of the row index.
+    for case in db::list_cases(&conn)? {
+        if hits.len() >= cap {
+            break;
+        }
+
+        let meta_blob = format!(
+            "{} {} {} {}",
+            case.id,
+            case.image_name,
+            case.os_name.clone().unwrap_or_default(),
+            case.sha256
+        )
+        .to_lowercase();
+
+        if meta_blob.contains(&lower) {
+            hits.push(SearchHit {
+                kind: "case".into(),
+
+                case_id: case.id.clone(),
+
+                title: case.image_name.clone(),
+
+                detail: format!(
+                    "{} · {}",
+                    case.id,
+                    case.os_name.clone().unwrap_or_else(|| "—".into())
+                ),
+
+                pid: None,
+            });
+        }
+    }
+
+    for row in db::search_rows(&conn, needle, cap as i64)? {
+        if hits.len() >= cap {
+            break;
+        }
+
+        hits.push(SearchHit {
+            kind: row.kind,
+
+            case_id: row.case_id,
+
+            title: row.title,
+
+            detail: row.detail,
+
+            pid: row.pid,
+        });
+    }
+
+    if hits.is_empty() {
+        hits = global_search_like(&conn, &lower, cap)?;
+    }
+
+    Ok(hits)
+}
+
+fn global_search_like(
+    conn: &rusqlite::Connection,
+    needle: &str,
+    cap: usize,
+) -> Result<Vec<SearchHit>, String> {
+    let cases = db::list_cases(conn)?;
 
     let mut hits: Vec<SearchHit> = Vec::new();
 
@@ -1655,7 +1791,7 @@ pub fn global_search(
         )
         .to_lowercase();
 
-        if meta_blob.contains(&needle) {
+        if meta_blob.contains(needle) {
             hits.push(SearchHit {
                 kind: "case".into(),
 
@@ -1689,7 +1825,7 @@ pub fn global_search(
             )
             .to_lowercase();
 
-            if blob.contains(&needle) {
+            if blob.contains(needle) {
                 hits.push(SearchHit {
                     kind: "process".into(),
 
@@ -1727,7 +1863,7 @@ pub fn global_search(
             )
             .to_lowercase();
 
-            if blob.contains(&needle) {
+            if blob.contains(needle) {
                 hits.push(SearchHit {
                     kind: "network".into(),
 
@@ -1768,7 +1904,7 @@ pub fn global_search(
             )
             .to_lowercase();
 
-            if blob.contains(&needle) {
+            if blob.contains(needle) {
                 hits.push(SearchHit {
                     kind: "note".into(),
 
@@ -1801,7 +1937,7 @@ pub fn global_search(
             )
             .to_lowercase();
 
-            if blob.contains(&needle) {
+            if blob.contains(needle) {
                 hits.push(SearchHit {
                     kind: "finding".into(),
 
@@ -1833,7 +1969,7 @@ pub fn global_search(
             )
             .to_lowercase();
 
-            if blob.contains(&needle) {
+            if blob.contains(needle) {
                 hits.push(SearchHit {
                     kind: "yara".into(),
 
@@ -1866,7 +2002,7 @@ pub fn global_search(
 
             let blob = format!("{} {} {}", dumped.name, dumped.sha256, dumped.path).to_lowercase();
 
-            if blob.contains(&needle) {
+            if blob.contains(needle) {
                 hits.push(SearchHit {
                     kind: "file".into(),
 
@@ -2668,6 +2804,8 @@ pub fn delete_case(
         rusqlite::params![case_id],
     )
     .map_err(|e| format!("تعذر حذف القضية: {e}"))?;
+    // The index is derived; a deleted case must not stay searchable.
+    db::forget_search(&conn, &case_id)?;
     db::audit(
         &conn,
         None,
