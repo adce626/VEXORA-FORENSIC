@@ -121,6 +121,18 @@ fn verdict_ar(verdict: &str) -> &'static str {
     }
 }
 
+fn verdict_label(lang: &str, verdict: &str) -> &'static str {
+    if lang == "en" {
+        match verdict {
+            "matched" => "matched to a process",
+            "before-process" => "before process creation (PID reuse)",
+            _ => "no matching process",
+        }
+    } else {
+        verdict_ar(verdict)
+    }
+}
+
 fn level_ar(level: &str) -> &'static str {
     match level {
         "high" => "خطر عالٍ",
@@ -867,7 +879,11 @@ fn report_html(data: &ReportData) -> String {
             ]);
         }
         if data.report_lang == "en" { body.push_str("<section><h2>Heuristic rule findings</h2>"); } else { body.push_str("<section><h2>نتائج قواعد العمليات</h2>"); }
-        body.push_str(&html_table(&["PID", "القاعدة", "الدرجة", "الدليل"], rows));
+        if data.report_lang == "en" {
+            body.push_str(&html_table(&["PID", "Rule", "Score", "Evidence"], rows));
+        } else {
+            body.push_str(&html_table(&["PID", "القاعدة", "الدرجة", "الدليل"], rows));
+        }
         body.push_str("</section>");
     }
 
@@ -887,13 +903,23 @@ fn report_html(data: &ReportData) -> String {
             .count();
         let unmatched = data.events.len() - matched - reused;
         if data.report_lang == "en" { body.push_str("<section><h2>Event log (EVTX)</h2>"); } else { body.push_str("<section><h2>سجل الأحداث (EVTX)</h2>"); }
-        body.push_str(&format!(
-            "<p class=\"muted\">{} حدثاً مستورداً من سجلات Windows: {} مرتبط بعملية، {} إعادة استخدام PID (الحدث أقدم من إنشاء العملية)، {} بلا عملية مطابقة.</p>",
-            data.events.len(),
-            matched,
-            reused,
-            unmatched
-        ));
+        if data.report_lang == "en" {
+            body.push_str(&format!(
+                "<p class=\"muted\">{} events imported from Windows logs: {} matched to a process, {} PID reuse (event older than process creation), {} with no matching process.</p>",
+                data.events.len(),
+                matched,
+                reused,
+                unmatched
+            ));
+        } else {
+            body.push_str(&format!(
+                "<p class=\"muted\">{} حدثاً مستورداً من سجلات Windows: {} مرتبط بعملية، {} إعادة استخدام PID (الحدث أقدم من إنشاء العملية)، {} بلا عملية مطابقة.</p>",
+                data.events.len(),
+                matched,
+                reused,
+                unmatched
+            ));
+        }
         let mut rows: Vec<Vec<String>> = data
             .events
             .iter()
@@ -904,19 +930,26 @@ fn report_html(data: &ReportData) -> String {
                     e.provider.clone(),
                     e.event_id.clone(),
                     e.process.clone().unwrap_or_else(|| "—".into()),
-                    verdict_ar(&e.verdict).to_string(),
+                    verdict_label(&data.report_lang, &e.verdict).to_string(),
                 ]
             })
             .collect();
         body.push_str(&html_table(
-            &["الوقت (UTC)", "المزوّد", "المعرّف", "العملية", "الربط"],
+            if data.report_lang == "en" { &["Time (UTC)", "Provider", "ID", "Process", "Link"] } else { &["الوقت (UTC)", "المزوّد", "المعرّف", "العملية", "الربط"] },
             rows,
         ));
         if data.events.len() > 15 {
-            body.push_str(&format!(
-                "<p class=\"muted\">… {} حدثاً إضافياً في التقرير التقني (tech) والخط الزمني الموحّد.</p>",
-                data.events.len() - 15
-            ));
+            if data.report_lang == "en" {
+                body.push_str(&format!(
+                    "<p class=\"muted\">… {} more events in the technical report (tech) and the unified timeline.</p>",
+                    data.events.len() - 15
+                ));
+            } else {
+                body.push_str(&format!(
+                    "<p class=\"muted\">… {} حدثاً إضافياً في التقرير التقني (tech) والخط الزمني الموحّد.</p>",
+                    data.events.len() - 15
+                ));
+            }
         }
         body.push_str("</section>");
     }
