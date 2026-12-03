@@ -725,20 +725,39 @@ fn report_html(data: &ReportData) -> String {
         "<div><dt>SHA-256</dt><dd class=\"mono\">{}</dd></div>",
         esc(&case.sha256)
     ));
-    body.push_str(&format!(
-        "<div><dt>الحجم المحفوظ</dt><dd class=\"mono\">{} بايت</dd></div>",
-        case.image_size
-    ));
-    body.push_str(&format!(
-        "<div><dt>حالة الصورة الآن (الحجم)</dt><dd>{}</dd></div>",
+    if data.report_lang == "en" {
+        body.push_str(&format!(
+            "<div><dt>Stored size</dt><dd class=\"mono\">{} bytes</dd></div>",
+            case.image_size
+        ));
+    } else {
+        body.push_str(&format!(
+            "<div><dt>الحجم المحفوظ</dt><dd class=\"mono\">{} بايت</dd></div>",
+            case.image_size
+        ));
+    }
+    if data.report_lang == "en" {
+        body.push_str(&format!(
+            "<div><dt>Image status now (size)</dt><dd>{}</dd></div>",
         if size_changed {
             "تعذّر قراءة الحجم الحالي أو تغيّر — راجع الصورة قبل الاعتماد"
         } else {
             "الحجم الحالي مطابق للحجم المحفوظ — مقارنة حجم فقط، ولا تثبت سلامة البايتات"
         }
-    ));
-    body.push_str(&format!(
-        "<div><dt>بصمة الصورة الآن (SHA-256)</dt><dd>{}</dd></div>",
+        ));
+    } else {
+        body.push_str(&format!(
+            "<div><dt>حالة الصورة الآن (الحجم)</dt><dd>{}</dd></div>",
+        if size_changed {
+            "تعذّر قراءة الحجم الحالي أو تغيّر — راجع الصورة قبل الاعتماد"
+        } else {
+            "الحجم الحالي مطابق للحجم المحفوظ — مقارنة حجم فقط، ولا تثبت سلامة البايتات"
+        }
+        ));
+    }
+    if data.report_lang == "en" {
+        body.push_str(&format!(
+            "<div><dt>Image hash now (SHA-256)</dt><dd>{}</dd></div>",
         match &data.image_sha256_now {
             Some(digest) if digest.eq_ignore_ascii_case(&case.sha256) => if data.report_lang == "en" {
                 format!("<span class=\"mono\">{}</span> - Matches the stored hash (full verification)", esc(digest))
@@ -752,14 +771,39 @@ fn report_html(data: &ReportData) -> String {
             },
             None => if data.report_lang == "en" { "Full verification was not requested at export; the comparison above is by size only.".to_string() } else { "لم يُطلب تحقق كامل عند التصدير؛ المقارنة أعلاه بالحجم فقط.".to_string() },
         }
-    ));
+        ));
+    } else {
+        body.push_str(&format!(
+            "<div><dt>بصمة الصورة الآن (SHA-256)</dt><dd>{}</dd></div>",
+        match &data.image_sha256_now {
+            Some(digest) if digest.eq_ignore_ascii_case(&case.sha256) => if data.report_lang == "en" {
+                format!("<span class=\"mono\">{}</span> - Matches the stored hash (full verification)", esc(digest))
+            } else {
+                format!("<span class=\"mono\">{}</span> — مطابقة للبصمة المحفوظة (تحقق كامل)", esc(digest))
+            },
+            Some(digest) => if data.report_lang == "en" {
+                format!("<span class=\"mono\">{}</span> - Does not match the stored hash (full verification) - stop relying and review the image", esc(digest))
+            } else {
+                format!("<span class=\"mono\">{}</span> — غير مطابقة للبصمة المحفوظة (تحقق كامل) — أوقف الاعتماد وراجع الصورة", esc(digest))
+            },
+            None => if data.report_lang == "en" { "Full verification was not requested at export; the comparison above is by size only.".to_string() } else { "لم يُطلب تحقق كامل عند التصدير؛ المقارنة أعلاه بالحجم فقط.".to_string() },
+        }
+        ));
+    }
     body.push_str(
         if data.report_lang == "en" { "<div><dt>Handling</dt><dd>The image was read read-only; no changes were written to it.</dd></div>" } else { "<div><dt>التعامل</dt><dd>قُرئت الصورة للقراءة فقط؛ لم تُكتب أي تغييرات عليها.</dd></div>" },
     );
-    body.push_str(&format!(
-        "<div><dt>وقت التصدير</dt><dd class=\"mono\">{}</dd></div>",
+    if data.report_lang == "en" {
+        body.push_str(&format!(
+            "<div><dt>Export time</dt><dd class=\"mono\">{}</dd></div>",
         esc(&data.exported_utc)
-    ));
+        ));
+    } else {
+        body.push_str(&format!(
+            "<div><dt>وقت التصدير</dt><dd class=\"mono\">{}</dd></div>",
+        esc(&data.exported_utc)
+        ));
+    }
     body.push_str("</dl></section>");
 
     if is_custody(data) || data.include_tree {
