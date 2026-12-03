@@ -765,5 +765,7 @@ select.field {
   margin: 0;
 }
 
-/* Bidi isolation for mixed Arabic/English text inside the fixed RTL layout */
-.bidi, bdi { unicode-bidi: isolate; }
+/* Bidi isolation for mixed Arabic/English text inside the fixed RTL layout.
+   Any element explicitly marked dir="ltr" (hashes, paths, ids, IPs, monospace values)
+   is isolated so a crafted RTL override in the data cannot reorder surrounding Arabic. */
+.bidi, bdi, [dir="ltr"] { unicode-bidi: isolate; }
