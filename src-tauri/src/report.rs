@@ -89,6 +89,13 @@ struct ReportData {
     image_sha256_now: Option<String>,
     files: Vec<db::FileHashRow>,
     image_size_now: Option<u64>,
+    /// Head of the audit hash chain at the moment of this export.
+    chain_head: String,
+    chain_entries: i64,
+    chain_ok: bool,
+    seal_utc: Option<String>,
+    seal_hash: Option<String>,
+    seal_reopen_reason: Option<String>,
 }
 
 fn verdict_ar(verdict: &str) -> &'static str {
@@ -173,6 +180,11 @@ fn collect(
         .ok()
         .map(|m| m.len());
 
+    // The chain is read here, before this export joins it: the report names the
+    // head its own `report.export` entry will sit on top of.
+    let chain = db::verify_chain(conn)?;
+    let seal = db::open_seal(conn, &req.case_id)?;
+
     Ok(ReportData {
         info: db::info_rows(conn, &req.case_id)?,
         runs: db::runs(conn, &req.case_id)?,
@@ -199,8 +211,151 @@ fn collect(
         image_sha256_now,
         files,
         image_size_now,
+        chain_head: chain.head,
+        chain_entries: chain.entries,
+        chain_ok: chain.ok,
+        seal_utc: seal.as_ref().map(|s| s.sealed_utc.clone()),
+        seal_hash: seal.as_ref().map(|s| s.seal_hash.clone()),
+        seal_reopen_reason: seal.as_ref().and_then(|s| s.reopen_reason.clone()),
         case,
     })
+}
+
+/// The seal, in one line, for the cover and the method page. Saying "not
+/// sealed" with the reason is better than an empty field: the seal is created
+/// *after* an export, so a report exported before sealing can only cite the
+/// chain, and must say so.
+fn seal_line(data: &ReportData) -> String {
+    match &data.seal_hash {
+        Some(hash) => {
+            let mut line = format!(
+                "الختم {} · {}",
+                data.seal_utc.clone().unwrap_or_default(),
+                hash
+            );
+            if let Some(reason) = &data.seal_reopen_reason {
+                line.push_str(&format!(
+                    " · أُعيد فتح القضية بسبب: {reason} — الختم السابق يبقى مرجعاً"
+                ));
+            }
+            line
+        }
+        None => {
+            "لم تُختم القضية وقت هذا التصدير؛ يُنشأ الختم بعد التصدير ويُحفظ في seal.json داخل الحزمة."
+                .to_string()
+        }
+    }
+}
+
+fn cover_html(data: &ReportData) -> String {
+    format!(
+        r#"<section class="cover">
+  <div class="cover-grid">
+    <div><span>رقم القضية</span><b class="mono">{id}</b></div>
+    <div><span>الصورة</span><b>{image}</b></div>
+    <div><span>وقت التصدير (UTC)</span><b class="mono">{exported}</b></div>
+    <div><span>الإصدار</span><b>VEXORA {version} — FORENSIC INTELLIGENCE STUDIO</b></div>
+    <div class="wide"><span>بصمة الصورة SHA-256</span><b class="mono">{sha}</b></div>
+  </div>
+  <div class="cover-chain">
+    <span>رأس سلسلة التدقيق · {entries} رابطاً · {state}</span>
+    <b class="mono">{head}</b>
+    <span class="muted">{seal}</span>
+    <span class="muted">هذا الرأس يُعاد حسابه من الحزمة وحدها — انظر «كيف يُعاد الحساب» في آخر التقرير.</span>
+  </div>
+</section>"#,
+        id = esc(&data.case.id),
+        image = esc(&data.case.image_name),
+        exported = esc(&data.exported_utc),
+        version = env!("CARGO_PKG_VERSION"),
+        sha = esc(&data.case.sha256),
+        entries = data.chain_entries,
+        state = if data.chain_ok {
+            "سليمة"
+        } else {
+            "مكسورة"
+        },
+        head = esc(&data.chain_head),
+        seal = esc(&seal_line(data)),
+    )
+}
+
+/// The page a reader needs to check this report without trusting it. The two
+/// formulas are the exact ones in `db::audit_hash` and `seal::seal_hash`, and
+/// the same ones `vexora-verify` recomputes.
+fn how_html(data: &ReportData) -> String {
+    format!(
+        r#"<section><h2>كيف يُعاد الحساب (للطرف الثالث)</h2>
+<p>هذا التقرير لا يطلب الثقة: كل قيمة فيه تُعاد من ملفات الحزمة بأدوات عامة، بلا VEXORA. المدخلات الخام هي <span class="mono">audit.json</span> (صفوف السلسلة كاملة)، و<span class="mono">seal.json</span> (الختم ومكوناته)، و<span class="mono">manifest.json</span> (بصمة كل جزء).</p>
+<ol>
+<li><b>بصمات الأجزاء:</b> لكل مدخل في <span class="mono">manifest.json</span> احسب SHA-256 لبايتاته كما هي في الحزمة وقارنه بالبصمة المدرجة، ثم تأكد أنه لا ملف داخل الحزمة بلا بصمة في البيان.</li>
+<li><b>سلسلة التدقيق:</b> ابدأ من 64 صفراً، ولكل صف بالترتيب تحقق من <span class="mono">prevHash</span> ومن أن <span class="mono">hash</span> هو ناتج الصيغة أدناه، ثم قارن الرأس النهائي بـ <span class="mono">auditChain.head</span> في البيان وبعدد الروابط.</li>
+<li><b>الختم:</b> أعِد حساب بصمته من مكوناتها الأربعة وقارنها بـ <span class="mono">sealHash</span>، وتأكد أن <span class="mono">chainHead</span> فيه هو رأس السلسلة نفسه الذي حُسب في الخطوة السابقة.</li>
+<li><b>الصورة:</b> ليست داخل الحزمة؛ قارن <span class="mono">image.sha256</span> و<span class="mono">image.size</span> في البيان ببصمة الصورة الأصلية (مثلاً <span class="mono">Get-FileHash -Algorithm SHA256</span>).</li>
+</ol>
+<pre class="mono">رابط السلسلة:
+SHA-256(prev + "\n" + id + "\n" + utc + "\n" + case + "\n" + action + "\n" + detail)
+
+بصمة الختم:
+SHA-256(caseId + "\n" + sealedUtc + "\n" + chainHead + "\n" + reportsJson)</pre>
+<p>الأداة <span class="mono">vexora-verify.exe package.zip</span> تنفّذ الخطوات 1–3 وتطبع كل فحص في سطر: <b>exit 0</b> الحزمة سليمة · <b>1</b> لا تصمد · <b>2</b> تعذّرت القراءة. لا تتصل بالشبكة، ولا تفتح قاعدة بيانات، ولا تحتاج المحرك.</p>
+<p class="muted">ما لا يثبته الختم: هو <b>يربط ولا يوقّع</b> — لا يوجد مفتاح في المنتج. يثبت أن هذه الملفات كانت بهذا الترتيب في هذه اللحظة، لا هوية من أنشأها.</p>
+<p class="muted">قيم هذا التصدير: رأس السلسلة <span class="mono">{head}</span> · الروابط {entries} · {seal} · التصدير {exported}</p>
+</section>"#,
+        head = esc(&data.chain_head),
+        entries = data.chain_entries,
+        seal = esc(&seal_line(data)),
+        exported = esc(&data.exported_utc),
+    )
+}
+
+fn how_docx(out: &mut Vec<String>, data: &ReportData) {
+    docx_heading(out, "كيف يُعاد الحساب (للطرف الثالث)");
+    docx_line(
+        out,
+        "هذا التقرير لا يطلب الثقة: كل قيمة فيه تُعاد من ملفات الحزمة (audit.json وseal.json وmanifest.json) بأدوات عامة، بلا VEXORA.",
+    );
+    docx_line(
+        out,
+        "1) بصمات الأجزاء: احسب SHA-256 لكل مدخل في manifest.json وقارنه، وتأكد أنه لا ملف داخل الحزمة بلا بصمة.",
+    );
+    docx_line(
+        out,
+        "2) سلسلة التدقيق: ابدأ من 64 صفراً، وتحقق من prevHash ومن صيغة hash لكل صف، ثم طابق auditChain.head وعدد الروابط في البيان.",
+    );
+    docx_line(
+        out,
+        "3) الختم: أعِد حساب بصمته من مكوناتها الأربعة وقارنها بـ sealHash، وتأكد أن chainHead هو رأس السلسلة نفسه.",
+    );
+    docx_line(
+        out,
+        "4) الصورة: ليست في الحزمة؛ قارن image.sha256 وimage.size في البيان بالصورة الأصلية.",
+    );
+    docx_mono(
+        out,
+        "chain: SHA-256(prev \\n id \\n utc \\n case \\n action \\n detail)",
+    );
+    docx_mono(
+        out,
+        "seal:  SHA-256(caseId \\n sealedUtc \\n chainHead \\n reportsJson)",
+    );
+    docx_line(
+        out,
+        "الأداة: vexora-verify.exe package.zip — exit 0 سليمة · 1 لا تصمد · 2 تعذّرت القراءة.",
+    );
+    docx_line(
+        out,
+        "الختم يربط ولا يوقّع: يثبت أن هذه الملفات بهذا الترتيب في هذه اللحظة، لا هوية من أنشأها.",
+    );
+    docx_mono(out, &format!("chainHead: {}", data.chain_head));
+    docx_mono(
+        out,
+        &format!(
+            "chainEntries: {} · exported_utc: {}",
+            data.chain_entries, data.exported_utc
+        ),
+    );
+    docx_line(out, &seal_line(data));
 }
 
 fn esc(text: &str) -> String {
@@ -759,6 +914,10 @@ fn report_html(data: &ReportData) -> String {
         body.push_str("</section>");
     }
 
+    // The method page is part of every template: a reader who cannot check the
+    // report cannot rely on it, whatever its purpose.
+    body.push_str(&how_html(data));
+
     let badge_color = match data.assessment.as_ref().map(|a| a.level.as_str()) {
         Some("high") => "#9C1530",
         Some("sus") => "#8A5A08",
@@ -792,6 +951,16 @@ fn report_html(data: &ReportData) -> String {
   ul {{ margin: 0; padding-inline-start: 18px; }}
   .evidence {{ font-family: "Consolas", monospace; direction: ltr; font-size: 10.5px; color: #33405F; }}
   footer {{ margin-top: 18px; border-top: 1px solid #C5CDE3; padding-top: 6px; font-size: 11px; color: #4A5578; }}
+  .cover {{ border: 1.5px solid #121A33; border-radius: 8px; padding: 10px 12px; margin: 0 0 16px; background: #F7F9FE; }}
+  .cover-grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; }}
+  .cover-grid div {{ display: flex; flex-direction: column; }}
+  .cover-grid .wide {{ grid-column: 1 / -1; }}
+  .cover-grid span {{ font-size: 10.5px; color: #4A5578; }}
+  .cover-grid b {{ font-size: 11.5px; overflow-wrap: anywhere; }}
+  .cover-chain {{ margin-top: 9px; border-top: 1px dashed #C5CDE3; padding-top: 7px; display: flex; flex-direction: column; gap: 3px; }}
+  .cover-chain > span:first-child {{ font-weight: 700; }}
+  .cover-chain b {{ font-size: 11px; overflow-wrap: anywhere; }}
+  pre.mono {{ background: #F2F5FC; border: 1px solid #D5DCEB; border-radius: 6px; padding: 7px 9px; font-size: 10.5px; white-space: pre-wrap; }}
 </style></head>
 <body>
 <header>
@@ -801,6 +970,7 @@ fn report_html(data: &ReportData) -> String {
   </div>
   <span class="badge">{score_label}</span>
 </header>
+{cover}
 {body}
 <footer>VEXORA {version} · FORENSIC INTELLIGENCE STUDIO · سجل تدقيق UTC · الوقت: {exported} · SHA-256 للصورة: {sha}</footer>
 </body></html>"#,
@@ -814,6 +984,7 @@ fn report_html(data: &ReportData) -> String {
             level
         )),
         body = body,
+        cover = cover_html(data),
         exported = esc(&data.exported_utc),
         sha = esc(&case.sha256),
         version = env!("CARGO_PKG_VERSION"),
@@ -886,6 +1057,38 @@ fn docx_document(data: &ReportData) -> String {
             case.os_name.clone().unwrap_or_else(|| "—".into()),
             case.vol_version.clone().unwrap_or_else(|| "—".into())
         ),
+    );
+
+    // The cover carries the chain head: it is the one value a reader can check
+    // against the package without opening this report in any application.
+    docx_heading(&mut paragraphs, "الغلاف");
+    docx_line(
+        &mut paragraphs,
+        &format!("رقم القضية: {} · الصورة: {}", case.id, case.image_name),
+    );
+    docx_mono(&mut paragraphs, &format!("image_sha256: {}", case.sha256));
+    docx_mono(
+        &mut paragraphs,
+        &format!("exported_utc: {}", data.exported_utc),
+    );
+    docx_heading(&mut paragraphs, "رأس سلسلة التدقيق");
+    docx_mono(
+        &mut paragraphs,
+        &format!(
+            "{} · {} رابطاً · {}",
+            data.chain_head,
+            data.chain_entries,
+            if data.chain_ok {
+                "سليمة"
+            } else {
+                "مكسورة"
+            }
+        ),
+    );
+    docx_line(&mut paragraphs, &seal_line(data));
+    docx_line(
+        &mut paragraphs,
+        "هذا الرأس يُعاد حسابه من audit.json داخل الحزمة؛ انظر «كيف يُعاد الحساب» في آخر التقرير.",
     );
 
     docx_heading(&mut paragraphs, "سلامة الدليل");
@@ -1096,6 +1299,8 @@ fn docx_document(data: &ReportData) -> String {
             );
         }
     }
+
+    how_docx(&mut paragraphs, data);
 
     docx_heading(&mut paragraphs, "بيانات التصدير");
     docx_mono(
@@ -1318,6 +1523,17 @@ pub fn export(
                     "ioc": data.include_ioc,
                     "yara": data.include_yara,
                     "files": data.include_files,
+                },
+                // The machine-readable twin of the method page: a consumer can
+                // re-check the chain and the seal from these values alone.
+                "forensic": {
+                    "chainOk": data.chain_ok,
+                    "chainEntries": data.chain_entries,
+                    "chainHead": data.chain_head,
+                    "sealedUtc": data.seal_utc,
+                    "sealHash": data.seal_hash,
+                    "reopenReason": data.seal_reopen_reason,
+                    "verifier": "vexora-verify",
                 },
             });
             let text = serde_json::to_string_pretty(&payload)
@@ -1821,8 +2037,54 @@ mod export_tests {
         assert_eq!(parsed["events"][1]["verdict"], "before-process");
         assert_eq!(parsed["timeline"].as_array().unwrap().len(), 2);
         assert_eq!(parsed["timeline"][0]["kind"], "event");
+        assert_eq!(
+            parsed["forensic"]["chainHead"].as_str().unwrap().len(),
+            64,
+            "the JSON report must carry the chain head it was exported on"
+        );
+        assert!(parsed["forensic"]["chainEntries"].is_number());
         assert_eq!(result.sha256.len(), 64);
         assert_eq!(result.bytes, text.len() as u64);
+    }
+
+    #[test]
+    fn every_report_carries_the_chain_head_and_the_method_page() {
+        let (mut conn, _dir) = fixture("chain");
+        let data = collect(&conn, &request("docx", "tech"), &mut |_, _| {}).unwrap();
+        assert_eq!(data.chain_head.len(), 64, "a chain head is a SHA-256");
+        assert!(data.chain_ok, "a fresh case has an intact chain");
+
+        let document = docx_document(&data);
+        assert!(
+            document.contains("رأس سلسلة التدقيق"),
+            "the cover must name the chain head"
+        );
+        assert!(
+            document.contains(&data.chain_head),
+            "the cover must print the head itself, not only a label"
+        );
+        assert!(document.contains("كيف يُعاد الحساب"));
+        assert!(document.contains("vexora-verify"));
+        assert!(
+            document.contains("SHA-256(prev"),
+            "the method page must print the chain formula"
+        );
+        assert!(document.contains("يربط ولا يوقّع"));
+
+        let html = report_html(&data);
+        assert!(html.contains("class=\"cover\""));
+        assert!(html.contains(&data.chain_head));
+        assert!(html.contains("كيف يُعاد الحساب"));
+        assert!(html.contains("SHA-256(caseId"));
+
+        // The executive template gets the method page as well: it is the page a
+        // reader outside the lab needs, more than the technical one does.
+        let mut exec = request("docx", "exec");
+        exec.include_tree = false;
+        let exec_data = collect(&conn, &exec, &mut |_, _| {}).unwrap();
+        let exec_doc = docx_document(&exec_data);
+        assert!(exec_doc.contains("كيف يُعاد الحساب"));
+        assert!(exec_doc.contains(&exec_data.chain_head));
     }
 
     #[test]

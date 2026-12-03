@@ -13,8 +13,8 @@ byte for byte, an audit trail chained by hash, and reports a third party can che
 application.
 
 [![CI](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml/badge.svg)](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml)
-![version](https://img.shields.io/badge/version-2.0.9-6f2a8f)
-![tests](https://img.shields.io/badge/tests-64%20passing-3EF0C0)
+![version](https://img.shields.io/badge/version-2.0.10-6f2a8f)
+![tests](https://img.shields.io/badge/tests-65%20passing-3EF0C0)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0a7ea4)
 ![engine](https://img.shields.io/badge/engine-Volatility%203.2.28.2-111111)
 ![offline](https://img.shields.io/badge/network-offline%20by%20default-1a2443)
@@ -118,6 +118,7 @@ VEXORA keeps the four things an examiner actually has to defend:
 - Three templates: executive, technical, chain of custody
 - DOCX and PDF generated locally (headless Edge for print quality), plus machine-readable JSON
 - Audit trail chained by SHA-256, a seal that freezes an exported case, and a package that carries the chain, the seal and the reports
+- Every report opens with a cover naming the chain head, and closes with a **“how to recompute”** page for a third party: the two exact hash formulas, the verifier command, its exit codes and what the seal does *not* prove
 - An independent verifier (`vexora-verify`) recomputes all of it — no database, no engine, no network
 
 </td></tr>
@@ -196,7 +197,7 @@ hand-written string, not to correct it.
 
 | Path | Real result |
 |---|---|
-| Build & tests | **64** tests (60 library · 3 engine · 1 package), zero warnings |
+| Build & tests | **65** tests (61 library · 3 engine · 1 package), zero warnings |
 | Basic scan | info / netscan / pstree / cmdline all succeeded on the image |
 | YARA (kernel) | 1,311 matches in ~12–104 s |
 | YARA (VAD per process) | 15,694 matches in 6 m 12 s |
@@ -253,7 +254,7 @@ is the default, not an option.**
 
 ```bash
 npm run build                                    # tsc --noEmit + vite build
-cd src-tauri && cargo test --locked              # 60 library + 3 engine + 1 package test
+cd src-tauri && cargo test --locked              # 61 library + 3 engine + 1 package test
 cargo test --manifest-path ../verify/Cargo.toml  # the independent verifier, 5 tests
 npm run verify:build                             # builds verify/target/release/vexora-verify.exe
 ```
