@@ -18,6 +18,7 @@ pub struct CaseRecord {
     pub status: String,
     pub vol_version: Option<String>,
     pub os_name: Option<String>,
+    pub os_family: Option<String>,
     /// Set when the case is sealed; every mutating command refuses to run
     /// while it is present.
     pub sealed_utc: Option<String>,
@@ -425,7 +426,7 @@ CREATE INDEX IF NOT EXISTS idx_filehash_sha ON file_hashes(case_id, sha256);
 
 /// Schema version stored in `PRAGMA user_version`. Add a step to [`migrate`]
 /// and raise this together, never on its own.
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 /// The chain starts from a fixed, all-zero link so the first row is verifiable
 /// without a special case in the walker.
@@ -569,6 +570,19 @@ fn migrate(conn: &mut Connection) -> Result<(), String> {
                         .map_err(|e| format!("تعذر إضافة عمود public_key: {e}"))?;
                 }
             }
+            6 => {
+                let exists: bool = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM pragma_table_info('cases') WHERE name = 'os_family'",
+                        [],
+                        |row| row.get::<_, i64>(0).map(|n| n > 0),
+                    )
+                    .unwrap_or(false);
+                if !exists {
+                    tx.execute_batch("ALTER TABLE cases ADD COLUMN os_family TEXT;")
+                        .map_err(|e| format!("تعذر إضافة عمود os_family: {e}"))?;
+                }
+            }
             other => return Err(format!("ترحيل غير معروف: {other}")),
         }
         tx.pragma_update(None, "user_version", step)
@@ -654,8 +668,8 @@ pub fn open(path: &Path) -> Result<Connection, String> {
 
 pub fn insert_case(conn: &Connection, rec: &CaseRecord) -> Result<(), String> {
     conn.execute(
-        "INSERT INTO cases (id, image_path, image_name, image_size, sha256, created_utc, analyst, case_dir, status, vol_version, os_name)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        "INSERT INTO cases (id, image_path, image_name, image_size, sha256, created_utc, analyst, case_dir, status, vol_version, os_name, os_family)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             rec.id,
             rec.image_path,
@@ -668,6 +682,7 @@ pub fn insert_case(conn: &Connection, rec: &CaseRecord) -> Result<(), String> {
             rec.status,
             rec.vol_version,
             rec.os_name,
+            rec.os_family,
         ],
     )
     .map_err(|e| format!("تعذر حفظ القضية: {e}"))?;
@@ -687,11 +702,12 @@ fn row_to_case(row: &rusqlite::Row<'_>) -> rusqlite::Result<CaseRecord> {
         status: row.get(8)?,
         vol_version: row.get(9)?,
         os_name: row.get(10)?,
-        sealed_utc: row.get(11)?,
+        os_family: row.get(11)?,
+        sealed_utc: row.get(12)?,
     })
 }
 
-const CASE_COLS: &str = "id, image_path, image_name, image_size, sha256, created_utc, analyst, case_dir, status, vol_version, os_name, sealed_utc";
+const CASE_COLS: &str = "id, image_path, image_name, image_size, sha256, created_utc, analyst, case_dir, status, vol_version, os_name, os_family, sealed_utc";
 
 pub fn get_case(conn: &Connection, id: &str) -> Result<Option<CaseRecord>, String> {
     conn.query_row(
@@ -747,6 +763,15 @@ pub fn set_case_status(
         params![id, status, vol_version, os_name],
     )
     .map_err(|e| format!("تعذر تحديث حالة القضية: {e}"))?;
+    Ok(())
+}
+
+pub fn set_case_os_family(conn: &Connection, id: &str, family: &str) -> Result<(), String> {
+    conn.execute(
+        "UPDATE cases SET os_family = COALESCE(?2, os_family) WHERE id = ?1",
+        params![id, family],
+    )
+    .map_err(|e| format!("تعذر تحديث نظام التشغيل: {e}"))?;
     Ok(())
 }
 
@@ -2239,6 +2264,7 @@ mod tests {
             status: "created".into(),
             vol_version: None,
             os_name: None,
+            os_family: None,
             sealed_utc: None,
         }
     }
@@ -2465,7 +2491,7 @@ mod tests {
                 "CREATE TABLE cases (id TEXT PRIMARY KEY, image_path TEXT NOT NULL, image_name TEXT NOT NULL,
                    image_size INTEGER NOT NULL, sha256 TEXT NOT NULL, created_utc TEXT NOT NULL,
                    analyst TEXT NOT NULL DEFAULT '', case_dir TEXT NOT NULL, status TEXT NOT NULL,
-                   vol_version TEXT, os_name TEXT);
+                   vol_version TEXT, os_name TEXT, os_family TEXT);
                  CREATE TABLE procs (case_id TEXT NOT NULL, seq INTEGER NOT NULL, pid INTEGER NOT NULL,
                    ppid INTEGER NOT NULL, name TEXT NOT NULL, path TEXT, cmd TEXT, created_utc TEXT,
                    exited_utc TEXT, depth INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (case_id, seq));",

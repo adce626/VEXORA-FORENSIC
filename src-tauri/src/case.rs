@@ -677,6 +677,7 @@ fn create_case_blocking(app: AppHandle, input: CreateCaseInput) -> Result<CaseRe
         vol_version: input.vol_version.clone(),
 
         os_name: None,
+        os_family: None,
 
         sealed_utc: None,
     };
@@ -3063,7 +3064,7 @@ fn detect_os_blocking(app: AppHandle, input: DetectOsInput) -> Result<OsDetectio
     if let Some(cid) = input.case_id.as_deref() {
         if let Some(state) = app.try_state::<AppState>() {
             if let Ok(conn) = lock(&state) {
-                let _ = db::set_case_status(&conn, cid, "created", None, Some(family));
+                let _ = db::set_case_os_family(&conn, cid, family);
             }
         }
     }

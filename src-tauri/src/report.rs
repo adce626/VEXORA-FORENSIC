@@ -2590,6 +2590,7 @@ mod export_tests {
             status: "scanned".into(),
             vol_version: Some("2.28.2".into()),
             os_name: Some("Windows 11".into()),
+            os_family: Some("windows".into()),
             sealed_utc: None,
         };
         db::insert_case(&conn, &case).unwrap();
