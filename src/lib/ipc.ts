@@ -598,6 +598,7 @@ export type RunInput = {
 export const runInfo = (input: RunInput) => invoke<CaseDetail>("run_info", { input });
 
 export type DetectOsInput = {
+  caseId?: string | null;
   volPath: string;
   imagePath: string;
   offline: boolean;
