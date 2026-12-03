@@ -557,13 +557,13 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
           },
           {
             label: t(lang, "network-connections"),
-            value: ran(["windows.netscan.NetScan", "windows.netstat.NetStat", "linux.netscan.NetScan", "mac.netstat.NetStat"]) ? data?.net.length : undefined,
+            value: ran(["windows.netscan.NetScan", "windows.netstat.NetStat", "linux.sockstat.Sockstat", "mac.netstat.Netstat"]) ? data?.net.length : undefined,
             tone: "var(--blue)",
             note: undefined,
           },
           {
             label: t(lang, "suspicious-memory-regions"),
-            value: memHits || (ran(["windows.malware.malfind.Malfind", "windows.malfind.Malfind", "linux.malfind.Malfind", "mac.malfind.Malfind"]) ? 0 : undefined),
+            value: memHits || (ran(["windows.malware.malfind.Malfind", "windows.malfind.Malfind", "linux.malware.malfind.Malfind", "mac.malfind.Malfind"]) ? 0 : undefined),
             tone: "var(--amber)",
             note: t(lang, "malfind-needs-validation"),
           },

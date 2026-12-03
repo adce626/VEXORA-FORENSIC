@@ -116,8 +116,12 @@ fn writable_path(path: &str) -> bool {
 }
 
 fn build_questions(conn: &Connection, case_id: &str) -> Result<Vec<Question>, String> {
-    let case = db::get_case(conn, case_id)?.ok_or_else(|| format!("القضية غير موجودة: {case_id}"))?;
-    let os_family = case.os_family.clone().unwrap_or_else(|| "windows".to_string());
+    let case =
+        db::get_case(conn, case_id)?.ok_or_else(|| format!("القضية غير موجودة: {case_id}"))?;
+    let os_family = case
+        .os_family
+        .clone()
+        .unwrap_or_else(|| "windows".to_string());
     let procs = db::procs(conn, case_id)?;
     let net = db::net(conn, case_id)?;
     let mem = db::mem(conn, case_id)?;
@@ -410,22 +414,43 @@ fn build_questions(conn: &Connection, case_id: &str) -> Result<Vec<Question>, St
     // OS-aware: drop Windows-only questions for non-Windows cases and add a
     // generic process-count question that works for every OS.
     if os_family != "windows" {
-        let windows_only = ["injected-code", "hidden-processes", "unlinked-modules", "external-connections", "writable-paths"];
+        let windows_only = [
+            "injected-code",
+            "hidden-processes",
+            "unlinked-modules",
+            "external-connections",
+            "writable-paths",
+        ];
         out.retain(|q| !windows_only.contains(&q.id.as_str()));
         let proc_count = procs.len();
-        out.insert(0, Question {
-            id: "process-count".into(),
-            prompt: "كم عدد العمليات المكتشفة في الصورة؟".into(),
-            status: if proc_count == 0 { "unknown".into() } else { "clear".into() },
-            answer: if proc_count == 0 {
-                "لم تُشغَّل أي إضافة لسرد العمليات (pslist) بعد.".to_string()
-            } else {
-                format!("{} عملية مكتشفة في الصورة ({}).", proc_count, os_family)
+        out.insert(
+            0,
+            Question {
+                id: "process-count".into(),
+                prompt: "كم عدد العمليات المكتشفة في الصورة؟".into(),
+                status: if proc_count == 0 {
+                    "unknown".into()
+                } else {
+                    "clear".into()
+                },
+                answer: if proc_count == 0 {
+                    "لم تُشغَّل أي إضافة لسرد العمليات (pslist) بعد.".to_string()
+                } else {
+                    format!("{} عملية مكتشفة في الصورة ({}).", proc_count, os_family)
+                },
+                evidence: procs
+                    .iter()
+                    .take(6)
+                    .map(|p| format!("PID {} · {}", p.pid, p.name))
+                    .collect(),
+                pids: procs.iter().map(|p| p.pid).collect(),
+                needs: if os_family == "linux" {
+                    "linux.pslist.PsList".into()
+                } else {
+                    "mac.pslist.PsList".into()
+                },
             },
-            evidence: procs.iter().take(6).map(|p| format!("PID {} · {}", p.pid, p.name)).collect(),
-            pids: procs.iter().map(|p| p.pid).collect(),
-            needs: if os_family == "linux" { "linux.pslist.PsList".into() } else { "mac.pslist.PsList".into() },
-        });
+        );
     }
 
     Ok(out)

@@ -56,6 +56,8 @@ export const messages: Record<string, Entry> = {
   "plugin-windows-cmdline-cmdline": { ar: "سطر أوامر كل عملية", en: "Per-process command line" },
   "plugin-windows-handles-handles": { ar: "المقابض المفتوحة لكل عملية", en: "Open handles per process" },
   "plugin-windows-malware-malfind-malfind": { ar: "مناطق ذاكرة قد تحتوي شيفرة محقونة", en: "Memory ranges with injected code" },
+  "plugin-linux-malware-malfind-malfind": { ar: "مناطق ذاكرة قد تحتوي شيفرة محقونة (Linux)", en: "Memory ranges with injected code (Linux)" },
+  "plugin-mac-malfind-malfind": { ar: "مناطق ذاكرة قد تحتوي شيفرة محقونة (macOS)", en: "Memory ranges with injected code (macOS)" },
   "plugin-windows-malware-psxview-psxview": { ar: "مقارنة طرق سرد العمليات لكشف المخفي", en: "Compare process listings for hidden tasks" },
   "plugin-windows-malware-ldrmodules-ldrmodules": { ar: "فحص قوائم الوحدات المحمّلة", en: "Inspect loaded module lists" },
   "plugin-windows-netscan-netscan": { ar: "البحث عن كائنات الشبكة", en: "Scan for network objects" },
