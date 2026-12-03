@@ -47,7 +47,15 @@
           "certutil.exe",
           "bitsadmin.exe"
         ],
-        "needles": ["http://", "https://", "\\\\", "\\temp\\", "\\appdata\\", "\\downloads\\", "ftp://"]
+        "needles": [
+          "http://",
+          "https://",
+          "\\\\",
+          "\\temp\\",
+          "\\appdata\\",
+          "\\downloads\\",
+          "ftp://"
+        ]
       },
       "evidence": "{name} (PID {pid}) was started with \"{needle}\" in its command line",
       "attack": {
@@ -109,7 +117,14 @@
       "tone": "review",
       "weight": 0,
       "params": {
-        "roots": ["\\users\\", "\\temp\\", "\\programdata\\", "\\downloads\\", "\\appdata\\", "\\recycle"]
+        "roots": [
+          "\\users\\",
+          "\\temp\\",
+          "\\programdata\\",
+          "\\downloads\\",
+          "\\appdata\\",
+          "\\recycle"
+        ]
       },
       "evidence": "{name} (PID {pid}) executes from {path}",
       "note": "Updaters (OneDrive, Defender) legitimately live here, so this is context for the analyst and never raises the score on its own."
@@ -174,9 +189,61 @@
       "tone": "review",
       "weight": 0,
       "params": {
-        "needles": ["\\temp\\", "\\downloads\\", "\\appdata\\local\\temp"]
+        "needles": [
+          "\\temp\\",
+          "\\downloads\\",
+          "\\appdata\\local\\temp"
+        ]
       },
       "evidence": "cmdline of {name} (PID {pid}) references \"{needle}\""
+    },
+    {
+      "id": "PS-009",
+      "kind": "cmd_contains",
+      "title": "Reverse shell or download cradle in a command line (Unix)",
+      "tone": "danger",
+      "weight": 35,
+      "params": {
+        "needles": [
+          "/dev/tcp/",
+          "bash -i",
+          "sh -i >&",
+          "nc -e",
+          "ncat -e",
+          "socat exec",
+          "curl | sh",
+          "wget | sh",
+          "python -c \"import socket",
+          "perl -e \"use Socket"
+        ]
+      },
+      "evidence": "cmdline of {name} (PID {pid}) contains \"{needle}\"",
+      "attack": {
+        "id": "T1059.004",
+        "name": "Command and Scripting Interpreter: Unix Shell",
+        "tactic": "Execution"
+      }
+    },
+    {
+      "id": "PS-010",
+      "kind": "user_writable_path",
+      "title": "Executable running from a temporary directory (Linux)",
+      "tone": "review",
+      "weight": 0,
+      "os": "linux",
+      "params": {
+        "roots": [
+          "/tmp/",
+          "/dev/shm/",
+          "/var/tmp/"
+        ]
+      },
+      "evidence": "{name} (PID {pid}) runs from {path}",
+      "attack": {
+        "id": "T1036",
+        "name": "Masquerading",
+        "tactic": "Defense Evasion"
+      }
     }
   ],
   "networkRules": [
@@ -196,7 +263,18 @@
       "tone": "danger",
       "weight": 35,
       "params": {
-        "ports": [4444, 4445, 1337, 31337, 6667, 6697, 5555, 9001, 8888, 1080]
+        "ports": [
+          4444,
+          4445,
+          1337,
+          31337,
+          6667,
+          6697,
+          5555,
+          9001,
+          8888,
+          1080
+        ]
       },
       "evidence": "{owner} (PID {pid}) connects to {foreign}:{port} over {proto}",
       "attack": {

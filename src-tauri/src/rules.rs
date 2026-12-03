@@ -40,6 +40,8 @@ pub struct Rule {
     pub id: String,
     pub kind: String,
     #[serde(default)]
+    pub os: Option<String>,
+    #[serde(default)]
     pub title: String,
     #[serde(default = "enabled_default")]
     pub enabled: bool,
@@ -208,7 +210,13 @@ fn finding(kind: &str, pid: i64, rule: &Rule, state: &str, evidence: String) -> 
     }
 }
 
-pub fn evaluate(rules: &Rules, procs: &[ProcRow], net: &[NetRow], mem: &[MemRow]) -> Evaluation {
+pub fn evaluate(
+    rules: &Rules,
+    procs: &[ProcRow],
+    net: &[NetRow],
+    mem: &[MemRow],
+    os_family: Option<&str>,
+) -> Evaluation {
     let file = &rules.file;
     let by_pid: HashMap<i64, &ProcRow> = procs.iter().map(|p| (p.pid, p)).collect();
     let mut findings: Vec<FindingRow> = Vec::new();
@@ -223,7 +231,11 @@ pub fn evaluate(rules: &Rules, procs: &[ProcRow], net: &[NetRow], mem: &[MemRow]
         let parent_name = parent.map(|p| p.name.clone()).unwrap_or_default();
         let file_part = base_name(&path);
 
-        for rule in file.process_rules.iter().filter(|r| r.enabled) {
+        for rule in file.process_rules.iter().filter(|r| r.enabled).filter(|r| {
+            r.os.as_deref().map_or(true, |o| {
+                os_family.map_or(false, |f| f.eq_ignore_ascii_case(o))
+            })
+        }) {
             let params = &rule.params;
             let matched: Option<Vec<(&str, String)>> = match rule.kind.as_str() {
                 "cmd_contains" => first_hit(&params.needles, &cmd).map(|needle| {
@@ -345,7 +357,11 @@ pub fn evaluate(rules: &Rules, procs: &[ProcRow], net: &[NetRow], mem: &[MemRow]
 
     for conn in net {
         let foreign_port = conn.foreign_port;
-        for rule in file.network_rules.iter().filter(|r| r.enabled) {
+        for rule in file.network_rules.iter().filter(|r| r.enabled).filter(|r| {
+            r.os.as_deref().map_or(true, |o| {
+                os_family.map_or(false, |f| f.eq_ignore_ascii_case(o))
+            })
+        }) {
             let params = &rule.params;
             let values: Option<Vec<(&str, String)>> = match rule.kind.as_str() {
                 "public_remote" => {
@@ -430,7 +446,11 @@ pub fn evaluate(rules: &Rules, procs: &[ProcRow], net: &[NetRow], mem: &[MemRow]
 
     for region in mem {
         let protection = region.protection.to_ascii_uppercase();
-        for rule in file.memory_rules.iter().filter(|r| r.enabled) {
+        for rule in file.memory_rules.iter().filter(|r| r.enabled).filter(|r| {
+            r.os.as_deref().map_or(true, |o| {
+                os_family.map_or(false, |f| f.eq_ignore_ascii_case(o))
+            })
+        }) {
             let values: Option<Vec<(&str, String)>> = match rule.kind.as_str() {
                 "injected_region" => (protection.contains("EXECUTE")
                     && (protection.contains("WRITE") || protection.contains("WRITECOPY")))
@@ -524,7 +544,7 @@ mod tests {
             Some("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"),
             Some("powershell.exe -nop -w hidden -enc SQBFAFgA"),
         )];
-        let ev = evaluate(&rules(), &procs, &[], &[]);
+        let ev = evaluate(&rules(), &procs, &[], &[], None);
         assert_eq!(ev.level, "sus");
         assert!(ev.score >= 30);
         assert!(ev.findings.iter().any(|f| f.rule_id == "PS-001"));
@@ -534,7 +554,7 @@ mod tests {
     #[test]
     fn missing_evidence_means_no_finding_and_no_score() {
         let procs = vec![proc(4, 0, "System", None, None)];
-        let ev = evaluate(&rules(), &procs, &[], &[]);
+        let ev = evaluate(&rules(), &procs, &[], &[], None);
         assert_eq!(ev.score, 0);
         assert_eq!(ev.level, "clean");
         assert!(ev.findings.is_empty());
@@ -555,7 +575,7 @@ mod tests {
             source_plugin: None,
             source_line: None,
         }];
-        let ev = evaluate(&rules(), &[], &net, &[]);
+        let ev = evaluate(&rules(), &[], &net, &[], None);
         assert_eq!(ev.score, 0);
         assert!(ev
             .findings
@@ -568,7 +588,8 @@ mod tests {
                 foreign_addr: "192.168.1.10".into(),
                 ..net[0].clone()
             }],
-            &[]
+            &[],
+            None
         )
         .findings
         .is_empty());

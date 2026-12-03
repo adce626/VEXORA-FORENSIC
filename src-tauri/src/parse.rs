@@ -259,7 +259,11 @@ pub fn parse_mac_netstat(rows: &[Value]) -> Vec<NetConn> {
                 (process.clone(), num(obj.get("PID")).unwrap_or(0))
             };
             Some(NetConn {
-                owner: if name.is_empty() { "—".to_string() } else { name },
+                owner: if name.is_empty() {
+                    "—".to_string()
+                } else {
+                    name
+                },
                 pid,
                 proto: text(obj.get("Proto")).unwrap_or_default(),
                 local_addr: text(obj.get("Local IP"))
@@ -709,7 +713,9 @@ mod tests {
 
     #[test]
     fn linux_pslist_maps_comm_and_ppid() {
-        let rows = vec![json!({"PID": 1, "TID": 1, "PPID": 0, "COMM": "systemd", "CREATION TIME": "2024-01-01T00:00:00+00:00"})];
+        let rows = vec![
+            json!({"PID": 1, "TID": 1, "PPID": 0, "COMM": "systemd", "CREATION TIME": "2024-01-01T00:00:00+00:00"}),
+        ];
         let procs = parse_linux_pslist(&rows);
         assert_eq!(procs.len(), 1);
         assert_eq!(procs[0].name, "systemd");
@@ -718,7 +724,9 @@ mod tests {
 
     #[test]
     fn mac_pslist_maps_name_and_ppid() {
-        let rows = vec![json!({"OFFSET": 0, "NAME": "launchd", "PID": 1, "UID": 0, "GID": 0, "Start Time": "2024-01-01T00:00:00+00:00", "PPID": 0})];
+        let rows = vec![
+            json!({"OFFSET": 0, "NAME": "launchd", "PID": 1, "UID": 0, "GID": 0, "Start Time": "2024-01-01T00:00:00+00:00", "PPID": 0}),
+        ];
         let procs = parse_mac_pslist(&rows);
         assert_eq!(procs.len(), 1);
         assert_eq!(procs[0].name, "launchd");

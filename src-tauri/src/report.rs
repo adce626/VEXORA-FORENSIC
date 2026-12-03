@@ -50,7 +50,11 @@ fn default_report_lang() -> String {
 
 /// Pick an Arabic or English literal based on the report language.
 fn L<'a>(data: &ReportData, ar: &'a str, en: &'a str) -> &'a str {
-    if data.report_lang == "en" { en } else { ar }
+    if data.report_lang == "en" {
+        en
+    } else {
+        ar
+    }
 }
 
 #[derive(Serialize)]
@@ -314,9 +318,25 @@ fn cover_html(data: &ReportData) -> String {
     let l_footer = L(data, "هذا الرأس يُعاد حسابه من الحزمة وحدها — انظر «كيف يُعاد الحساب» في آخر التقرير.",
         "This head is recomputed from the package alone - see \"How to recompute\" at the end of the report.");
     let state = if data.chain_ok {
-        L(data, if data.report_lang == "en" { "intact" } else { "سليمة" }, "intact")
+        L(
+            data,
+            if data.report_lang == "en" {
+                "intact"
+            } else {
+                "سليمة"
+            },
+            "intact",
+        )
     } else {
-        L(data, if data.report_lang == "en" { "broken" } else { "مكسورة" }, "broken")
+        L(
+            data,
+            if data.report_lang == "en" {
+                "broken"
+            } else {
+                "مكسورة"
+            },
+            "broken",
+        )
     };
     let seal = esc(&seal_line(data));
     format!(
@@ -615,7 +635,9 @@ fn report_html(data: &ReportData) -> String {
         }
         None => {
             if data.report_lang == "en" {
-                body.push_str("<p>This evidence has not been evaluated with detection rules yet.</p>");
+                body.push_str(
+                    "<p>This evidence has not been evaluated with detection rules yet.</p>",
+                );
             } else {
                 body.push_str("<p>لم يُقيَّم هذا الدليل بعد بقواعد الكشف.</p>");
             }
@@ -760,20 +782,20 @@ fn report_html(data: &ReportData) -> String {
     if data.report_lang == "en" {
         body.push_str(&format!(
             "<div><dt>Image status now (size)</dt><dd>{}</dd></div>",
-        if size_changed {
-            "تعذّر قراءة الحجم الحالي أو تغيّر — راجع الصورة قبل الاعتماد"
-        } else {
-            "الحجم الحالي مطابق للحجم المحفوظ — مقارنة حجم فقط، ولا تثبت سلامة البايتات"
-        }
+            if size_changed {
+                "تعذّر قراءة الحجم الحالي أو تغيّر — راجع الصورة قبل الاعتماد"
+            } else {
+                "الحجم الحالي مطابق للحجم المحفوظ — مقارنة حجم فقط، ولا تثبت سلامة البايتات"
+            }
         ));
     } else {
         body.push_str(&format!(
             "<div><dt>حالة الصورة الآن (الحجم)</dt><dd>{}</dd></div>",
-        if size_changed {
-            "تعذّر قراءة الحجم الحالي أو تغيّر — راجع الصورة قبل الاعتماد"
-        } else {
-            "الحجم الحالي مطابق للحجم المحفوظ — مقارنة حجم فقط، ولا تثبت سلامة البايتات"
-        }
+            if size_changed {
+                "تعذّر قراءة الحجم الحالي أو تغيّر — راجع الصورة قبل الاعتماد"
+            } else {
+                "الحجم الحالي مطابق للحجم المحفوظ — مقارنة حجم فقط، ولا تثبت سلامة البايتات"
+            }
         ));
     }
     if data.report_lang == "en" {
@@ -817,18 +839,22 @@ fn report_html(data: &ReportData) -> String {
     if data.report_lang == "en" {
         body.push_str(&format!(
             "<div><dt>Export time</dt><dd class=\"mono\">{}</dd></div>",
-        esc(&data.exported_utc)
+            esc(&data.exported_utc)
         ));
     } else {
         body.push_str(&format!(
             "<div><dt>وقت التصدير</dt><dd class=\"mono\">{}</dd></div>",
-        esc(&data.exported_utc)
+            esc(&data.exported_utc)
         ));
     }
     body.push_str("</dl></section>");
 
     if is_custody(data) || data.include_tree {
-        if data.report_lang == "en" { body.push_str("<section><h2>Process tree</h2>"); } else { body.push_str("<section><h2>سلسلة العمليات</h2>"); }
+        if data.report_lang == "en" {
+            body.push_str("<section><h2>Process tree</h2>");
+        } else {
+            body.push_str("<section><h2>سلسلة العمليات</h2>");
+        }
         let depth_names: Vec<String> = data
             .procs
             .iter()
@@ -847,12 +873,30 @@ fn report_html(data: &ReportData) -> String {
     }
 
     if is_custody(data) {
-        if data.report_lang == "en" { body.push_str("<section><h2>Plugin runs</h2>"); } else { body.push_str("<section><h2>تشغيل الإضافات</h2>"); }
+        if data.report_lang == "en" {
+            body.push_str("<section><h2>Plugin runs</h2>");
+        } else {
+            body.push_str("<section><h2>تشغيل الإضافات</h2>");
+        }
         body.push_str(&html_table(
             if data.report_lang == "en" {
-                &["Plugin", "Start (UTC)", "End (UTC)", "Rows", "Exit", "Status"]
+                &[
+                    "Plugin",
+                    "Start (UTC)",
+                    "End (UTC)",
+                    "Rows",
+                    "Exit",
+                    "Status",
+                ]
             } else {
-                &["الإضافة", "البدء (UTC)", "الانتهاء (UTC)", "الصفوف", "الخروج", "الحالة"]
+                &[
+                    "الإضافة",
+                    "البدء (UTC)",
+                    "الانتهاء (UTC)",
+                    "الصفوف",
+                    "الخروج",
+                    "الحالة",
+                ]
             },
             data.runs
                 .iter()
@@ -866,9 +910,17 @@ fn report_html(data: &ReportData) -> String {
                             .map(|c| c.to_string())
                             .unwrap_or_else(|| "—".into()),
                         if r.ok {
-                            if data.report_lang == "en" { "ok".into() } else { "ok".into() }
+                            if data.report_lang == "en" {
+                                "ok".into()
+                            } else {
+                                "ok".into()
+                            }
                         } else {
-                            if data.report_lang == "en" { "failed".into() } else { "failed".into() }
+                            if data.report_lang == "en" {
+                                "failed".into()
+                            } else {
+                                "failed".into()
+                            }
                         },
                     ]
                 })
@@ -888,7 +940,11 @@ fn report_html(data: &ReportData) -> String {
                 evidence,
             ]);
         }
-        if data.report_lang == "en" { body.push_str("<section><h2>Heuristic rule findings</h2>"); } else { body.push_str("<section><h2>نتائج قواعد العمليات</h2>"); }
+        if data.report_lang == "en" {
+            body.push_str("<section><h2>Heuristic rule findings</h2>");
+        } else {
+            body.push_str("<section><h2>نتائج قواعد العمليات</h2>");
+        }
         if data.report_lang == "en" {
             body.push_str(&html_table(&["PID", "Rule", "Score", "Evidence"], rows));
         } else {
@@ -916,7 +972,11 @@ fn report_html(data: &ReportData) -> String {
             .filter(|e| e.verdict == "before-process")
             .count();
         let unmatched = data.events.len() - matched - reused;
-        if data.report_lang == "en" { body.push_str("<section><h2>Event log (EVTX)</h2>"); } else { body.push_str("<section><h2>سجل الأحداث (EVTX)</h2>"); }
+        if data.report_lang == "en" {
+            body.push_str("<section><h2>Event log (EVTX)</h2>");
+        } else {
+            body.push_str("<section><h2>سجل الأحداث (EVTX)</h2>");
+        }
         if data.report_lang == "en" {
             body.push_str(&format!(
                 "<p class=\"muted\">{} events imported from Windows logs: {} matched to a process, {} PID reuse (event older than process creation), {} with no matching process.</p>",
@@ -949,7 +1009,11 @@ fn report_html(data: &ReportData) -> String {
             })
             .collect();
         body.push_str(&html_table(
-            if data.report_lang == "en" { &["Time (UTC)", "Provider", "ID", "Process", "Link"] } else { &["الوقت (UTC)", "المزوّد", "المعرّف", "العملية", "الربط"] },
+            if data.report_lang == "en" {
+                &["Time (UTC)", "Provider", "ID", "Process", "Link"]
+            } else {
+                &["الوقت (UTC)", "المزوّد", "المعرّف", "العملية", "الربط"]
+            },
             rows,
         ));
         if data.events.len() > 15 {
@@ -979,7 +1043,11 @@ fn report_html(data: &ReportData) -> String {
                 evidence,
             ]);
         }
-        if data.report_lang == "en" { body.push_str("<section><h2>Memory regions (malfind)</h2>"); } else { body.push_str("<section><h2>مناطق الذاكرة (malfind)</h2>"); }
+        if data.report_lang == "en" {
+            body.push_str("<section><h2>Memory regions (malfind)</h2>");
+        } else {
+            body.push_str("<section><h2>مناطق الذاكرة (malfind)</h2>");
+        }
         if data.report_lang == "en" {
             body.push_str(&html_table(&["PID", "Rule", "Type", "Evidence"], rows));
         } else {
@@ -1011,9 +1079,17 @@ fn report_html(data: &ReportData) -> String {
                 conn.state.clone(),
             ]);
         }
-        if data.report_lang == "en" { body.push_str("<section><h2>Network connections</h2>"); } else { body.push_str("<section><h2>اتصالات الشبكة</h2>"); }
+        if data.report_lang == "en" {
+            body.push_str("<section><h2>Network connections</h2>");
+        } else {
+            body.push_str("<section><h2>اتصالات الشبكة</h2>");
+        }
         body.push_str(&html_table(
-            if data.report_lang == "en" { &["Process", "Protocol", "Endpoint", "Port", "State"] } else { &["العملية", "البروتوكول", "الطرف", "المنفذ", "الحالة"] },
+            if data.report_lang == "en" {
+                &["Process", "Protocol", "Endpoint", "Port", "State"]
+            } else {
+                &["العملية", "البروتوكول", "الطرف", "المنفذ", "الحالة"]
+            },
             rows,
         ));
         body.push_str("</section>");
@@ -1022,7 +1098,11 @@ fn report_html(data: &ReportData) -> String {
         for row in data.info.iter().take(60) {
             rows.push(vec![row.key.clone(), row.value.clone()]);
         }
-        if data.report_lang == "en" { body.push_str("<section><h2>System info (windows.info)</h2>"); } else { body.push_str("<section><h2>بيانات النظام (windows.info)</h2>"); }
+        if data.report_lang == "en" {
+            body.push_str("<section><h2>System info (windows.info)</h2>");
+        } else {
+            body.push_str("<section><h2>بيانات النظام (windows.info)</h2>");
+        }
         if data.report_lang == "en" {
             body.push_str(&html_table(&["Variable", "Value"], rows));
         } else {
@@ -1034,7 +1114,11 @@ fn report_html(data: &ReportData) -> String {
         }
         body.push_str("</section>");
 
-        if data.report_lang == "en" { body.push_str("<section><h2>Timeline (UTC)</h2>"); } else { body.push_str("<section><h2>الخط الزمني (UTC)</h2>"); }
+        if data.report_lang == "en" {
+            body.push_str("<section><h2>Timeline (UTC)</h2>");
+        } else {
+            body.push_str("<section><h2>الخط الزمني (UTC)</h2>");
+        }
         if data.timeline.is_empty() {
             if data.report_lang == "en" {
                 body.push_str("<p class=\"muted\">No events to display.</p>");
@@ -1080,7 +1164,11 @@ fn report_html(data: &ReportData) -> String {
                     ]
                 })
                 .collect();
-            if data.report_lang == "en" { body.push_str("<section><h2>Event log (EVTX)</h2>"); } else { body.push_str("<section><h2>سجل الأحداث (EVTX)</h2>"); }
+            if data.report_lang == "en" {
+                body.push_str("<section><h2>Event log (EVTX)</h2>");
+            } else {
+                body.push_str("<section><h2>سجل الأحداث (EVTX)</h2>");
+            }
             if data.report_lang == "en" {
                 body.push_str(&format!(
                     "<p class=\"muted\">{} events imported; each event was matched to a process from the image when found.</p>",
@@ -1093,7 +1181,11 @@ fn report_html(data: &ReportData) -> String {
                 ));
             }
             body.push_str(&html_table(
-                if data.report_lang == "en" { &["Time (UTC)", "Provider", "ID", "Process", "Link"] } else { &["الوقت (UTC)", "المزوّد", "المعرّف", "العملية", "الربط"] },
+                if data.report_lang == "en" {
+                    &["Time (UTC)", "Provider", "ID", "Process", "Link"]
+                } else {
+                    &["الوقت (UTC)", "المزوّد", "المعرّف", "العملية", "الربط"]
+                },
                 rows,
             ));
             body.push_str("</section>");
@@ -1101,13 +1193,21 @@ fn report_html(data: &ReportData) -> String {
     }
 
     if data.include_mitre {
-        if data.report_lang == "en" { body.push_str("<section><h2>Candidate ATT&CK techniques (needs review)</h2>"); } else { body.push_str("<section><h2>تقنيات ATT&CK المرشّحة (بحاجة لمراجعة)</h2>"); }
+        if data.report_lang == "en" {
+            body.push_str("<section><h2>Candidate ATT&CK techniques (needs review)</h2>");
+        } else {
+            body.push_str("<section><h2>تقنيات ATT&CK المرشّحة (بحاجة لمراجعة)</h2>");
+        }
         if data.attack.is_empty() {
             if data.report_lang == "en" {
-                body.push_str("<p class=\"muted\">No card without evidence from one of the plugins.</p>");
+                body.push_str(
+                    "<p class=\"muted\">No card without evidence from one of the plugins.</p>",
+                );
             } else {
                 if data.report_lang == "en" {
-                    body.push_str("<p class=\"muted\">No card without evidence from one of the plugins.</p>");
+                    body.push_str(
+                        "<p class=\"muted\">No card without evidence from one of the plugins.</p>",
+                    );
                 } else {
                     body.push_str("<p class=\"muted\">لا بطاقة بدون دليل من إحدى الإضافات.</p>");
                 }
@@ -1131,14 +1231,20 @@ fn report_html(data: &ReportData) -> String {
     }
 
     if data.include_ioc {
-        if data.report_lang == "en" { body.push_str("<section><h2>Indicators of compromise</h2>"); } else { body.push_str("<section><h2>مؤشرات الاختراق</h2>"); }
+        if data.report_lang == "en" {
+            body.push_str("<section><h2>Indicators of compromise</h2>");
+        } else {
+            body.push_str("<section><h2>مؤشرات الاختراق</h2>");
+        }
         let targets = ioc_targets(data);
         if targets.is_empty() {
             if data.report_lang == "en" {
                 body.push_str("<p class=\"muted\">No network indicators reached risk weight.</p>");
             } else {
                 if data.report_lang == "en" {
-                    body.push_str("<p class=\"muted\">No network indicators reached risk weight.</p>");
+                    body.push_str(
+                        "<p class=\"muted\">No network indicators reached risk weight.</p>",
+                    );
                 } else {
                     body.push_str("<p class=\"muted\">لا مؤشرات شبكية بلغت وزن الخطر.</p>");
                 }
@@ -1154,7 +1260,11 @@ fn report_html(data: &ReportData) -> String {
     }
 
     if data.include_yara {
-        if data.report_lang == "en" { body.push_str("<section><h2>YARA matches</h2>"); } else { body.push_str("<section><h2>مطابقات YARA</h2>"); }
+        if data.report_lang == "en" {
+            body.push_str("<section><h2>YARA matches</h2>");
+        } else {
+            body.push_str("<section><h2>مطابقات YARA</h2>");
+        }
         if data.yara.is_empty() {
             if data.report_lang == "en" {
                 body.push_str("<p class=\"muted\">No YARA matches saved for this case.</p>");
@@ -1213,10 +1323,16 @@ fn report_html(data: &ReportData) -> String {
     }
 
     if data.include_files {
-        if data.report_lang == "en" { body.push_str("<section><h2>Extracted files and hashes</h2>"); } else { body.push_str("<section><h2>الملفات المستخرجة والبصمات</h2>"); }
+        if data.report_lang == "en" {
+            body.push_str("<section><h2>Extracted files and hashes</h2>");
+        } else {
+            body.push_str("<section><h2>الملفات المستخرجة والبصمات</h2>");
+        }
         if data.files.is_empty() {
             if data.report_lang == "en" {
-                body.push_str("<p class=\"muted\">No files extracted from memory for this case.</p>");
+                body.push_str(
+                    "<p class=\"muted\">No files extracted from memory for this case.</p>",
+                );
             } else {
                 body.push_str("<p class=\"muted\">لا ملفات مستخرجة من الذاكرة لهذه القضية.</p>");
             }
@@ -1269,7 +1385,11 @@ fn report_html(data: &ReportData) -> String {
     }
 
     if !data.notes.is_empty() {
-        if data.report_lang == "en" { body.push_str("<section><h2>Analyst notebook</h2><ul>"); } else { body.push_str("<section><h2>دفتر المحلل</h2><ul>"); }
+        if data.report_lang == "en" {
+            body.push_str("<section><h2>Analyst notebook</h2><ul>");
+        } else {
+            body.push_str("<section><h2>دفتر المحلل</h2><ul>");
+        }
         for note in &data.notes {
             body.push_str(&format!(
                 "<li><b>[{}]</b> {} <span class=\"muted\">· {}</span></li>",
@@ -1290,7 +1410,11 @@ fn report_html(data: &ReportData) -> String {
                 entry.detail.clone(),
             ]);
         }
-        if data.report_lang == "en" { body.push_str("<section><h2>Audit log (UTC)</h2>"); } else { body.push_str("<section><h2>سجل التدقيق (UTC)</h2>"); }
+        if data.report_lang == "en" {
+            body.push_str("<section><h2>Audit log (UTC)</h2>");
+        } else {
+            body.push_str("<section><h2>سجل التدقيق (UTC)</h2>");
+        }
         if data.report_lang == "en" {
             body.push_str(&html_table(&["Time", "Action", "Detail"], rows));
         } else {
@@ -1378,7 +1502,11 @@ fn report_html(data: &ReportData) -> String {
         cover = cover_html(data),
         exported = esc(&data.exported_utc),
         sha = esc(&case.sha256),
-        audit_label = if data.report_lang == "en" { "audit log UTC" } else { "سجل تدقيق UTC" },
+        audit_label = if data.report_lang == "en" {
+            "audit log UTC"
+        } else {
+            "سجل تدقيق UTC"
+        },
         version = env!("CARGO_PKG_VERSION"),
     )
 }
@@ -1416,18 +1544,36 @@ fn docx_document(data: &ReportData) -> String {
     docx_heading(&mut paragraphs, &format!("{title} — {}", case.id));
     // A report is only trustworthy if it says which build produced it.
     let line_ver = if data.report_lang == "en" {
-        format!("VEXORA {} — FORENSIC INTELLIGENCE STUDIO · export {}", env!("CARGO_PKG_VERSION"), data.exported_utc)
+        format!(
+            "VEXORA {} — FORENSIC INTELLIGENCE STUDIO · export {}",
+            env!("CARGO_PKG_VERSION"),
+            data.exported_utc
+        )
     } else {
-        format!("VEXORA {} — FORENSIC INTELLIGENCE STUDIO · تصدير {}", env!("CARGO_PKG_VERSION"), data.exported_utc)
+        format!(
+            "VEXORA {} — FORENSIC INTELLIGENCE STUDIO · تصدير {}",
+            env!("CARGO_PKG_VERSION"),
+            data.exported_utc
+        )
     };
     docx_line(&mut paragraphs, &line_ver);
     let line_img = if data.report_lang == "en" {
-        format!("Image: {} · Size: {} bytes", case.image_name, case.image_size)
+        format!(
+            "Image: {} · Size: {} bytes",
+            case.image_name, case.image_size
+        )
     } else {
-        format!("الصورة: {} · الحجم: {} بايت", case.image_name, case.image_size)
+        format!(
+            "الصورة: {} · الحجم: {} بايت",
+            case.image_name, case.image_size
+        )
     };
     docx_line(&mut paragraphs, &line_img);
-    let analyst_str = if case.analyst.is_empty() { "—".to_string() } else { case.analyst.clone() };
+    let analyst_str = if case.analyst.is_empty() {
+        "—".to_string()
+    } else {
+        case.analyst.clone()
+    };
     let line_analyst = if data.report_lang == "en" {
         format!("Analyst: {}", analyst_str)
     } else {
@@ -1454,7 +1600,14 @@ fn docx_document(data: &ReportData) -> String {
 
     // The cover carries the chain head: it is the one value a reader can check
     // against the package without opening this report in any application.
-    docx_heading(&mut paragraphs, if data.report_lang == "en" { "Cover" } else { "الغلاف" });
+    docx_heading(
+        &mut paragraphs,
+        if data.report_lang == "en" {
+            "Cover"
+        } else {
+            "الغلاف"
+        },
+    );
     let line_case = if data.report_lang == "en" {
         format!("Case ID: {} · Image: {}", case.id, case.image_name)
     } else {
@@ -1466,20 +1619,52 @@ fn docx_document(data: &ReportData) -> String {
         &mut paragraphs,
         &format!("exported_utc: {}", data.exported_utc),
     );
-    docx_heading(&mut paragraphs, if data.report_lang == "en" { "Chain of custody header" } else { "رأس سلسلة التدقيق" });
+    docx_heading(
+        &mut paragraphs,
+        if data.report_lang == "en" {
+            "Chain of custody header"
+        } else {
+            "رأس سلسلة التدقيق"
+        },
+    );
     let line_links = if data.report_lang == "en" {
-        format!("{} · {} links · {}", data.chain_head, data.chain_entries, if data.chain_ok { "intact" } else { "broken" })
+        format!(
+            "{} · {} links · {}",
+            data.chain_head,
+            data.chain_entries,
+            if data.chain_ok { "intact" } else { "broken" }
+        )
     } else {
-        format!("{} · {} رابطاً · {}", data.chain_head, data.chain_entries, if data.chain_ok { "سليمة" } else { "مكسورة" })
+        format!(
+            "{} · {} رابطاً · {}",
+            data.chain_head,
+            data.chain_entries,
+            if data.chain_ok {
+                "سليمة"
+            } else {
+                "مكسورة"
+            }
+        )
     };
     docx_mono(&mut paragraphs, &line_links);
     docx_line(&mut paragraphs, &seal_line(data));
     docx_line(
         &mut paragraphs,
-        if data.report_lang == "en" { "This header is recomputed from audit.json inside the package; see \"How it is recomputed\" at the end of the report." } else { "هذا الرأس يُعاد حسابه من audit.json داخل الحزمة؛ انظر «كيف يُعاد الحساب» في آخر التقرير." },
+        if data.report_lang == "en" {
+            "This header is recomputed from audit.json inside the package; see \"How it is recomputed\" at the end of the report."
+        } else {
+            "هذا الرأس يُعاد حسابه من audit.json داخل الحزمة؛ انظر «كيف يُعاد الحساب» في آخر التقرير."
+        },
     );
 
-    docx_heading(&mut paragraphs, if data.report_lang == "en" { "Evidence integrity" } else { "سلامة الدليل" });
+    docx_heading(
+        &mut paragraphs,
+        if data.report_lang == "en" {
+            "Evidence integrity"
+        } else {
+            "سلامة الدليل"
+        },
+    );
     docx_mono(&mut paragraphs, &format!("SHA-256: {}", case.sha256));
     docx_line(
         &mut paragraphs,
@@ -1488,45 +1673,111 @@ fn docx_document(data: &ReportData) -> String {
             .map(|n| n == case.image_size)
             .unwrap_or(false)
         {
-            if data.report_lang == "en" { "Current size matches stored size (size comparison only)." } else { "الحجم الحالي مطابق للحجم المحفوظ (مقارنة حجم فقط)." }
+            if data.report_lang == "en" {
+                "Current size matches stored size (size comparison only)."
+            } else {
+                "الحجم الحالي مطابق للحجم المحفوظ (مقارنة حجم فقط)."
+            }
         } else {
-            if data.report_lang == "en" { "Could not verify current size or it changed - review the image before relying on it." } else { "تعذّر التحقق من الحجم الحالي أو تغيّر — راجع الصورة قبل الاعتماد." }
+            if data.report_lang == "en" {
+                "Could not verify current size or it changed - review the image before relying on it."
+            } else {
+                "تعذّر التحقق من الحجم الحالي أو تغيّر — راجع الصورة قبل الاعتماد."
+            }
         },
     );
     docx_line(
         &mut paragraphs,
         match &data.image_sha256_now {
             Some(digest) if digest.eq_ignore_ascii_case(&case.sha256) => {
-                if data.report_lang == "en" { "Current SHA-256 matches the stored one (full verification)." } else { "بصمة SHA-256 الحالية مطابقة للمحفوظة (تحقق كامل)." }
+                if data.report_lang == "en" {
+                    "Current SHA-256 matches the stored one (full verification)."
+                } else {
+                    "بصمة SHA-256 الحالية مطابقة للمحفوظة (تحقق كامل)."
+                }
             }
-            Some(_) => if data.report_lang == "en" { "Current SHA-256 does not match the stored one - stop relying and review the image." } else { "بصمة SHA-256 الحالية غير مطابقة للمحفوظة — أوقف الاعتماد وراجع الصورة." },
-            None => if data.report_lang == "en" { "Full verification was not requested; comparison is by size only and does not prove byte integrity." } else { "لم يُطلب تحقق كامل؛ المقارنة بالحجم فقط ولا تثبت سلامة البايتات." },
+            Some(_) => {
+                if data.report_lang == "en" {
+                    "Current SHA-256 does not match the stored one - stop relying and review the image."
+                } else {
+                    "بصمة SHA-256 الحالية غير مطابقة للمحفوظة — أوقف الاعتماد وراجع الصورة."
+                }
+            }
+            None => {
+                if data.report_lang == "en" {
+                    "Full verification was not requested; comparison is by size only and does not prove byte integrity."
+                } else {
+                    "لم يُطلب تحقق كامل؛ المقارنة بالحجم فقط ولا تثبت سلامة البايتات."
+                }
+            }
         },
     );
     docx_line(
         &mut paragraphs,
-        if data.report_lang == "en" { "The image was read read-only and no changes were written to it." } else { "الصورة قُرئت للقراءة فقط ولم تُكتب أي تغييرات عليها." },
+        if data.report_lang == "en" {
+            "The image was read read-only and no changes were written to it."
+        } else {
+            "الصورة قُرئت للقراءة فقط ولم تُكتب أي تغييرات عليها."
+        },
     );
 
-    docx_heading(&mut paragraphs, if data.report_lang == "en" { "Assessment" } else { "التقييم" });
+    docx_heading(
+        &mut paragraphs,
+        if data.report_lang == "en" {
+            "Assessment"
+        } else {
+            "التقييم"
+        },
+    );
     match &data.assessment {
         Some(a) => {
             let line_score = if data.report_lang == "en" {
-                format!("Score {}/100 — {} · rules: {} · findings: {} · weighted risk: {}", a.score, level_label(&data.report_lang, &a.level), a.rules_count, data.findings.len(), a.matched)
+                format!(
+                    "Score {}/100 — {} · rules: {} · findings: {} · weighted risk: {}",
+                    a.score,
+                    level_label(&data.report_lang, &a.level),
+                    a.rules_count,
+                    data.findings.len(),
+                    a.matched
+                )
             } else {
-                format!("الدرجة {}/100 — {} · قواعد: {} · ملاحظات: {} · بلغ وزن الخطر: {}", a.score, level_ar(&a.level), a.rules_count, data.findings.len(), a.matched)
+                format!(
+                    "الدرجة {}/100 — {} · قواعد: {} · ملاحظات: {} · بلغ وزن الخطر: {}",
+                    a.score,
+                    level_ar(&a.level),
+                    a.rules_count,
+                    data.findings.len(),
+                    a.matched
+                )
             };
             docx_line(&mut paragraphs, &line_score);
             docx_line(
                 &mut paragraphs,
-                if data.report_lang == "en" { "Rules and cards are exploratory candidates requiring analyst review." } else { "القواعد والبطاقات استكشافية مرشّحة تحتاج مراجعة المحلل." },
+                if data.report_lang == "en" {
+                    "Rules and cards are exploratory candidates requiring analyst review."
+                } else {
+                    "القواعد والبطاقات استكشافية مرشّحة تحتاج مراجعة المحلل."
+                },
             );
         }
-        None => if data.report_lang == "en" { docx_line(&mut paragraphs, "This evidence has not been evaluated yet."); } else { docx_line(&mut paragraphs, "لم يُقيَّم هذا الدليل بعد."); },
+        None => {
+            if data.report_lang == "en" {
+                docx_line(&mut paragraphs, "This evidence has not been evaluated yet.");
+            } else {
+                docx_line(&mut paragraphs, "لم يُقيَّم هذا الدليل بعد.");
+            }
+        }
     }
 
     if is_custody(data) || data.include_tree {
-        docx_heading(&mut paragraphs, if data.report_lang == "en" { "Process tree" } else { "سلسلة العمليات" });
+        docx_heading(
+            &mut paragraphs,
+            if data.report_lang == "en" {
+                "Process tree"
+            } else {
+                "سلسلة العمليات"
+            },
+        );
         let names: Vec<String> = data
             .procs
             .iter()
@@ -1544,7 +1795,14 @@ fn docx_document(data: &ReportData) -> String {
     }
 
     if is_tech(data) || (data.include_tree && !is_custody(data)) {
-        docx_heading(&mut paragraphs, if data.report_lang == "en" { "Heuristic rule findings" } else { "نتائج قواعد العمليات" });
+        docx_heading(
+            &mut paragraphs,
+            if data.report_lang == "en" {
+                "Heuristic rule findings"
+            } else {
+                "نتائج قواعد العمليات"
+            },
+        );
         for finding in data.findings.iter().filter(|f| f.kind == "proc").take(200) {
             docx_mono(
                 &mut paragraphs,
@@ -1557,9 +1815,23 @@ fn docx_document(data: &ReportData) -> String {
     }
 
     if data.include_mitre {
-        docx_heading(&mut paragraphs, if data.report_lang == "en" { "Candidate ATT&CK techniques (needs review)" } else { "تقنيات ATT&CK المرشّحة (بحاجة لمراجعة)" });
+        docx_heading(
+            &mut paragraphs,
+            if data.report_lang == "en" {
+                "Candidate ATT&CK techniques (needs review)"
+            } else {
+                "تقنيات ATT&CK المرشّحة (بحاجة لمراجعة)"
+            },
+        );
         if data.attack.is_empty() {
-            if data.report_lang == "en" { docx_line(&mut paragraphs, "No card without evidence from one of the plugins."); } else { docx_line(&mut paragraphs, "لا بطاقة بدون دليل من إحدى الإضافات."); };
+            if data.report_lang == "en" {
+                docx_line(
+                    &mut paragraphs,
+                    "No card without evidence from one of the plugins.",
+                );
+            } else {
+                docx_line(&mut paragraphs, "لا بطاقة بدون دليل من إحدى الإضافات.");
+            };
         }
         for card in &data.attack {
             docx_mono(
@@ -1573,10 +1845,24 @@ fn docx_document(data: &ReportData) -> String {
     }
 
     if data.include_ioc {
-        docx_heading(&mut paragraphs, if data.report_lang == "en" { "Indicators of compromise" } else { "مؤشرات الاختراق" });
+        docx_heading(
+            &mut paragraphs,
+            if data.report_lang == "en" {
+                "Indicators of compromise"
+            } else {
+                "مؤشرات الاختراق"
+            },
+        );
         let targets = ioc_targets(data);
         if targets.is_empty() {
-            if data.report_lang == "en" { docx_line(&mut paragraphs, "No network indicators reached risk weight."); } else { docx_line(&mut paragraphs, "لا مؤشرات شبكية بلغت وزن الخطر."); };
+            if data.report_lang == "en" {
+                docx_line(
+                    &mut paragraphs,
+                    "No network indicators reached risk weight.",
+                );
+            } else {
+                docx_line(&mut paragraphs, "لا مؤشرات شبكية بلغت وزن الخطر.");
+            };
         }
         for target in targets {
             docx_mono(&mut paragraphs, &target);
@@ -1584,9 +1870,20 @@ fn docx_document(data: &ReportData) -> String {
     }
 
     if data.include_yara {
-        docx_heading(&mut paragraphs, if data.report_lang == "en" { "YARA matches" } else { "مطابقات YARA" });
+        docx_heading(
+            &mut paragraphs,
+            if data.report_lang == "en" {
+                "YARA matches"
+            } else {
+                "مطابقات YARA"
+            },
+        );
         if data.yara.is_empty() {
-            if data.report_lang == "en" { docx_line(&mut paragraphs, "No YARA matches saved for this case."); } else { docx_line(&mut paragraphs, "لا مطابقات YARA محفوظة لهذه القضية."); };
+            if data.report_lang == "en" {
+                docx_line(&mut paragraphs, "No YARA matches saved for this case.");
+            } else {
+                docx_line(&mut paragraphs, "لا مطابقات YARA محفوظة لهذه القضية.");
+            };
         } else {
             if let Some(first) = data.yara.first() {
                 docx_mono(&mut paragraphs, &format!("rules: {}", first.rules_path));
@@ -1627,7 +1924,14 @@ fn docx_document(data: &ReportData) -> String {
     }
 
     if !data.events.is_empty() {
-        docx_heading(&mut paragraphs, if data.report_lang == "en" { "Event log (EVTX)" } else { "سجل الأحداث (EVTX)" });
+        docx_heading(
+            &mut paragraphs,
+            if data.report_lang == "en" {
+                "Event log (EVTX)"
+            } else {
+                "سجل الأحداث (EVTX)"
+            },
+        );
         let matched = data
             .events
             .iter()
@@ -1664,7 +1968,14 @@ fn docx_document(data: &ReportData) -> String {
     }
 
     if data.include_files {
-        docx_heading(&mut paragraphs, if data.report_lang == "en" { "Extracted files and hashes" } else { "الملفات المستخرجة والبصمات" });
+        docx_heading(
+            &mut paragraphs,
+            if data.report_lang == "en" {
+                "Extracted files and hashes"
+            } else {
+                "الملفات المستخرجة والبصمات"
+            },
+        );
         if data.files.is_empty() {
             docx_line(&mut paragraphs, "لا ملفات مستخرجة من الذاكرة لهذه القضية.");
         }
@@ -1677,7 +1988,14 @@ fn docx_document(data: &ReportData) -> String {
     }
 
     if !data.contradictions.is_empty() {
-        docx_heading(&mut paragraphs, if data.report_lang == "en" { "Contradiction review" } else { "مراجعة التناقضات" });
+        docx_heading(
+            &mut paragraphs,
+            if data.report_lang == "en" {
+                "Contradiction review"
+            } else {
+                "مراجعة التناقضات"
+            },
+        );
         for c in &data.contradictions {
             docx_mono(
                 &mut paragraphs,
@@ -1687,7 +2005,14 @@ fn docx_document(data: &ReportData) -> String {
     }
 
     if is_tech(data) || is_custody(data) {
-        docx_heading(&mut paragraphs, if data.report_lang == "en" { "Audit log (UTC)" } else { "سجل التدقيق (UTC)" });
+        docx_heading(
+            &mut paragraphs,
+            if data.report_lang == "en" {
+                "Audit log (UTC)"
+            } else {
+                "سجل التدقيق (UTC)"
+            },
+        );
         for entry in &data.audit {
             docx_mono(
                 &mut paragraphs,
@@ -1698,7 +2023,14 @@ fn docx_document(data: &ReportData) -> String {
 
     how_docx(&mut paragraphs, data);
 
-    docx_heading(&mut paragraphs, if data.report_lang == "en" { "Export data" } else { "بيانات التصدير" });
+    docx_heading(
+        &mut paragraphs,
+        if data.report_lang == "en" {
+            "Export data"
+        } else {
+            "بيانات التصدير"
+        },
+    );
     docx_mono(
         &mut paragraphs,
         &format!("exported_utc: {}", data.exported_utc),

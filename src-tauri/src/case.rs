@@ -113,7 +113,9 @@ fn assess(app: &AppHandle, conn: &mut rusqlite::Connection, case_id: &str) -> Re
 
     let mem = db::mem(conn, case_id)?;
 
-    let evaluation = rules::evaluate(&rules, &procs, &net, &mem);
+    let os_family = db::get_case(conn, case_id)?.and_then(|c| c.os_family);
+
+    let evaluation = rules::evaluate(&rules, &procs, &net, &mem, os_family.as_deref());
 
     // Traceability: carry the raw source (plugin + line) of the row that
 
