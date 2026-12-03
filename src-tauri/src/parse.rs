@@ -211,6 +211,78 @@ pub fn parse_netscan(rows: &[Value]) -> Vec<NetConn> {
         .collect()
 }
 
+/// Parse `linux.sockstat.Sockstat` rows. Volatility's column headers become
+/// the JSON keys: "Process Name", "PID", "Proto", "Source Addr",
+/// "Source Port", "Destination Addr", "Destination Port", "State".
+pub fn parse_linux_sockstat(rows: &[Value]) -> Vec<NetConn> {
+    rows.iter()
+        .filter_map(|row| {
+            let obj = row.as_object()?;
+            Some(NetConn {
+                owner: text(obj.get("Process Name"))
+                    .or_else(|| text(obj.get("Process")))
+                    .unwrap_or_else(|| "—".to_string()),
+                pid: num(obj.get("PID")).or_else(|| num(obj.get("TID"))).unwrap_or(0),
+                proto: text(obj.get("Proto")).unwrap_or_default(),
+                local_addr: text(obj.get("Source Addr"))
+                    .or_else(|| text(obj.get("LocalAddr")))
+                    .unwrap_or_default(),
+                local_port: num(obj.get("Source Port"))
+                    .or_else(|| num(obj.get("LocalPort")))
+                    .unwrap_or(0),
+                foreign_addr: text(obj.get("Destination Addr"))
+                    .or_else(|| text(obj.get("ForeignAddr")))
+                    .unwrap_or_default(),
+                foreign_port: num(obj.get("Destination Port"))
+                    .or_else(|| num(obj.get("ForeignPort")))
+                    .unwrap_or(0),
+                state: text(obj.get("State")).unwrap_or_default(),
+                created: None,
+                source: None,
+                line: None,
+            })
+        })
+        .collect()
+}
+
+/// Parse `mac.netstat.Netstat` rows. Columns: "Offset", "Proto", "Local IP",
+/// "Local Port", "Remote IP", "Remote Port", "State", "Process"
+/// (Process is "name/pid").
+pub fn parse_mac_netstat(rows: &[Value]) -> Vec<NetConn> {
+    rows.iter()
+        .filter_map(|row| {
+            let obj = row.as_object()?;
+            let process = text(obj.get("Process")).unwrap_or_default();
+            let (name, pid) = if let Some((n, p)) = process.split_once('/') {
+                (n.to_string(), p.trim().parse::<i64>().ok().unwrap_or(0))
+            } else {
+                (process.clone(), num(obj.get("PID")).unwrap_or(0))
+            };
+            Some(NetConn {
+                owner: if name.is_empty() { "—".to_string() } else { name },
+                pid,
+                proto: text(obj.get("Proto")).unwrap_or_default(),
+                local_addr: text(obj.get("Local IP"))
+                    .or_else(|| text(obj.get("LocalAddr")))
+                    .unwrap_or_default(),
+                local_port: num(obj.get("Local Port"))
+                    .or_else(|| num(obj.get("LocalPort")))
+                    .unwrap_or(0),
+                foreign_addr: text(obj.get("Remote IP"))
+                    .or_else(|| text(obj.get("ForeignAddr")))
+                    .unwrap_or_default(),
+                foreign_port: num(obj.get("Remote Port"))
+                    .or_else(|| num(obj.get("ForeignPort")))
+                    .unwrap_or(0),
+                state: text(obj.get("State")).unwrap_or_default(),
+                created: None,
+                source: None,
+                line: None,
+            })
+        })
+        .collect()
+}
+
 /// Timeline built only from timestamps Volatility actually returned.
 pub fn build_timeline(procs: &[ProcNode]) -> Vec<TimelineEvent> {
     let mut events: Vec<TimelineEvent> = Vec::new();
@@ -650,6 +722,38 @@ mod tests {
         let procs = parse_mac_pslist(&rows);
         assert_eq!(procs.len(), 1);
         assert_eq!(procs[0].name, "launchd");
+    }
+
+    #[test]
+    fn linux_sockstat_maps_source_destination() {
+        let rows = vec![json!({
+            "Process Name": "nginx", "PID": 1234, "Proto": "TCP",
+            "Source Addr": "10.0.0.1", "Source Port": "80",
+            "Destination Addr": "10.0.0.2", "Destination Port": "54321",
+            "State": "ESTABLISHED"
+        })];
+        let conns = parse_linux_sockstat(&rows);
+        assert_eq!(conns.len(), 1);
+        assert_eq!(conns[0].owner, "nginx");
+        assert_eq!(conns[0].pid, 1234);
+        assert_eq!(conns[0].local_port, 80);
+        assert_eq!(conns[0].foreign_port, 54321);
+        assert_eq!(conns[0].state, "ESTABLISHED");
+    }
+
+    #[test]
+    fn mac_netstat_splits_process_field() {
+        let rows = vec![json!({
+            "Proto": "TCP", "Local IP": "192.168.1.5", "Local Port": 443,
+            "Remote IP": "10.0.0.9", "Remote Port": 51000,
+            "State": "ESTABLISHED", "Process": "safari/456"
+        })];
+        let conns = parse_mac_netstat(&rows);
+        assert_eq!(conns.len(), 1);
+        assert_eq!(conns[0].owner, "safari");
+        assert_eq!(conns[0].pid, 456);
+        assert_eq!(conns[0].local_port, 443);
+        assert_eq!(conns[0].foreign_port, 51000);
     }
 
     #[test]
