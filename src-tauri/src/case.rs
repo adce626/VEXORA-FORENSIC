@@ -2954,3 +2954,73 @@ pub async fn restore_package_cmd(
     .await
     .map_err(|e| format!("فشل استعادة الحزمة: {e}"))?
 }
+
+#[derive(serde::Deserialize)]
+pub struct DetectOsInput {
+    pub vol_path: String,
+    pub image_path: String,
+    pub offline: bool,
+    pub symbols_path: String,
+    #[serde(default)]
+    pub parallelism: String,
+    #[serde(default)]
+    pub timeout_secs: Option<u64>,
+}
+
+#[derive(serde::Serialize)]
+pub struct OsDetection {
+    pub family: String,
+    pub banner: String,
+    pub supported: bool,
+}
+
+#[tauri::command]
+pub async fn detect_os(app: AppHandle, input: DetectOsInput) -> Result<OsDetection, String> {
+    tauri::async_runtime::spawn_blocking(move || detect_os_blocking(app, input))
+        .await
+        .map_err(|e| format!("فشل كشف نظام التشغيل: {e}"))?
+}
+
+fn detect_os_blocking(_app: AppHandle, input: DetectOsInput) -> Result<OsDetection, String> {
+    let engine = vol::resolve_engine(&input.vol_path)?;
+    let opts = vol::RunOpts {
+        offline: input.offline,
+        symbols: Some(input.symbols_path.clone()),
+        parallelism: if input.parallelism.is_empty() {
+            None
+        } else {
+            Some(input.parallelism.clone())
+        },
+        timeout_secs: input.timeout_secs,
+        raw_out: None,
+    };
+    let image = std::path::PathBuf::from(&input.image_path);
+    let out = vol::run_plugin(&engine, "banners.Banners", &image, &opts, None)?;
+    let mut banners: Vec<String> = Vec::new();
+    for row in &out.rows_json {
+        if let Some(obj) = row.as_object() {
+            if let Some(b) = obj.get("Banner").and_then(|v| v.as_str()) {
+                banners.push(b.to_string());
+            }
+        }
+    }
+    let banner = banners.first().cloned().unwrap_or_default();
+    let family = if banner.contains("Linux version") {
+        "linux"
+    } else if banner.contains("Darwin Kernel Version") {
+        "macos"
+    } else if banner.to_lowercase().contains("windows") {
+        "windows"
+    } else if !banners.is_empty() {
+        // Heuristic: banners plugin also reports Windows banners via locate_windows_banners
+        "windows"
+    } else {
+        "unknown"
+    };
+    let supported = family == "windows" || family == "linux" || family == "macos";
+    Ok(OsDetection {
+        family: family.to_string(),
+        banner,
+        supported,
+    })
+}

@@ -26,6 +26,7 @@ type CaseStore = {
   engineError: string | null;
   scan: ipc.ScanProgress | null;
   verdict: ipc.ImageVerdict | null;
+  osDetection: ipc.OsDetection | null;
   verifying: boolean;
   chooseImage: () => Promise<void>;
   acceptPath: (path: string) => Promise<void>;
@@ -55,6 +56,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
   const [engineError, setEngineError] = useState<string | null>(null);
   const [scan, setScan] = useState<ipc.ScanProgress | null>(null);
   const [verdict, setVerdict] = useState<ipc.ImageVerdict | null>(null);
+  const [osDetection, setOsDetection] = useState<ipc.OsDetection | null>(null);
   const [verifying, setVerifying] = useState(false);
   const verdictCase = useRef<string | null>(null);
   const hiddenInput = useRef<HTMLInputElement | null>(null);
@@ -145,6 +147,23 @@ export function CaseProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const detectOsImage = useCallback(async (path: string) => {
+    if (!ipc.isDesktop()) return;
+    setOsDetection(null);
+    try {
+      const det = await ipc.detectOs({
+        volPath: settings.volPath,
+        imagePath: path,
+        offline: settings.offline,
+        symbolsPath: settings.symbolsPath,
+        parallelism: settings.parallelism,
+      });
+      setOsDetection(det);
+    } catch (e) {
+      setError(String(e));
+    }
+  }, [settings.volPath, settings.offline, settings.symbolsPath, settings.parallelism]);
+
   const acceptPath = useCallback(
     async (path: string) => {
       if (!ipc.isDesktop()) return;
@@ -154,6 +173,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
         const meta = await ipc.imageMeta(path);
         setImage(meta);
         await hashPath(meta.path);
+        void detectOsImage(meta.path);
       } catch (e) {
         setError(String(e));
         setBusy(null);
@@ -331,6 +351,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
       engineError,
       scan,
       verdict,
+    osDetection,
       verifying,
       chooseImage,
       acceptPath,

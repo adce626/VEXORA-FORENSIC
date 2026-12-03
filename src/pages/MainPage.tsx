@@ -20,6 +20,7 @@ export function MainPage() {
     image,
     sha256,
     hashPercent,
+    osDetection,
     busy,
     error,
     detail,
@@ -299,6 +300,11 @@ export function MainPage() {
             >
               SHA-256: {sha256 ?? "—"}
             </div>
+            {osDetection ? (
+              <div style={{ fontSize: 13, color: "var(--ink-3)", marginTop: 6 }}>
+                OS: {osDetection.family} {osDetection.banner ? "- " + osDetection.banner : ""}
+              </div>
+            ) : null}
             {hashing ? (
               <div style={{ marginTop: 8 }}>
                 <div style={{ height: 5, borderRadius: 99, background: "#1D2748", overflow: "hidden" }} dir="ltr">

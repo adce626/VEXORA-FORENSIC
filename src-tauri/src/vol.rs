@@ -60,7 +60,8 @@ impl ScanControl {
 /// The plugin paths verified against Volatility 3 2.28.2 on this machine.
 /// `yarascan`/`vadyarascan` are allow-listed but only load when the Python
 /// `yara-x` or `yara-python` module is installed in the engine's environment.
-pub const ALLOWED_PLUGINS: [&str; 19] = [
+pub const ALLOWED_PLUGINS: [&str; 20] = [
+    "banners.Banners",
     "windows.info.Info",
     "windows.svcscan.SvcScan",
     "windows.pslist.PsList",
