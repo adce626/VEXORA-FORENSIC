@@ -1,19 +1,19 @@
-import { pick, t } from "../i18n";
+import { t } from "../i18n";
 import { NavIcon, type IconName } from "./NavIcon";
 import { Logo } from "./Logo";
 import { useStore, type Route } from "../state/store";
 import { APP_NAME, APP_TAGLINE } from "../version";
 
-const ITEMS: { route: Route; icon: IconName; ar: string; en: string }[] = [
-  { route: "main", icon: "newCase", ar: "قضية جديدة", en: "New case" },
-  { route: "analysis", icon: "analysis", ar: "لوحة التحليل", en: "Analysis" },
-  { route: "questions", icon: "analysis", ar: "أسئلة التحقيق", en: "Questions" },
-  { route: "archive", icon: "archive", ar: "أرشيف القضايا", en: "Archive" },
-  { route: "compare", icon: "archive", ar: "مقارنة صور", en: "Compare images" },
-  { route: "ioc", icon: "archive", ar: "بحث المؤشرات", en: "IOC search" },
-  { route: "plugins", icon: "plugins", ar: "مكتبة الإضافات", en: "Plugins" },
-  { route: "reports", icon: "reports", ar: "التقارير", en: "Reports" },
-  { route: "settings", icon: "settings", ar: "الإعدادات", en: "Settings" },
+const ITEMS: { route: Route; icon: IconName; key: string }[] = [
+  { route: "main", icon: "newCase", key: "nav-new-case" },
+  { route: "analysis", icon: "analysis", key: "nav-analysis" },
+  { route: "questions", icon: "analysis", key: "nav-questions" },
+  { route: "archive", icon: "archive", key: "nav-archive" },
+  { route: "compare", icon: "archive", key: "nav-compare" },
+  { route: "ioc", icon: "archive", key: "nav-ioc" },
+  { route: "plugins", icon: "plugins", key: "nav-plugins" },
+  { route: "reports", icon: "reports", key: "nav-reports" },
+  { route: "settings", icon: "settings", key: "nav-settings" },
 ];
 
 /** Full sidebar (232px) used on every screen except Analysis. */
@@ -46,7 +46,7 @@ export function Sidebar({ engineVersion }: { engineVersion: string | null }) {
           onClick={() => go(item.route)}
         >
           <NavIcon name={item.icon} />
-          {pick(lang, item)}
+          {t(lang, item.key)}
         </button>
       ))}
 
@@ -89,8 +89,8 @@ export function Rail() {
           key={item.route}
           type="button"
           className="fs-rail-item"
-          aria-label={pick(lang, item)}
-          title={pick(lang, item)}
+          aria-label={t(lang, item.key)}
+          title={t(lang, item.key)}
           aria-current={route === item.route ? "page" : undefined}
           style={i === 0 ? { marginTop: 16 } : undefined}
           onClick={() => go(item.route)}
