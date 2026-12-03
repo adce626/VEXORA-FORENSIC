@@ -1,4 +1,4 @@
-import { duration, pick, t } from "../i18n";
+import { duration, t } from "../i18n";
 import { useEffect, useState } from "react";
 import { useStore } from "../state/store";
 import { CATS, PLUGINS, PROFILES, type PluginCat, type ProfileId } from "../data/plugins";
@@ -105,7 +105,7 @@ export function PluginsPage() {
                 fontWeight: on ? 600 : 400,
               }}
             >
-              {pick(lang, p)}
+              {t(lang, p.key)}
             </button>
           );
         })}
@@ -129,7 +129,7 @@ export function PluginsPage() {
                 color: "var(--ink)",
               }}
             >
-              {pick(lang, c)}
+              {t(lang, c.key)}
             </button>
           );
         })}
@@ -156,7 +156,7 @@ export function PluginsPage() {
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                 <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                   <span style={{ fontSize: 12, padding: "3px 10px", borderRadius: 99, background: "#1A2443", color: meta.tint }}>
-                    {pick(lang, meta)}
+                    {t(lang, meta.key)}
                   </span>
                   {p.symbols ? (
                     <span
@@ -177,7 +177,7 @@ export function PluginsPage() {
               <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 13, fontWeight: 600, textAlign: "right", overflowWrap: "anywhere" }}>
                 {p.id}
               </div>
-              <div style={{ fontSize: 14, color: "#BDC8E5", flexGrow: 1 }}>{pick(lang, p)}</div>
+              <div style={{ fontSize: 14, color: "#BDC8E5", flexGrow: 1 }}>{t(lang, p.key)}</div>
               <div style={{ fontSize: 11, color: "var(--ink-4)" }}>
                 {timingFor(p.id) ? `~${duration(lang, timingFor(p.id)!.secs)}` : t(lang, "no-timing-yet")}
               </div>
