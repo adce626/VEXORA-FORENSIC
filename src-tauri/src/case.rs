@@ -1305,7 +1305,8 @@ fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, Str
                         }
                     }
 
-                    "windows.netscan.NetScan" | "windows.netstat.NetStat" => {
+                    "windows.netscan.NetScan" | "windows.netstat.NetStat"
+                    | "linux.sockstat.Sockstat" | "mac.netstat.Netstat" => {
                         let mut conns = parse::parse_netscan(&rows);
 
                         for c in &mut conns {
