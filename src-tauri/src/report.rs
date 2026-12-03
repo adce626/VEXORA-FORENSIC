@@ -761,7 +761,7 @@ fn report_html(data: &ReportData) -> String {
     body.push_str("</dl></section>");
 
     if is_custody(data) || data.include_tree {
-        body.push_str("<section><h2>سلسلة العمليات</h2>");
+        if data.report_lang == "en" { body.push_str("<section><h2>Process tree</h2>"); } else { body.push_str("<section><h2>سلسلة العمليات</h2>"); }
         let depth_names: Vec<String> = data
             .procs
             .iter()
@@ -780,7 +780,7 @@ fn report_html(data: &ReportData) -> String {
     }
 
     if is_custody(data) {
-        body.push_str("<section><h2>تشغيل الإضافات</h2>");
+        if data.report_lang == "en" { body.push_str("<section><h2>Plugin runs</h2>"); } else { body.push_str("<section><h2>تشغيل الإضافات</h2>"); }
         body.push_str(&html_table(
             &[
                 "الإضافة",
