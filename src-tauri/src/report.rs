@@ -866,7 +866,7 @@ fn report_html(data: &ReportData) -> String {
                 evidence,
             ]);
         }
-        body.push_str("<section><h2>نتائج قواعد العمليات</h2>");
+        if data.report_lang == "en" { body.push_str("<section><h2>Heuristic rule findings</h2>"); } else { body.push_str("<section><h2>نتائج قواعد العمليات</h2>"); }
         body.push_str(&html_table(&["PID", "القاعدة", "الدرجة", "الدليل"], rows));
         body.push_str("</section>");
     }
@@ -886,7 +886,7 @@ fn report_html(data: &ReportData) -> String {
             .filter(|e| e.verdict == "before-process")
             .count();
         let unmatched = data.events.len() - matched - reused;
-        body.push_str("<section><h2>سجل الأحداث (EVTX)</h2>");
+        if data.report_lang == "en" { body.push_str("<section><h2>Event log (EVTX)</h2>"); } else { body.push_str("<section><h2>سجل الأحداث (EVTX)</h2>"); }
         body.push_str(&format!(
             "<p class=\"muted\">{} حدثاً مستورداً من سجلات Windows: {} مرتبط بعملية، {} إعادة استخدام PID (الحدث أقدم من إنشاء العملية)، {} بلا عملية مطابقة.</p>",
             data.events.len(),
@@ -932,7 +932,7 @@ fn report_html(data: &ReportData) -> String {
                 evidence,
             ]);
         }
-        body.push_str("<section><h2>مناطق الذاكرة (malfind)</h2>");
+        if data.report_lang == "en" { body.push_str("<section><h2>Memory regions (malfind)</h2>"); } else { body.push_str("<section><h2>مناطق الذاكرة (malfind)</h2>"); }
         body.push_str(&html_table(&["PID", "القاعدة", "النوع", "الدليل"], rows));
         body.push_str("</section>");
     }
@@ -956,7 +956,7 @@ fn report_html(data: &ReportData) -> String {
                 conn.state.clone(),
             ]);
         }
-        body.push_str("<section><h2>اتصالات الشبكة</h2>");
+        if data.report_lang == "en" { body.push_str("<section><h2>Network connections</h2>"); } else { body.push_str("<section><h2>اتصالات الشبكة</h2>"); }
         body.push_str(&html_table(
             &["العملية", "البروتوكول", "الطرف", "المنفذ", "الحالة"],
             rows,
@@ -967,11 +967,11 @@ fn report_html(data: &ReportData) -> String {
         for row in data.info.iter().take(60) {
             rows.push(vec![row.key.clone(), row.value.clone()]);
         }
-        body.push_str("<section><h2>بيانات النظام (windows.info)</h2>");
+        if data.report_lang == "en" { body.push_str("<section><h2>System info (windows.info)</h2>"); } else { body.push_str("<section><h2>بيانات النظام (windows.info)</h2>"); }
         body.push_str(&html_table(&["المتغير", "القيمة"], rows));
         body.push_str("</section>");
 
-        body.push_str("<section><h2>الخط الزمني (UTC)</h2>");
+        if data.report_lang == "en" { body.push_str("<section><h2>Timeline (UTC)</h2>"); } else { body.push_str("<section><h2>الخط الزمني (UTC)</h2>"); }
         if data.timeline.is_empty() {
             body.push_str("<p class=\"muted\">لا أحداث لعرضها.</p>");
         } else {
@@ -1009,7 +1009,7 @@ fn report_html(data: &ReportData) -> String {
                     ]
                 })
                 .collect();
-            body.push_str("<section><h2>سجل الأحداث (EVTX)</h2>");
+            if data.report_lang == "en" { body.push_str("<section><h2>Event log (EVTX)</h2>"); } else { body.push_str("<section><h2>سجل الأحداث (EVTX)</h2>"); }
             body.push_str(&format!(
                 "<p class=\"muted\">{} حدثاً مستورداً؛ رُبط كل حدث بعملية من الصورة حين وُجدت.</p>",
                 data.events.len()
@@ -1023,7 +1023,7 @@ fn report_html(data: &ReportData) -> String {
     }
 
     if data.include_mitre {
-        body.push_str("<section><h2>تقنيات ATT&CK المرشّحة (بحاجة لمراجعة)</h2>");
+        if data.report_lang == "en" { body.push_str("<section><h2>Candidate ATT&CK techniques (needs review)</h2>"); } else { body.push_str("<section><h2>تقنيات ATT&CK المرشّحة (بحاجة لمراجعة)</h2>"); }
         if data.attack.is_empty() {
             body.push_str("<p class=\"muted\">لا بطاقة بدون دليل من إحدى الإضافات.</p>");
         } else {
@@ -1045,7 +1045,7 @@ fn report_html(data: &ReportData) -> String {
     }
 
     if data.include_ioc {
-        body.push_str("<section><h2>مؤشرات الاختراق</h2>");
+        if data.report_lang == "en" { body.push_str("<section><h2>Indicators of compromise</h2>"); } else { body.push_str("<section><h2>مؤشرات الاختراق</h2>"); }
         let targets = ioc_targets(data);
         if targets.is_empty() {
             body.push_str("<p class=\"muted\">لا مؤشرات شبكية بلغت وزن الخطر.</p>");
@@ -1060,7 +1060,7 @@ fn report_html(data: &ReportData) -> String {
     }
 
     if data.include_yara {
-        body.push_str("<section><h2>مطابقات YARA</h2>");
+        if data.report_lang == "en" { body.push_str("<section><h2>YARA matches</h2>"); } else { body.push_str("<section><h2>مطابقات YARA</h2>"); }
         if data.yara.is_empty() {
             body.push_str("<p class=\"muted\">لا مطابقات YARA محفوظة لهذه القضية.</p>");
         } else {
@@ -1105,7 +1105,7 @@ fn report_html(data: &ReportData) -> String {
     }
 
     if data.include_files {
-        body.push_str("<section><h2>الملفات المستخرجة والبصمات</h2>");
+        if data.report_lang == "en" { body.push_str("<section><h2>Extracted files and hashes</h2>"); } else { body.push_str("<section><h2>الملفات المستخرجة والبصمات</h2>"); }
         if data.files.is_empty() {
             body.push_str("<p class=\"muted\">لا ملفات مستخرجة من الذاكرة لهذه القضية.</p>");
         } else {
@@ -1147,7 +1147,7 @@ fn report_html(data: &ReportData) -> String {
     }
 
     if !data.notes.is_empty() {
-        body.push_str("<section><h2>دفتر المحلل</h2><ul>");
+        if data.report_lang == "en" { body.push_str("<section><h2>Analyst notebook</h2><ul>"); } else { body.push_str("<section><h2>دفتر المحلل</h2><ul>"); }
         for note in &data.notes {
             body.push_str(&format!(
                 "<li><b>[{}]</b> {} <span class=\"muted\">· {}</span></li>",
@@ -1168,7 +1168,7 @@ fn report_html(data: &ReportData) -> String {
                 entry.detail.clone(),
             ]);
         }
-        body.push_str("<section><h2>سجل التدقيق (UTC)</h2>");
+        if data.report_lang == "en" { body.push_str("<section><h2>Audit log (UTC)</h2>"); } else { body.push_str("<section><h2>سجل التدقيق (UTC)</h2>"); }
         body.push_str(&html_table(&["الوقت", "الإجراء", "التفصيل"], rows));
         body.push_str("</section>");
     }
