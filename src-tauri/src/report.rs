@@ -840,14 +840,11 @@ fn report_html(data: &ReportData) -> String {
     if is_custody(data) {
         if data.report_lang == "en" { body.push_str("<section><h2>Plugin runs</h2>"); } else { body.push_str("<section><h2>تشغيل الإضافات</h2>"); }
         body.push_str(&html_table(
-            &[
-                "الإضافة",
-                "البدء (UTC)",
-                "الانتهاء (UTC)",
-                "الصفوف",
-                "الخروج",
-                "الحالة",
-            ],
+            if data.report_lang == "en" {
+                &["Plugin", "Start (UTC)", "End (UTC)", "Rows", "Exit", "Status"]
+            } else {
+                &["الإضافة", "البدء (UTC)", "الانتهاء (UTC)", "الصفوف", "الخروج", "الحالة"]
+            },
             data.runs
                 .iter()
                 .map(|r| {
@@ -859,7 +856,11 @@ fn report_html(data: &ReportData) -> String {
                         r.exit_code
                             .map(|c| c.to_string())
                             .unwrap_or_else(|| "—".into()),
-                        if r.ok { "ok".into() } else { "failed".into() },
+                        if r.ok {
+                            if data.report_lang == "en" { "ok".into() } else { "ok".into() }
+                        } else {
+                            if data.report_lang == "en" { "failed".into() } else { "failed".into() }
+                        },
                     ]
                 })
                 .collect(),
@@ -1257,7 +1258,11 @@ fn report_html(data: &ReportData) -> String {
             ]);
         }
         if data.report_lang == "en" { body.push_str("<section><h2>Audit log (UTC)</h2>"); } else { body.push_str("<section><h2>سجل التدقيق (UTC)</h2>"); }
-        body.push_str(&html_table(&["الوقت", "الإجراء", "التفصيل"], rows));
+        if data.report_lang == "en" {
+            body.push_str(&html_table(&["Time", "Action", "Detail"], rows));
+        } else {
+            body.push_str(&html_table(&["الوقت", "الإجراء", "التفصيل"], rows));
+        }
         body.push_str("</section>");
     }
 
