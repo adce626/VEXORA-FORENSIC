@@ -3066,6 +3066,9 @@ fn detect_os_blocking(app: AppHandle, input: DetectOsInput) -> Result<OsDetectio
         if let Some(state) = app.try_state::<AppState>() {
             if let Ok(conn) = lock(&state) {
                 let _ = db::set_case_os_family(&conn, cid, family);
+                if family != "windows" && !banner.is_empty() {
+                    let _ = db::set_case_os_name(&conn, cid, &banner);
+                }
             }
         }
     }

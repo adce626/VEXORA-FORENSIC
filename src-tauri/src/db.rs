@@ -777,6 +777,15 @@ pub fn set_case_os_family(conn: &Connection, id: &str, family: &str) -> Result<(
     Ok(())
 }
 
+pub fn set_case_os_name(conn: &Connection, id: &str, name: &str) -> Result<(), String> {
+    conn.execute(
+        "UPDATE cases SET os_name = COALESCE(?2, os_name) WHERE id = ?1",
+        params![id, name],
+    )
+    .map_err(|e| format!("تعذر تحديث اسم نظام التشغيل: {e}"))?;
+    Ok(())
+}
+
 pub fn insert_info_rows(
     conn: &mut Connection,
     case_id: &str,
