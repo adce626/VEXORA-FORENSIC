@@ -1,17 +1,13 @@
 import { pick, t } from "../i18n";
 import { useEffect, useMemo, useState } from "react";
 import { useStore } from "../state/store";
+import { formatBytes } from "../lib/fmt";
 import { useCases } from "../state/caseStore";
 import { PROFILES, shortPluginName, type ProfileId } from "../data/plugins";
 import { pluginsFor, useProfileOverrides } from "../data/profileStore";
 import { EmptyState, FolderIcon } from "../components/Bits";
 import { isDesktop } from "../lib/ipc";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-
-function formatSize(bytes: number): string {
-  const gb = bytes / 1073741824;
-  return gb >= 1 ? `${gb.toFixed(2)} GB` : `${(bytes / 1048576).toFixed(1)} MB`;
-}
 
 export function MainPage() {
   const { lang, update } = useStore();
@@ -287,7 +283,7 @@ export function MainPage() {
             </div>
             <div style={{ fontSize: 13, color: "var(--accent-text)" }}>
               {image
-                ? `${formatSize(image.size)} · ${t(lang, "read-only")}`
+                ? `${formatBytes(lang, image.size)} · ${t(lang, "read-only")}`
                 : t(lang, "the-hash-is-computed-before-any-analysis")}
             </div>
             <div
