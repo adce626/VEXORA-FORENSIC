@@ -551,19 +551,19 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
           {
             label: t(lang, "processes"),
             // A count is only shown when a listing plugin actually ran.
-            value: ran(["windows.pstree.PsTree", "windows.pslist.PsList"]) ? data?.procs.length : undefined,
+            value: ran(["windows.pstree.PsTree", "windows.pslist.PsList", "linux.pslist.PsList", "mac.pslist.PsList"]) ? data?.procs.length : undefined,
             tone: undefined,
             note: undefined,
           },
           {
             label: t(lang, "network-connections"),
-            value: ran(["windows.netscan.NetScan", "windows.netstat.NetStat"]) ? data?.net.length : undefined,
+            value: ran(["windows.netscan.NetScan", "windows.netstat.NetStat", "linux.netscan.NetScan", "mac.netstat.NetStat"]) ? data?.net.length : undefined,
             tone: "var(--blue)",
             note: undefined,
           },
           {
             label: t(lang, "suspicious-memory-regions"),
-            value: memHits || (ran(["windows.malware.malfind.Malfind", "windows.malfind.Malfind"]) ? 0 : undefined),
+            value: memHits || (ran(["windows.malware.malfind.Malfind", "windows.malfind.Malfind", "linux.malfind.Malfind", "mac.malfind.Malfind"]) ? 0 : undefined),
             tone: "var(--amber)",
             note: t(lang, "malfind-needs-validation"),
           },
