@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { useStore } from "./store";
+import { t } from "../i18n";
 import * as ipc from "../lib/ipc";
 
 type Busy = null | "hash" | "case" | "info" | "scan";
@@ -42,7 +43,7 @@ type CaseStore = {
 const Ctx = createContext<CaseStore | null>(null);
 
 export function CaseProvider({ children }: { children: ReactNode }) {
-  const { settings, go } = useStore();
+  const { settings, go, lang } = useStore();
   const [image, setImage] = useState<ipc.ImageMeta | null>(null);
   const [sha256, setSha256] = useState<string | null>(null);
   const [hashPercent, setHashPercent] = useState(0);
@@ -107,7 +108,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
   const probeEngine = useCallback(
     async (configured?: string) => {
       if (!ipc.isDesktop()) {
-        setEngineError("كشف المحرك يعمل داخل تطبيق سطح المكتب فقط.");
+        setEngineError(t(lang, "desktop-only-engine"));
         return;
       }
       setEngineError(null);
@@ -119,7 +120,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
         setEngineError(String(e));
       }
     },
-    [settings.volPath],
+    [settings.volPath, lang],
   );
 
   useEffect(() => {
@@ -182,14 +183,14 @@ export function CaseProvider({ children }: { children: ReactNode }) {
     setImage({ path: "", name, size });
     setSha256(null);
     setBusy(null);
-    setError("حساب البصمة وتشغيل المحرك يعملان داخل تطبيق سطح المكتب فقط.");
-  }, []);
+    setError(t(lang, "desktop-only-hash"));
+  }, [lang]);
 
   const startAnalysis = useCallback(
     async (plugins: string[]) => {
       if (!image || !sha256) return;
       if (!ipc.isDesktop()) {
-        setError("شغّل التحليل من تطبيق سطح المكتب.");
+        setError(t(lang, "desktop-only-run"));
         return;
       }
       setError(null);
@@ -237,7 +238,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
         setBusy(null);
       }
     },
-    [image, sha256, settings, engine, refreshCases, go],
+    [image, sha256, settings, engine, refreshCases, go, lang],
   );
 
   const stopScan = useCallback(async () => {

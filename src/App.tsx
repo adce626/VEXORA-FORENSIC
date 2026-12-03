@@ -12,14 +12,15 @@ import { PluginsPage } from "./pages/PluginsPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { useStore } from "./state/store";
+import { t } from "./i18n";
 import { CaseProvider, useCases } from "./state/caseStore";
 import type { AttackCard, CaseData, CaseSummary } from "./types";
 import type { FindingRow } from "./lib/ipc";
 
-const LEVEL_LABEL: Record<string, { ar: string; en: string }> = {
-  high: { ar: "خطر عالٍ", en: "high risk" },
-  sus: { ar: "مشبوه", en: "suspicious" },
-  clean: { ar: "لا مؤشرات", en: "no indicators" },
+const LEVEL_LABEL: Record<string, string> = {
+  high: "level-high",
+  sus: "level-sus",
+  clean: "level-clean",
 };
 
 const TONE_OF: Record<string, "danger" | "warn" | "review"> = {
@@ -88,7 +89,7 @@ function Shell() {
         sha256: detail.record.sha256,
         engine: detail.record.volVersion,
         score: detail.assessment?.score ?? null,
-        scoreLevel: level ? (lang === "ar" ? LEVEL_LABEL[level].ar : LEVEL_LABEL[level].en) : null,
+        scoreLevel: level ? t(lang, LEVEL_LABEL[level]) : null,
         matched: detail.assessment?.matched ?? null,
         rulesCount: detail.assessment?.rulesCount ?? null,
         findingsCount: detail.findings.length,
