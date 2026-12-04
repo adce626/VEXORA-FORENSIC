@@ -267,6 +267,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/backup.ps1
 
 <br/>
 
+## Code signing & release
+
+The NSIS installer is signed with Authenticode when the `WINDOWS_CERTIFICATE` and
+`WINDOWS_CERTIFICATE_PASSWORD` secrets are set (see [docs/CODE-SIGNING.md](docs/CODE-SIGNING.md)).
+Without them the build stays unsigned and `scripts/sign-release.ps1` prints a warning instead of
+failing. The installer embeds the WebView2 bootstrapper (`webviewInstallMode = embedBootstrapper`)
+so it works on machines without network access to Microsoft's CDN.
+
+A clean-machine smoke test (silent install + engine check) lives in `clean-build.yml`
+(`installer-smoke` job) and should be run (`workflow_dispatch`) before every release.
+
 ## Licence
 
 Released under the **Volatility Software License 1.0** ([LICENSE](LICENSE)). This is not a free choice: VSL 1.0 covers the Volatility 3 engine VEXORA runs and parses, and requires software built on it to be published under the same terms, source included. This repository is that publication.

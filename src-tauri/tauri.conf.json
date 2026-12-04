@@ -48,7 +48,8 @@
       "nsis": {
         "installMode": "currentUser",
         "languages": ["Arabic", "English"],
-        "installerIcon": "icons/icon.ico"
+        "installerIcon": "icons/icon.ico",
+        "webviewInstallMode": "embedBootstrapper"
       }
     }
   }
