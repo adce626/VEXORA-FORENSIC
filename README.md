@@ -21,7 +21,7 @@ application.
 ![licence](https://img.shields.io/badge/licence-VSL%201.0-8b5cf6)
 
 <a href="https://github.com/adce626/VEXORA-FORENSIC/releases/latest">⬇️ <b>Download the installer</b></a> ·
-<a href="#the-app">🖼️ Screens</a> · <a href="#what-it-does">🔍 Features</a> ·
+<a href="#screenshots">🖼️ Screens</a> · <a href="#what-it-does">🔍 Features</a> ·
 <a href="#how-a-case-flows">🧭 Flow</a> · <a href="#quick-start">⚡ Quick start</a> ·
 <a href="#independent-package-verification">🛡️ Verify a package</a> ·
 <a href="#بالعربية">🇸🇦 العربية</a>
@@ -30,10 +30,117 @@ application.
 
 ---
 
-## The app
+<a id="screenshots"></a>
 
-Real captures of **VEXORA 2.0.9** on a real case (`Win11Dump`, Windows 11), taken from the running
-desktop app by [`scripts/readme-shots.mjs`](scripts/readme-shots.mjs) — not mockups.
+## Screenshots
+
+Real captures of **VEXORA 2.1.0** on a real case (`Win11Dump`, Windows 11), taken from the running
+desktop app — not mockups. Arabic UI, RTL; the same screens exist in English (LTR).
+
+### At a glance
+
+<table>
+<tr>
+  <td align="center" width="50%">
+    <a href="screenshots/main.png"><img src="screenshots/main.png" alt="Main page — new case and scan profile" /></a><br/>
+    <b>Main</b> — new case, memory map and scan profile
+  </td>
+  <td align="center" width="50%">
+    <a href="screenshots/analysis.png"><img src="screenshots/analysis.png" alt="Analysis dashboard" /></a><br/>
+    <b>Analysis</b> — coverage, risk score, process tree, MITRE
+  </td>
+</tr>
+<tr>
+  <td align="center">
+    <a href="screenshots/plugins.png"><img src="screenshots/plugins.png" alt="Plugin library" /></a><br/>
+    <b>Plugins</b> — allow-listed Volatility plugins, grouped and locked per profile
+  </td>
+  <td align="center">
+    <a href="screenshots/reports.png"><img src="screenshots/reports.png" alt="Reports" /></a><br/>
+    <b>Reports</b> — live preview, three templates, DOCX/PDF/JSON export
+  </td>
+</tr>
+<tr>
+  <td align="center">
+    <a href="screenshots/archive.png"><img src="screenshots/archive.png" alt="Case archive" /></a><br/>
+    <b>Archive</b> — saved cases and re-open
+  </td>
+  <td align="center">
+    <a href="screenshots/settings.png"><img src="screenshots/settings.png" alt="Settings" /></a><br/>
+    <b>Settings</b> — engine status, symbols, appearance
+  </td>
+</tr>
+</table>
+
+### In action
+
+Full-page captures from a live run (Arabic UI, RTL).
+
+<table>
+<tr>
+  <td align="center" width="50%">
+    <a href="screenshots/live-main.png"><img src="screenshots/live-main.png" alt="Live main page" /></a><br/>
+    <b>Live main</b> — case open, scan running
+  </td>
+  <td align="center" width="50%">
+    <a href="screenshots/live-archive.png"><img src="screenshots/live-archive.png" alt="Live archive" /></a><br/>
+    <b>Live archive</b> — case list during a run
+  </td>
+</tr>
+</table>
+
+### Deep dive (real case)
+
+Selected captures from the real-case walkthrough.
+
+<table>
+<tr>
+  <td align="center" width="33%">
+    <a href="screenshots/phase3-analysis-real.png"><img src="screenshots/phase3-analysis-real.png" alt="Phase 3 analysis" /></a><br/>
+    <b>Phase 3</b> — analysis
+  </td>
+  <td align="center" width="33%">
+    <a href="screenshots/phase4-analysis-real.png"><img src="screenshots/phase4-analysis-real.png" alt="Phase 4 analysis" /></a><br/>
+    <b>Phase 4</b> — analysis
+  </td>
+  <td align="center" width="33%">
+    <a href="screenshots/phase5-analysis-real.png"><img src="screenshots/phase5-analysis-real.png" alt="Phase 5 analysis" /></a><br/>
+    <b>Phase 5</b> — analysis
+  </td>
+</tr>
+<tr>
+  <td align="center">
+    <a href="screenshots/phase5-attack-real.png"><img src="screenshots/phase5-attack-real.png" alt="Attack view" /></a><br/>
+    <b>Attack</b> — injection lab
+  </td>
+  <td align="center">
+    <a href="screenshots/phase5-network-real.png"><img src="screenshots/phase5-network-real.png" alt="Network view" /></a><br/>
+    <b>Network</b> — connections
+  </td>
+  <td align="center">
+    <a href="screenshots/phase5-reports-real.png"><img src="screenshots/phase5-reports-real.png" alt="Reports view" /></a><br/>
+    <b>Reports</b> — real case
+  </td>
+</tr>
+<tr>
+  <td align="center">
+    <a href="screenshots/phase4-details-real.png"><img src="screenshots/phase4-details-real.png" alt="Details view" /></a><br/>
+    <b>Details</b>
+  </td>
+  <td align="center">
+    <a href="screenshots/phase5-archive-real.png"><img src="screenshots/phase5-archive-real.png" alt="Archive view" /></a><br/>
+    <b>Archive</b>
+  </td>
+  <td align="center">
+    <a href="screenshots/phase5-archive-scores.png"><img src="screenshots/phase5-archive-scores.png" alt="Archive scores" /></a><br/>
+    <b>Scores</b>
+  </td>
+</tr>
+</table>
+
+### Bilingual (Arabic ⇄ English)
+
+Expanded full-page captures of the running desktop app.
 
 <table>
 <tr>
@@ -65,19 +172,6 @@ desktop app by [`scripts/readme-shots.mjs`](scripts/readme-shots.mjs) — not mo
   <td align="center"><b>Reports</b> — live preview before PDF, DOCX or JSON export</td>
 </tr>
 </table>
-
-
-## Screenshots (full page)
-
-Expanded full-page captures of the running desktop app (Arabic UI, RTL).
-
-| | |
-|---|---|
-| ![Main page](screenshot-1-main.png) | ![Archive](screenshot-2-archive.png) |
-| Main — new case & scan profile | Archive — saved cases |
-| ![Reports](screenshot-3-reports.png) | ![Settings](screenshot-4-settings.png) |
-| Reports — templates & export | Settings — engine & appearance |
-
 
 ---
 
@@ -388,3 +482,15 @@ publication.
 - [legal/LIBRARY-NOTICES.md](legal/LIBRARY-NOTICES.md) — every Rust crate and npm package inside the
   build, generated from the lockfiles with `node scripts/notices.mjs`.
 
+---
+
+<a id="بالعربية"></a>
+
+## بالعربية
+
+VEXORA هو استوديو جنائي لذاكرة Windows يعمل كاملاً على الجهاز: تجزئة SHA-256 عند الاستلام، محرك
+Volatility 3 مُتحقق من 1,408 ملف، سلسلة تدقيق مُسلسلة بالتجزئة، وتقارير (DOCX/PDF/JSON) يُمكن لأي طرف
+ثالث التحقق منها عبر `vexora-verify` دون قاعدة بيانات أو محرك أو شبكة. الوضع بدون إنترنت هو
+الافتراضي، وليس خياراً. الأيقونات والواجهة (عربي/إنجليزي، RTL) مصمّمة أولاً بالعربية.
+
+EOF

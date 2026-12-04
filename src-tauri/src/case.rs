@@ -376,19 +376,24 @@ pub struct VerifyImageResult {
 
 /// Re-hashes the case image and compares it to the recorded SHA-256 (chain of custody).
 #[tauri::command]
-pub async fn verify_image_hash(app: AppHandle, case_id: String) -> Result<VerifyImageResult, String> {
+pub async fn verify_image_hash(
+    app: AppHandle,
+    case_id: String,
+) -> Result<VerifyImageResult, String> {
     tauri::async_runtime::spawn_blocking(move || verify_image_hash_blocking(app, case_id))
         .await
         .map_err(|e| format!("فشل التحقق من الصورة: {e}"))?
 }
 
-fn verify_image_hash_blocking(app: AppHandle, case_id: String) -> Result<VerifyImageResult, String> {
+fn verify_image_hash_blocking(
+    app: AppHandle,
+    case_id: String,
+) -> Result<VerifyImageResult, String> {
     let state = app.state::<AppState>();
     let record = {
         let conn = lock(&state)?;
         db::ensure_open(&conn, &case_id)?;
-        db::get_case(&conn, &case_id)?
-            .ok_or_else(|| format!("القضية غير موجودة: {case_id}"))?
+        db::get_case(&conn, &case_id)?.ok_or_else(|| format!("القضية غير موجودة: {case_id}"))?
     };
 
     let image = PathBuf::from(&record.image_path);
@@ -409,7 +414,10 @@ fn verify_image_hash_blocking(app: AppHandle, case_id: String) -> Result<VerifyI
             &conn,
             Some(&case_id),
             "image.verify",
-            &format!("expected={} computed={} result={}", record.sha256, computed, verdict),
+            &format!(
+                "expected={} computed={} result={}",
+                record.sha256, computed, verdict
+            ),
         )?;
     }
 
@@ -946,6 +954,16 @@ fn run_info_blocking(app: AppHandle, input: RunInput) -> Result<CaseDetail, Stri
     })
 }
 
+/// Volatility restarts its meter for every phase (caches, FileLayer, PDB) and
+/// finishes each of them at 100, so a plugin that is still working can report
+/// 100. A running plugin therefore never reads as done: the highest value seen
+/// wins, capped one short of the end, and a restart to a lower value is ignored.
+fn advance_percent(last: u32, reported: u32) -> Option<u32> {
+    let next = reported.min(99);
+
+    (next > last).then_some(next)
+}
+
 /// Reads Volatility's `Progress: 64.75` line, with or without a `%` sign.
 fn progress_percent(line: &str) -> Option<u32> {
     let after = line.rsplit_once("Progress:")?.1;
@@ -1197,9 +1215,8 @@ fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, Str
             }
         };
 
-        let running_eta = predicted_current.map(|secs| {
-            (secs.ceil() as u64).saturating_add(rest_after.unwrap_or(0))
-        });
+        let running_eta = predicted_current
+            .map(|secs| (secs.ceil() as u64).saturating_add(rest_after.unwrap_or(0)));
 
         let _ = app.emit(
             "fs://scan",
@@ -1255,13 +1272,13 @@ fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, Str
             &[],
             Some(&state.scan),
             Some(Box::new(move |line| {
-                let Some(percent) = progress_percent(line) else {
+                let Some(reported) = progress_percent(line) else {
                     return;
                 };
 
-                if percent == last_percent.get() {
+                let Some(percent) = advance_percent(last_percent.get(), reported) else {
                     return;
-                }
+                };
 
                 last_percent.set(percent);
 
@@ -3314,7 +3331,7 @@ fn detect_os_blocking(app: AppHandle, input: DetectOsInput) -> Result<OsDetectio
 
 #[cfg(test)]
 mod tests {
-    use super::{progress_percent, resume_pending};
+    use super::{advance_percent, progress_percent, resume_pending};
 
     #[test]
     fn volatility_progress_lines_are_parsed() {
@@ -3323,6 +3340,18 @@ mod tests {
         assert_eq!(progress_percent("\rProgress: 0.4"), Some(0));
         assert_eq!(progress_percent("Progress: n/a"), None);
         assert_eq!(progress_percent("Scanning 50%"), None);
+    }
+
+    #[test]
+    fn a_running_plugin_never_reads_as_finished() {
+        // Volatility ends every phase at 100 and restarts the next one at 0, so
+        // the bar advances on the highest value and stops one short of the end.
+        assert_eq!(advance_percent(0, 15), Some(15));
+        assert_eq!(advance_percent(15, 64), Some(64));
+        assert_eq!(advance_percent(64, 100), Some(99));
+        assert_eq!(advance_percent(99, 100), None);
+        assert_eq!(advance_percent(99, 0), None);
+        assert_eq!(advance_percent(97, 3), None);
     }
 
     /// One row of `db::runs`; only the plugin and the verdict decide a resume.
@@ -3379,7 +3408,10 @@ mod tests {
         ];
 
         let (pending, skipped) = resume_pending(&requested, &runs);
-        assert_eq!(pending, names(&["windows.pslist.PsList", "windows.malfind.Malfind"]));
+        assert_eq!(
+            pending,
+            names(&["windows.pslist.PsList", "windows.malfind.Malfind"])
+        );
         assert_eq!(skipped, 0);
 
         // Once the retry succeeds the next resume skips it.

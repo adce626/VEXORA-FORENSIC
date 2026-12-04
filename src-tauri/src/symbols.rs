@@ -49,8 +49,8 @@ pub fn symbols_cache(symbols_dir: String) -> Result<SymbolCache, String> {
         });
     }
 
-    let (files, bytes, kernels) = scan_all(&dir)
-        .map_err(|e| format!("تعذر قراءة مجلد الرموز {}: {e}", dir.display()))?;
+    let (files, bytes, kernels) =
+        scan_all(&dir).map_err(|e| format!("تعذر قراءة مجلد الرموز {}: {e}", dir.display()))?;
 
     Ok(SymbolCache {
         dir: dir.to_string_lossy().to_string(),
@@ -77,8 +77,8 @@ pub fn prepare_symbols(
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("تعذر إنشاء مجلد الرموز {}: {e}", dir.display()))?;
 
-    let before = scan_all(&dir)
-        .map_err(|e| format!("تعذر قراءة مجلد الرموز {}: {e}", dir.display()))?;
+    let before =
+        scan_all(&dir).map_err(|e| format!("تعذر قراءة مجلد الرموز {}: {e}", dir.display()))?;
 
     let engine = vol::resolve_engine(&vol_path)?;
     let opts = RunOpts {

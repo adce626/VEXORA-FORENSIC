@@ -302,8 +302,13 @@ pub async fn yara_scan_files(
     let python = yara_python(&input.vol_path)?;
     let script = yara_tmp("py");
     let out = yara_tmp("json");
-    let paths_file = input.paths.as_ref().filter(|p| !p.is_empty()).map(|_| yara_tmp("json"));
-    std::fs::write(&script, YARA_FILE_SCAN_PY).map_err(|e| format!("تعذر كتابة سكربت YARA: {e}"))?;
+    let paths_file = input
+        .paths
+        .as_ref()
+        .filter(|p| !p.is_empty())
+        .map(|_| yara_tmp("json"));
+    std::fs::write(&script, YARA_FILE_SCAN_PY)
+        .map_err(|e| format!("تعذر كتابة سكربت YARA: {e}"))?;
     if let (Some(file), Some(list)) = (&paths_file, &input.paths) {
         let absolute: Vec<String> = list
             .iter()
@@ -316,8 +321,11 @@ pub async fn yara_scan_files(
                 }
             })
             .collect();
-        std::fs::write(file, serde_json::to_vec(&absolute).map_err(|e| e.to_string())?)
-            .map_err(|e| format!("تعذر كتابة قائمة ملفات YARA: {e}"))?;
+        std::fs::write(
+            file,
+            serde_json::to_vec(&absolute).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| format!("تعذر كتابة قائمة ملفات YARA: {e}"))?;
     }
     let max_files = input.max_files.unwrap_or(5000).clamp(1, 20_000);
     let mut cmd = std::process::Command::new(&python);
@@ -325,7 +333,12 @@ pub async fn yara_scan_files(
         .arg(&rules)
         .arg(&root)
         .arg(&out)
-        .arg(paths_file.as_ref().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| "-".to_string()))
+        .arg(
+            paths_file
+                .as_ref()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| "-".to_string()),
+        )
         .arg(max_files.to_string())
         .env("PYTHONUTF8", "1")
         .env("PYTHONIOENCODING", "utf-8")
@@ -335,7 +348,9 @@ pub async fn yara_scan_files(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let output = cmd.output().map_err(|e| format!("تعذر تشغيل YARA-X: {e}"))?;
+    let output = cmd
+        .output()
+        .map_err(|e| format!("تعذر تشغيل YARA-X: {e}"))?;
     let _ = std::fs::remove_file(&script);
     if let Some(p) = &paths_file {
         let _ = std::fs::remove_file(p);
@@ -354,7 +369,8 @@ pub async fn yara_scan_files(
     }
     let text = std::fs::read_to_string(&out).map_err(|e| format!("تعذر قراءة نتيجة YARA: {e}"))?;
     let _ = std::fs::remove_file(&out);
-    let parsed: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("نتيجة YARA غير صالحة: {e}"))?;
+    let parsed: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("نتيجة YARA غير صالحة: {e}"))?;
     let scanned = parsed["scanned"].as_u64().unwrap_or(0) as usize;
     let skipped = parsed["skipped"].as_u64().unwrap_or(0) as usize;
     let matches: Vec<YaraFileMatch> = parsed["matches"]
@@ -367,7 +383,11 @@ pub async fn yara_scan_files(
                         namespace: m["namespace"].as_str().map(|s| s.to_string()),
                         tags: m["tags"]
                             .as_array()
-                            .map(|t| t.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                            .map(|t| {
+                                t.iter()
+                                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                                    .collect()
+                            })
                             .unwrap_or_default(),
                         path: m["path"].as_str().unwrap_or_default().to_string(),
                         rel: m["rel"].as_str().unwrap_or_default().to_string(),
@@ -384,7 +404,11 @@ pub async fn yara_scan_files(
         .take(YARA_STORE_LIMIT)
         .map(|m| db::YaraMatchRow {
             rule: m.rule.clone(),
-            component: if m.tags.is_empty() { m.namespace.clone() } else { Some(m.tags.join(",")) },
+            component: if m.tags.is_empty() {
+                m.namespace.clone()
+            } else {
+                Some(m.tags.join(","))
+            },
             target: Some(m.rel.clone()),
             pid: None,
             offset: None,
@@ -423,7 +447,11 @@ pub async fn yara_scan_files(
         rules_sha256,
         note: format!(
             "فُحص {scanned} ملفاً من أصل الاستخراج؛ {stored} مطابقة YARA محفوظة{}.",
-            if truncated { " (اقتُطع العدد عند الحد الأقصى)" } else { "" }
+            if truncated {
+                " (اقتُطع العدد عند الحد الأقصى)"
+            } else {
+                ""
+            }
         ),
     })
 }

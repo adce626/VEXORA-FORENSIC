@@ -161,11 +161,14 @@ function Shell() {
 
   return (
     <>
+      <a href="#main-content" className="fs-skip-link">
+        {lang === "ar" ? "تخطّ إلى المحتوى" : "Skip to content"}
+      </a>
       <GlobalSearch />
       <TitleBar engine={engineLabel} />
       <div className="fs-shell">
         {route === "analysis" ? <Rail /> : <Sidebar engineVersion={engine?.version ?? null} />}
-        <main className={`fs-main${route === "analysis" ? "" : " dotted"}`}>
+        <main id="main-content" className={`fs-main${route === "analysis" ? "" : " dotted"}`}>
           {route === "main" ? <MainPage /> : null}
           {route === "analysis" ? <AnalysisPage data={data} detail={detail} /> : null}
           {route === "questions" ? <QuestionsPage /> : null}

@@ -103,8 +103,16 @@ fn reports_dir(record: &CaseRecord) -> PathBuf {
 }
 
 /// The seal binds the case, the moment, the chain head and the report hashes.
-pub fn seal_hash(case_id: &str, sealed_utc: &str, chain_head: &str, reports: &str, image_sha256: &str) -> String {
-    crate::hash::sha256_hex(format!("{case_id}\n{sealed_utc}\n{chain_head}\n{reports}\n{image_sha256}").as_bytes())
+pub fn seal_hash(
+    case_id: &str,
+    sealed_utc: &str,
+    chain_head: &str,
+    reports: &str,
+    image_sha256: &str,
+) -> String {
+    crate::hash::sha256_hex(
+        format!("{case_id}\n{sealed_utc}\n{chain_head}\n{reports}\n{image_sha256}").as_bytes(),
+    )
 }
 
 pub fn state(conn: &Connection, case_id: &str) -> Result<SealInfo, String> {
@@ -114,29 +122,36 @@ pub fn state(conn: &Connection, case_id: &str) -> Result<SealInfo, String> {
     let seal = db::open_seal(conn, case_id)?;
     let current = report_files(&reports_dir(&record));
 
-    let (reports, reports_match, sealed_utc, stored_seal_hash, reason, signature, public_key) = match &seal
-    {
-        Some(row) => {
-            let recorded: Vec<ReportFile> = serde_json::from_str(&row.reports).unwrap_or_default();
-            let same = recorded.len() == current.len()
-                && recorded.iter().zip(current.iter()).all(|(a, b)| a == b);
-            (
-                recorded,
-                Some(same),
-                Some(row.sealed_utc.clone()),
-                Some(row.seal_hash.clone()),
-                row.reopen_reason.clone(),
-                row.signature.clone(),
-                row.public_key.clone(),
-            )
-        }
-        None => (current, None, None, None, None, None, None),
-    };
+    let (reports, reports_match, sealed_utc, stored_seal_hash, reason, signature, public_key) =
+        match &seal {
+            Some(row) => {
+                let recorded: Vec<ReportFile> =
+                    serde_json::from_str(&row.reports).unwrap_or_default();
+                let same = recorded.len() == current.len()
+                    && recorded.iter().zip(current.iter()).all(|(a, b)| a == b);
+                (
+                    recorded,
+                    Some(same),
+                    Some(row.sealed_utc.clone()),
+                    Some(row.seal_hash.clone()),
+                    row.reopen_reason.clone(),
+                    row.signature.clone(),
+                    row.public_key.clone(),
+                )
+            }
+            None => (current, None, None, None, None, None, None),
+        };
 
     let seal_hash_matches = match &seal {
         Some(row) => {
             // recompute with current record image hash
-            let recomputed = seal_hash(case_id, row.sealed_utc.as_str(), &row.chain_head, &row.reports, &record.sha256);
+            let recomputed = seal_hash(
+                case_id,
+                row.sealed_utc.as_str(),
+                &row.chain_head,
+                &row.reports,
+                &record.sha256,
+            );
             Some(recomputed == row.seal_hash)
         }
         None => None,

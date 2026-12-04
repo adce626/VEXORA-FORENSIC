@@ -95,18 +95,31 @@ async fn lookup_virustotal(
         .await
         .map_err(|e| format!("تعذر الاتصال بـ VirusTotal: {e}"))?;
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(("not_found".into(), "unknown".into(), "لم تُرصد البصمة في VirusTotal.".into()));
+        return Ok((
+            "not_found".into(),
+            "unknown".into(),
+            "لم تُرصد البصمة في VirusTotal.".into(),
+        ));
     }
-    if resp.status() == reqwest::StatusCode::UNAUTHORIZED || resp.status() == reqwest::StatusCode::FORBIDDEN {
+    if resp.status() == reqwest::StatusCode::UNAUTHORIZED
+        || resp.status() == reqwest::StatusCode::FORBIDDEN
+    {
         return Err("مفتاح VirusTotal مرفوض أو غير مخوّل.".into());
     }
     if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
-        return Ok(("rate_limited".into(), "unknown".into(), "VirusTotal رفض الطلب (429).".into()));
+        return Ok((
+            "rate_limited".into(),
+            "unknown".into(),
+            "VirusTotal رفض الطلب (429).".into(),
+        ));
     }
     if !resp.status().is_success() {
         return Err(format!("VirusTotal أعاد الحالة {}", resp.status()));
     }
-    let v: serde_json::Value = resp.json().await.map_err(|e| format!("رد VirusTotal غير صالح: {e}"))?;
+    let v: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("رد VirusTotal غير صالح: {e}"))?;
     let attrs = &v["data"]["attributes"];
     let stats = &attrs["last_analysis_stats"];
     let malicious = stats["malicious"].as_i64().unwrap_or(0);
@@ -128,7 +141,11 @@ async fn lookup_virustotal(
         verdict.into(),
         format!(
             "malicious={malicious} suspicious={suspicious} undetected={undetected}{}",
-            if name.is_empty() { String::new() } else { format!(" name={name}") }
+            if name.is_empty() {
+                String::new()
+            } else {
+                format!(" name={name}")
+            }
         ),
     ))
 }
@@ -144,20 +161,36 @@ async fn lookup_malwarebazaar(
     if let Some(key) = key {
         req = req.header("Auth-Key", key);
     }
-    let resp = req.send().await.map_err(|e| format!("تعذر الاتصال بـ MalwareBazaar: {e}"))?;
-    if resp.status() == reqwest::StatusCode::UNAUTHORIZED || resp.status() == reqwest::StatusCode::FORBIDDEN {
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("تعذر الاتصال بـ MalwareBazaar: {e}"))?;
+    if resp.status() == reqwest::StatusCode::UNAUTHORIZED
+        || resp.status() == reqwest::StatusCode::FORBIDDEN
+    {
         return Err("مفتاح MalwareBazaar مرفوض أو غير مخوّل.".into());
     }
     if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
-        return Ok(("rate_limited".into(), "unknown".into(), "MalwareBazaar رفض الطلب (429).".into()));
+        return Ok((
+            "rate_limited".into(),
+            "unknown".into(),
+            "MalwareBazaar رفض الطلب (429).".into(),
+        ));
     }
     if !resp.status().is_success() {
         return Err(format!("MalwareBazaar أعاد الحالة {}", resp.status()));
     }
-    let v: serde_json::Value = resp.json().await.map_err(|e| format!("رد MalwareBazaar غير صالح: {e}"))?;
+    let v: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("رد MalwareBazaar غير صالح: {e}"))?;
     let status = v["query_status"].as_str().unwrap_or("");
     if status == "hash_not_found" || status == "no_results" || status == "illegal_hash" {
-        return Ok(("not_found".into(), "unknown".into(), "البصمة غير موجودة في MalwareBazaar.".into()));
+        return Ok((
+            "not_found".into(),
+            "unknown".into(),
+            "البصمة غير موجودة في MalwareBazaar.".into(),
+        ));
     }
     if status != "ok" {
         return Err(format!("MalwareBazaar أعاد query_status={status}"));
@@ -171,9 +204,21 @@ async fn lookup_malwarebazaar(
         "malicious".into(),
         format!(
             "signature={}{}{}",
-            if signature.is_empty() { "unknown" } else { signature },
-            if name.is_empty() { String::new() } else { format!(" file={name}") },
-            if first.is_empty() { String::new() } else { format!(" first_seen={first}") }
+            if signature.is_empty() {
+                "unknown"
+            } else {
+                signature
+            },
+            if name.is_empty() {
+                String::new()
+            } else {
+                format!(" file={name}")
+            },
+            if first.is_empty() {
+                String::new()
+            } else {
+                format!(" first_seen={first}")
+            }
         ),
     ))
 }
@@ -188,15 +233,26 @@ async fn lookup_hashlookup(
         .await
         .map_err(|e| format!("تعذر الاتصال بـ HashLookup: {e}"))?;
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(("not_found".into(), "unknown".into(), "البصمة غير موجودة في HashLookup.".into()));
+        return Ok((
+            "not_found".into(),
+            "unknown".into(),
+            "البصمة غير موجودة في HashLookup.".into(),
+        ));
     }
     if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
-        return Ok(("rate_limited".into(), "unknown".into(), "HashLookup رفض الطلب (429).".into()));
+        return Ok((
+            "rate_limited".into(),
+            "unknown".into(),
+            "HashLookup رفض الطلب (429).".into(),
+        ));
     }
     if !resp.status().is_success() {
         return Err(format!("HashLookup أعاد الحالة {}", resp.status()));
     }
-    let v: serde_json::Value = resp.json().await.map_err(|e| format!("رد HashLookup غير صالح: {e}"))?;
+    let v: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("رد HashLookup غير صالح: {e}"))?;
     let name = v["FileName"].as_str().unwrap_or("");
     let trust = v["hashlookup:trust"].as_i64().unwrap_or(0);
     let known = &v["KnownMalicious"];
@@ -210,8 +266,16 @@ async fn lookup_hashlookup(
         if flagged { "malicious" } else { "known" }.into(),
         format!(
             "trust={trust}{}{}",
-            if name.is_empty() { String::new() } else { format!(" file={name}") },
-            if flagged { format!(" known_malicious={known}") } else { String::new() }
+            if name.is_empty() {
+                String::new()
+            } else {
+                format!(" file={name}")
+            },
+            if flagged {
+                format!(" known_malicious={known}")
+            } else {
+                String::new()
+            }
         ),
     ))
 }
@@ -384,7 +448,11 @@ pub async fn enrichment_lookup(
         rate_limited,
         note: format!(
             "{provider}: {queried} استعلاماً جديداً، {cached} من الذاكرة المحلية{}.",
-            if rate_limited { " — توقف مؤقتاً بسبب حد المعدل" } else { "" }
+            if rate_limited {
+                " — توقف مؤقتاً بسبب حد المعدل"
+            } else {
+                ""
+            }
         ),
     })
 }
