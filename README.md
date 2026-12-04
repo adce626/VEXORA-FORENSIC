@@ -35,32 +35,29 @@ Hashed intake. A verified engine. An audit trail chained by hash. Reports a thir
 
 Captured from the running desktop app on a real case (`Win11Dump`, Windows 11). Arabic UI, RTL.
 
-<table>
-<tr>
-<td width="50%" valign="top">
-<img src="screenshots/main.png" alt="Intake and scan profile" /><br/>
-<b>Intake</b><br/>
-<sub>SHA-256 streamed and recorded before any analysis. The source file stays read-only. Four scan profiles.</sub>
-</td>
-<td width="50%" valign="top">
-<img src="screenshots/analysis.png" alt="Analysis dashboard" /><br/>
-<b>Analysis</b><br/>
-<sub>Risk score, process tree, MITRE ATT&amp;CK map. Values keep their original form.</sub>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img src="screenshots/plugins.png" alt="Plugin library" /><br/>
-<b>Plugins</b><br/>
-<sub>19 allow-listed Volatility 3 plugins, locked or unlocked per profile. Names are never typed by the user.</sub>
-</td>
-<td width="50%" valign="top">
-<img src="screenshots/reports.png" alt="Reports" /><br/>
-<b>Reports</b><br/>
-<sub>Live preview, three templates, export to DOCX, PDF or JSON. Opens with the chain head, closes with a recompute page.</sub>
-</td>
-</tr>
-</table>
+### 1. Intake
+
+<img src="screenshots/main.png" alt="Intake and scan profile" width="100%" />
+
+SHA-256 is streamed and recorded before any analysis. The source file stays read-only. Choose one of four scan profiles: Quick, Malware, Network, Comprehensive. The engine card shows Volatility detection, offline mode and unloaded plugins.
+
+### 2. Analysis
+
+<img src="screenshots/analysis.png" alt="Analysis dashboard" width="100%" />
+
+Risk score with gauge, process, network and memory cards, the process tree with PID, PPID and state, and the MITRE ATT&CK map. A side panel shows the selected process's command line and evidence. Values keep their original form.
+
+### 3. Plugins
+
+<img src="screenshots/plugins.png" alt="Plugin library" width="100%" />
+
+19 allow-listed Volatility 3 plugins grouped by category, locked or unlocked per scan profile. Plugin names are never typed by the user. Only exact allow-listed names reach the engine.
+
+### 4. Reports
+
+<img src="screenshots/reports.png" alt="Reports" width="100%" />
+
+Live preview before export, three templates (executive, technical, chain of custody), selectable sections, and export to DOCX, PDF or JSON. Every report opens with the chain head and closes with a "how to recompute" page for a third party.
 
 <br/>
 
