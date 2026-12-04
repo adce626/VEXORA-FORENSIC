@@ -117,6 +117,7 @@ pub fn prepare_symbols(
 }
 
 /// Counts the ISF files under `dir` and names the first (the kernel's).
+#[cfg(test)]
 fn scan(dir: &Path) -> std::io::Result<(usize, u64, Option<String>)> {
     let (files, bytes, kernels) = scan_all(dir)?;
     Ok((files, bytes, kernels.into_iter().next()))
