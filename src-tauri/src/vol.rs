@@ -657,10 +657,7 @@ pub fn discover_plugins(configured: &str) -> Result<PluginDiscovery, String> {
         .map(|id| id.to_string())
         .collect();
 
-    let unlisted: Vec<String> = present
-        .into_iter()
-        .filter(|p| !plugin_allowed(p))
-        .collect();
+    let unlisted: Vec<String> = present.into_iter().filter(|p| !plugin_allowed(p)).collect();
 
     Ok(PluginDiscovery {
         installed,
@@ -1274,10 +1271,7 @@ mod tests {
     #[test]
     fn discovery_separates_installed_missing_and_unlisted() {
         let found = discover_plugins("").unwrap();
-        assert!(found
-            .installed
-            .iter()
-            .any(|p| p == "windows.pslist.PsList"));
+        assert!(found.installed.iter().any(|p| p == "windows.pslist.PsList"));
         assert!(found.missing.iter().all(|p| !found.installed.contains(p)));
         assert!(found.unlisted.iter().all(|p| !plugin_allowed(p)));
     }

@@ -26,8 +26,16 @@ fn audit_hash(prev: &str, id: i64, utc: &str, case_id: &str, action: &str, detai
 
 /// The seal binds the case, the moment, the chain head and the exact report
 /// list string the application stored.
-fn seal_hash(case_id: &str, sealed_utc: &str, chain_head: &str, reports: &str, image_sha256: &str) -> String {
-    sha256_hex(format!("{case_id}\n{sealed_utc}\n{chain_head}\n{reports}\n{image_sha256}").as_bytes())
+fn seal_hash(
+    case_id: &str,
+    sealed_utc: &str,
+    chain_head: &str,
+    reports: &str,
+    image_sha256: &str,
+) -> String {
+    sha256_hex(
+        format!("{case_id}\n{sealed_utc}\n{chain_head}\n{reports}\n{image_sha256}").as_bytes(),
+    )
 }
 
 fn crc32(data: &[u8]) -> u32 {
@@ -98,7 +106,10 @@ fn read_zip(bytes: &[u8]) -> Result<Vec<Entry>, String> {
 }
 
 fn text(value: &Value, key: &str) -> Option<String> {
-    value.get(key).and_then(|v| v.as_str()).map(|s| s.to_string())
+    value
+        .get(key)
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
 }
 
 fn num(value: &Value, key: &str) -> Option<i64> {
@@ -263,7 +274,12 @@ fn verify(bytes: &[u8]) -> Report {
                     (false, prev, rows.len() as i64, detail)
                 }
             }
-            Err(err) => (false, String::new(), 0, format!("audit.json غير مقروء: {err}")),
+            Err(err) => (
+                false,
+                String::new(),
+                0,
+                format!("audit.json غير مقروء: {err}"),
+            ),
         },
         None => (false, String::new(), 0, "audit.json غير موجود.".to_string()),
     };
@@ -287,7 +303,12 @@ fn verify(bytes: &[u8]) -> Report {
         let image_sha = by_name
             .get("manifest.json")
             .and_then(|raw| serde_json::from_slice::<Value>(raw).ok())
-            .and_then(|v| v.get("image").and_then(|i| i.get("sha256")).and_then(|s| s.as_str()).map(|s| s.to_string()))
+            .and_then(|v| {
+                v.get("image")
+                    .and_then(|i| i.get("sha256"))
+                    .and_then(|s| s.as_str())
+                    .map(|s| s.to_string())
+            })
             .unwrap_or_default();
         let expect = seal_hash(&case_id, &sealed_utc, &seal_head, &reports_json, &image_sha);
         let mut ok = !case_id.is_empty() && !stored.is_empty();
@@ -327,7 +348,8 @@ fn verify(bytes: &[u8]) -> Report {
                     pk_arr.copy_from_slice(&pk_bytes);
                     if let Ok(vk) = VerifyingKey::from_bytes(&pk_arr) {
                         let signature = Signature::from_bytes(&sig_arr);
-                        let preimage = format!("{case_id}\n{sealed_utc}\n{seal_head}\n{reports_json}");
+                        let preimage =
+                            format!("{case_id}\n{sealed_utc}\n{seal_head}\n{reports_json}");
                         vk.verify(preimage.as_bytes(), &signature).is_ok()
                     } else {
                         false
@@ -337,7 +359,7 @@ fn verify(bytes: &[u8]) -> Report {
                 }
             }
             (None, None) => true, // unsigned, acceptable
-            _ => false,          // half-present
+            _ => false,           // half-present
         };
         let sig_detail = match (signature.as_deref(), public_key.as_deref(), sig_ok) {
             (Some(_), Some(pk), true) => {
@@ -382,7 +404,10 @@ fn verify(bytes: &[u8]) -> Report {
         if included {
             "البيان يدّعي أن الصورة داخل الحزمة؛ الحزم لا تنسخ الصور.".to_string()
         } else {
-            format!("مُستشهد بها ببصمتها: {}…", &image_sha[..image_sha.len().min(16)])
+            format!(
+                "مُستشهد بها ببصمتها: {}…",
+                &image_sha[..image_sha.len().min(16)]
+            )
         },
     );
 
@@ -424,9 +449,9 @@ fn main() -> ExitCode {
         let checks: Vec<Value> = report
             .checks
             .iter()
-            .map(|(name, ok, detail)| {
-                serde_json::json!({"check": name, "ok": ok, "detail": detail})
-            })
+            .map(
+                |(name, ok, detail)| serde_json::json!({"check": name, "ok": ok, "detail": detail}),
+            )
             .collect();
         let out = serde_json::json!({
             "file": path,
@@ -444,7 +469,10 @@ fn main() -> ExitCode {
         if report.ok() {
             println!("\nالنتيجة: الحزمة سليمة؛ كل بصمة تُحسب وكل رابط يتصل.");
         } else {
-            println!("\nالنتيجة: الحزمة لا تصمد — {} ملاحظة.", report.failures.len());
+            println!(
+                "\nالنتيجة: الحزمة لا تصمد — {} ملاحظة.",
+                report.failures.len()
+            );
             for failure in &report.failures {
                 println!("  • {failure}");
             }
@@ -541,7 +569,13 @@ mod tests {
     fn build(sealed: bool, report: &[u8]) -> Vec<u8> {
         let chain = chain();
         let reports_json = r#"[{"name":"FS-TEST-tech-1.pdf","size":9,"sha256":"x"}]"#;
-        let seal_hash_value = seal_hash("FS-TEST", "2026-12-03T10:05:00Z", &chain.head, reports_json, &"a".repeat(64));
+        let seal_hash_value = seal_hash(
+            "FS-TEST",
+            "2026-12-03T10:05:00Z",
+            &chain.head,
+            reports_json,
+            &"a".repeat(64),
+        );
         let audit = serde_json::json!({
             "chain": {"ok": true, "entries": 3, "head": chain.head, "brokenAt": null},
             "rows": chain.rows,
@@ -613,7 +647,10 @@ mod tests {
         tampered[at + 5] = b'9';
         let report = verify(&tampered);
         assert!(!report.ok());
-        assert!(report.failures.iter().any(|f| f.contains("CRC") || f.contains("بصمته")));
+        assert!(report
+            .failures
+            .iter()
+            .any(|f| f.contains("CRC") || f.contains("بصمته")));
     }
 
     #[test]
@@ -623,13 +660,12 @@ mod tests {
         for entry in entries.iter_mut() {
             if entry.name == "audit.json" {
                 let text = String::from_utf8(entry.data.clone()).unwrap();
-                entry.data = text.replace("windows.info.Info", "windows.netscan.NetScan").into_bytes();
+                entry.data = text
+                    .replace("windows.info.Info", "windows.netscan.NetScan")
+                    .into_bytes();
             }
         }
-        let pairs: Vec<(String, Vec<u8>)> = entries
-            .into_iter()
-            .map(|e| (e.name, e.data))
-            .collect();
+        let pairs: Vec<(String, Vec<u8>)> = entries.into_iter().map(|e| (e.name, e.data)).collect();
         let report = verify(&zip_store(&pairs));
         assert!(!report.ok());
         assert!(

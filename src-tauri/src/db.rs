@@ -3030,11 +3030,18 @@ mod tests {
         let id = "FS-PLAN";
         insert_case(&conn, &sample(id)).unwrap();
         assert!(scan_plan(&conn, id).unwrap().is_empty());
-        set_scan_plan(&conn, id, &["windows.pslist.PsList".into(), "banners.Banners".into()])
-            .unwrap();
+        set_scan_plan(
+            &conn,
+            id,
+            &["windows.pslist.PsList".into(), "banners.Banners".into()],
+        )
+        .unwrap();
         assert_eq!(
             scan_plan(&conn, id).unwrap(),
-            vec!["windows.pslist.PsList".to_string(), "banners.Banners".to_string()]
+            vec![
+                "windows.pslist.PsList".to_string(),
+                "banners.Banners".to_string()
+            ]
         );
     }
 
@@ -3042,7 +3049,9 @@ mod tests {
     fn enrichment_cache_roundtrip() {
         let (conn, _dir) = tmp_db("enrichment");
         let hash = "d".repeat(64);
-        assert!(enrichment_cached(&conn, "virustotal", &hash).unwrap().is_none());
+        assert!(enrichment_cached(&conn, "virustotal", &hash)
+            .unwrap()
+            .is_none());
         put_enrichment(
             &conn,
             &CachedEnrichment {
@@ -3055,7 +3064,9 @@ mod tests {
             },
         )
         .unwrap();
-        let row = enrichment_cached(&conn, "virustotal", &hash).unwrap().unwrap();
+        let row = enrichment_cached(&conn, "virustotal", &hash)
+            .unwrap()
+            .unwrap();
         assert_eq!(row.verdict, "malicious");
         assert_eq!(row.detail, "malicious=7");
     }

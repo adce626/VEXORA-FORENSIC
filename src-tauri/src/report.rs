@@ -1269,7 +1269,11 @@ fn report_html(data: &ReportData) -> String {
                 .join(" · ");
             body.push_str(&format!(
                 "<p class=\"muted\">{} {}</p>",
-                if data.report_lang == "en" { "ATT&CK coverage:" } else { "تغطية ATT&CK:" },
+                if data.report_lang == "en" {
+                    "ATT&CK coverage:"
+                } else {
+                    "تغطية ATT&CK:"
+                },
                 esc(&line)
             ));
         }
@@ -1281,7 +1285,10 @@ fn report_html(data: &ReportData) -> String {
                 let linked = data
                     .notes
                     .iter()
-                    .filter(|n| n.target_kind == "persistence" && n.target_id.as_deref() == Some(key.as_str()))
+                    .filter(|n| {
+                        n.target_kind == "persistence"
+                            && n.target_id.as_deref() == Some(key.as_str())
+                    })
                     .map(|n| {
                         let mut text = String::new();
                         if let Some(tag) = &n.tag {
@@ -1298,7 +1305,10 @@ fn report_html(data: &ReportData) -> String {
                     p.confidence.clone(),
                     p.mitre.clone().unwrap_or_default(),
                     p.path.clone(),
-                    p.sha256.clone().map(|h| h.chars().take(12).collect()).unwrap_or_default(),
+                    p.sha256
+                        .clone()
+                        .map(|h| h.chars().take(12).collect())
+                        .unwrap_or_default(),
                     p.source_pid.map(|pid| pid.to_string()).unwrap_or_default(),
                     p.source_process.clone().unwrap_or_default(),
                     p.detail.clone(),
@@ -1308,9 +1318,31 @@ fn report_html(data: &ReportData) -> String {
             .collect();
         body.push_str(&html_table(
             if data.report_lang == "en" {
-                &["OS", "Kind", "Confidence", "ATT&CK", "Path", "SHA-256", "PID", "Process", "Detail", "Notes"]
+                &[
+                    "OS",
+                    "Kind",
+                    "Confidence",
+                    "ATT&CK",
+                    "Path",
+                    "SHA-256",
+                    "PID",
+                    "Process",
+                    "Detail",
+                    "Notes",
+                ]
             } else {
-                &["النظام", "النوع", "الثقة", "ATT&CK", "المسار", "SHA-256", "PID", "العملية", "التفصيل", "الملاحظات"]
+                &[
+                    "النظام",
+                    "النوع",
+                    "الثقة",
+                    "ATT&CK",
+                    "المسار",
+                    "SHA-256",
+                    "PID",
+                    "العملية",
+                    "التفصيل",
+                    "الملاحظات",
+                ]
             },
             rows,
         ));
@@ -3272,7 +3304,10 @@ mod export_tests {
         assert_eq!(parsed["events"][1]["verdict"], "before-process");
         assert_eq!(parsed["persistence"]["count"], 1);
         assert_eq!(parsed["persistence"]["findings"][0]["kind"], "launchd");
-        assert_eq!(parsed["persistence"]["attackCoverage"][0]["id"], "T1543.001");
+        assert_eq!(
+            parsed["persistence"]["attackCoverage"][0]["id"],
+            "T1543.001"
+        );
         assert_eq!(parsed["persistence"]["findings"][0]["sourcePid"], 7);
         assert_eq!(parsed["timeline"].as_array().unwrap().len(), 2);
         assert_eq!(parsed["timeline"][0]["kind"], "event");

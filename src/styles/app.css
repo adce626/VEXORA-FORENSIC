@@ -769,3 +769,20 @@ select.field {
    Any element explicitly marked dir="ltr" (hashes, paths, ids, IPs, monospace values)
    is isolated so a crafted RTL override in the data cannot reorder surrounding Arabic. */
 .bidi, bdi, [dir="ltr"] { unicode-bidi: isolate; }
+
+/* Accessibility: skip to main content */
+.fs-skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 9999;
+  padding: 8px 12px;
+  background: var(--violet, #6f5cff);
+  color: #fff;
+  border-radius: 0 0 6px 6px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.fs-skip-link:focus {
+  left: 8px;
+}
