@@ -1,7 +1,9 @@
+import { useEffect, useState } from "react";
 import { t } from "../i18n";
 import { NavIcon, type IconName } from "./NavIcon";
 import { Logo } from "./Logo";
 import { useStore, type Route } from "../state/store";
+import * as ipc from "../lib/ipc";
 import { APP_NAME, APP_TAGLINE } from "../version";
 
 const ITEMS: { route: Route; icon: IconName; key: string }[] = [
@@ -19,6 +21,22 @@ const ITEMS: { route: Route; icon: IconName; key: string }[] = [
 /** Full sidebar (232px) used on every screen except Analysis. */
 export function Sidebar({ engineVersion }: { engineVersion: string | null }) {
   const { route, go, settings, lang } = useStore();
+  const [missingPlugins, setMissingPlugins] = useState<number | null>(null);
+  useEffect(() => {
+    if (!ipc.isDesktop()) return;
+    let cancelled = false;
+    ipc
+      .discoverPlugins(settings.volPath)
+      .then((d) => {
+        if (!cancelled) setMissingPlugins(d.missing.length);
+      })
+      .catch(() => {
+        if (!cancelled) setMissingPlugins(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.volPath]);
 
   return (
     <nav className="fs-nav" aria-label={t(lang, "main-menu")}>
@@ -66,7 +84,9 @@ export function Sidebar({ engineVersion }: { engineVersion: string | null }) {
         </div>
         <div className="fs-engine-row">
           <span>{t(lang, "unloaded-plugins")}</span>
-          <span style={{ color: "var(--amber-2)" }}>—</span>
+          <span style={{ color: "var(--amber-2)" }}>
+            {missingPlugins === null ? "—" : missingPlugins}
+          </span>
         </div>
         <button type="button" className="fs-engine-btn" onClick={() => go("settings")}>
           {t(lang, "check-requirements")}

@@ -41,7 +41,7 @@ export const PLUGINS: Plugin[] = [
   { id: "mac.bash.Bash", cat: "proc", key: "plugin-mac-bash-bash", symbols: true },
   { id: "mac.netstat.Netstat", cat: "net", key: "plugin-mac-netstat-netstat", symbols: true },
   { id: "mac.malfind.Malfind", cat: "mal", key: "plugin-mac-malfind-malfind", symbols: true },
-  { id: "mac.list_files.ListFiles", cat: "file", key: "plugin-mac-list_files-listfiles", symbols: true },
+  { id: "mac.list_files.List_Files", cat: "file", key: "plugin-mac-list_files-listfiles", symbols: true },
   { id: "mac.lsmod.Lsmod", cat: "sys", key: "plugin-mac-lsmod-lsmod", symbols: true },
   { id: "windows.svcscan.SvcScan", cat: "sys", key: "plugin-windows-svcscan-svcscan", symbols: true },
   { id: "windows.pslist.PsList", cat: "proc", key: "plugin-windows-pslist-pslist", symbols: true },

@@ -519,7 +519,7 @@ pub fn parse_linux_lsof(rows: &[Value]) -> Vec<FileEntry> {
         .collect()
 }
 
-/// Parse `mac.list_files.ListFiles` rows into file entries. Volatility's column
+/// Parse `mac.list_files.List_Files` rows into file entries. Volatility's column
 /// is "File Path" (with an "Address" alongside).
 pub fn parse_mac_list_files(rows: &[Value]) -> Vec<FileEntry> {
     rows.iter()
