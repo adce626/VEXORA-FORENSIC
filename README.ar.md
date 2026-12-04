@@ -13,7 +13,7 @@
 التحقق منها دون تطبيقك.
 
 [![CI](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml/badge.svg)](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml)
-![version](https://img.shields.io/badge/version-2.0.16-6f2a8f)
+![version](https://img.shields.io/badge/version-2.1.0-6f2a8f)
 ![tests](https://img.shields.io/badge/tests-117%20passing-3EF0C0)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0a7ea4)
 ![engine](https://img.shields.io/badge/engine-Volatility%203.2.28.2-111111)
@@ -31,7 +31,7 @@
 
 ## التطبيق
 
-لقطات حقيقية من **VEXORA 2.0.16** على تطبيق سطح المكتب (واجهة عربية، RTL).
+لقطات حقيقية من **VEXORA** على تطبيق سطح المكتب (واجهة عربية، RTL).
 
 | | |
 |---|---|
@@ -150,7 +150,7 @@ argv=[-r,jsonl,-f,C:/Users/…/Win11Dump.mem,--offline,
 engine=\\?\D:\…\target\debug\engine sha256=ae5e5a63…1344e
 ```
 
-ال same entry في قاعدة البيانات يحمل رابط السلسلة الذي يجعله دليلاً:
+السطر نفسه في قاعدة البيانات يحمل رابط السلسلة الذي يجعله دليلاً:
 
 ```json
 { "id": 312, "utc": "2026-12-02T10:16:48Z", "action": "plugin.run",
@@ -158,7 +158,7 @@ engine=\\?\D:\…\target\debug\engine sha256=ae5e5a63…1344e
   "prevHash": "9f2c…18ab", "hash": "41d0…7be2" }
 ```
 
-دالة واحدة تبني متجه الوسائط، وكل من المشغّل وسجل التدقيق تستدعيها — لذا لا يمكن للسجل أن ينحرف عمّا نُفِّذ فعلاً. كان هذا defect حقيقياً: السجل قال `-r json` بينما المشغّل استخدم `-r jsonl`، وغفل `--offline` ومسار الرموز. الإصلاح كان إزالة السلسلة المكتوبة بيد، لا تصحيحها.
+دالة واحدة تبني متجه الوسائط، وكل من المشغّل وسجل التدقيق تستدعيها — لذا لا يمكن للسجل أن ينحرف عمّا نُفِّذ فعلاً. كان هذا عيباً حقيقياً: السجل قال `-r json` بينما المشغّل استخدم `-r jsonl`، وغفل `--offline` ومسار الرموز. الإصلاح كان إزالة السلسلة المكتوبة بيد، لا تصحيحها.
 
 ---
 
@@ -166,8 +166,8 @@ engine=\\?\D:\…\target\debug\engine sha256=ae5e5a63…1344e
 
 | المسار | نتيجة حقيقية |
 |---|---|
-| البناء والاختبارات | **65** اختبار (61 مكتبة · 3 محرك · 1 حزمة)، صفر تحذيرات |
-| الفحص الأساسي | info / netscan / pstree / cmdline 모두 succeeded على الصورة |
+| البناء والاختبارات | **117** اختبار (113 مكتبة · 3 محرك · 1 حزمة)، صفر تحذيرات |
+| الفحص الأساسي | info / netscan / pstree / cmdline كلها ناجحة على الصورة |
 | YARA (kernel) | 1,311 تطابق في ~12–104 ث |
 | YARA (VAD per process) | 15,694 تطابقاً في 6 د 12 ث |
 | استخراج ملفات | 376,832 بايت، SHA-256 محسوب، 40 ث |
@@ -179,7 +179,7 @@ engine=\\?\D:\…\target\debug\engine sha256=ae5e5a63…1344e
 <details>
 <summary><b>لم يُتحقق بعد</b> (مذكور صراحة، لأن ادعاءً بلا اختبار ليس نتيجة)</summary>
 
-- صور Linux/macOS — كشف نظام التشغيل (banners) وتشغيل الإضافات خام متاح؛ التحليل (parsing) والأسئلة/التقارير الخاصة بنظام التشغيل لم تُنفَّذ بعد
+- صور Linux/macOS — كشف نظام التشغيل ومحلّلات pslist/net/malfind والأسئلة الخاصة بنظام التشغيل منفّذة ومغطاة باختبارات على صفوف محفوظة، لكن لم يُنفَّذ فحص كامل لصورة Linux أو macOS حقيقية من البداية إلى النهاية
 - التثبيت على VM نظيفة تماماً (بدون WebView2، بدون Rust، بدون Node)
 - وضع browserless، استعادة أرشيف القضايا
 - تسليم court-style حقيقي: ختم قضية حية وفتح حزمتها على جهاز آخر
@@ -337,6 +337,6 @@ publication.
 
 <div align="center">
 
-**VEXORA — FORENSIC INTELLIGENCE STUDIO** · v2.0.16 · Windows 10/11 x64
+**VEXORA — FORENSIC INTELLIGENCE STUDIO** · v2.1.0 · Windows 10/11 x64
 
 </div>

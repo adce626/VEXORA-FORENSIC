@@ -13,7 +13,7 @@ byte for byte, an audit trail chained by hash, and reports a third party can che
 application.
 
 [![CI](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml/badge.svg)](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml)
-![version](https://img.shields.io/badge/version-2.0.16-6f2a8f)
+![version](https://img.shields.io/badge/version-2.1.0-6f2a8f)
 ![tests](https://img.shields.io/badge/tests-117%20passing-3EF0C0)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0a7ea4)
 ![engine](https://img.shields.io/badge/engine-Volatility%203.2.28.2-111111)
@@ -210,7 +210,7 @@ hand-written string, not to correct it.
 
 | Path | Real result |
 |---|---|
-| Build & tests | **65** tests (61 library · 3 engine · 1 package), zero warnings |
+| Build & tests | **117** tests (113 library · 3 engine · 1 package), zero warnings |
 | Basic scan | info / netscan / pstree / cmdline all succeeded on the image |
 | YARA (kernel) | 1,311 matches in ~12–104 s |
 | YARA (VAD per process) | 15,694 matches in 6 m 12 s |
@@ -223,7 +223,7 @@ hand-written string, not to correct it.
 <details>
 <summary><b>Not yet verified</b> (stated plainly, because a claim without a test is not a result)</summary>
 
-- Linux/macOS images — OS detection (banners) and raw plugin runs are available; structured parsing and OS-aware analysis are not yet implemented
+- Linux/macOS images — OS detection, pslist/net/malfind parsers and OS-aware questions are implemented and unit-tested on captured rows, but no full scan of a real Linux or macOS dump has been run end to end
 - Installation on a genuinely clean VM (no WebView2, no Rust, no Node)
 - Browserless mode, case-archive restore
 - A real court-style handover: sealing a live case and opening its package on another machine
@@ -235,7 +235,7 @@ hand-written string, not to correct it.
 
 ## Quick start
 
-**Just want to run it?** Download `VEXORA_2.0.9_x64-setup.exe` from the
+**Just want to run it?** Download `VEXORA_2.1.0_x64-setup.exe` from the
 [latest release](https://github.com/adce626/VEXORA-FORENSIC/releases/latest) — per-user NSIS install, engine
 included, and `SHA256SUMS.txt` beside it. Build from source instead:
 

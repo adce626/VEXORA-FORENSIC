@@ -1023,7 +1023,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "forensic-studio"
-version = "2.0.16"
+version = "2.1.0"
 dependencies = [
  "ed25519-dalek",
  "embed-resource",
