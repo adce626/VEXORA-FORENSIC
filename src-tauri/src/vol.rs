@@ -75,7 +75,7 @@ pub const ALLOWED_PLUGINS: [&str; 34] = [
     "mac.bash.Bash",
     "mac.netstat.Netstat",
     "mac.malfind.Malfind",
-    "mac.list_files.ListFiles",
+    "mac.list_files.List_Files",
     "mac.lsmod.Lsmod",
     "windows.svcscan.SvcScan",
     "windows.pslist.PsList",

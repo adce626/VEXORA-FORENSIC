@@ -30,12 +30,12 @@ $env:WINDOWS_CERTIFICATE_PASSWORD = "..."
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sign-release.ps1
 ```
 
-## WebView2 (offline install)
+## WebView2 runtime
 
-`tauri.conf.json` sets `bundle.windows.nsis.webviewInstallMode = "embedBootstrapper"`, so the
-installer carries the small WebView2 bootstrapper and can install the runtime on a machine without
-network access to Microsoft's CDN. For a fully air-gapped site, switch this to `"offlineInstaller"`
-(which embeds the full ~120 MB runtime) and rebuild.
+The NSIS installer checks for the WebView2 Evergreen Runtime and, if it is missing, downloads the
+bootstrapper from Microsoft during installation (requires network access to Microsoft's CDN). For a
+fully air-gapped site, pre-install the WebView2 Evergreen Runtime on the target machine before
+running the VEXORA installer, or supply it via your own deployment tooling.
 
 ## Clean-machine verification
 

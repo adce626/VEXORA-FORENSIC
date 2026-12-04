@@ -685,7 +685,7 @@ fn report_html(data: &ReportData) -> String {
         "windows.filescan.FileScan",
         "linux.lsof.Lsof",
         "linux.lsmod.Lsmod",
-        "mac.list_files.ListFiles",
+        "mac.list_files.List_Files",
         "mac.lsmod.Lsmod",
         "timeliner.Timeliner",
         "windows.dumpfiles.DumpFiles",

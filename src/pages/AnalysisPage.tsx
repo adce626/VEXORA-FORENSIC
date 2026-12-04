@@ -82,6 +82,7 @@ function ProcTree({
                 key={`${p.pid}-${p.name}`}
                 type="button"
                 aria-pressed={on}
+                aria-label={`${p.name} (PID ${p.pid}, PPID ${p.ppid})`}
                 onClick={() => onSelect(p.pid)}
                 style={{
                   display: "grid",
