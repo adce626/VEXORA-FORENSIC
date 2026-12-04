@@ -1,189 +1,112 @@
 <div align="center">
 
-<img src="docs/brand/scan.gif" width="660" alt="VEXORA" />
+<img src="docs/brand/banner.svg" width="100%" alt="VEXORA — Forensic Intelligence Studio" />
 
-<img src="app-icon.png" width="74" alt="VEXORA" />
+<br/>
 
-# VEXORA
+**Windows memory forensics that never leaves your machine.**
+Hashed intake. A verified engine. An audit trail chained by hash. Reports a third party can check without your application.
 
-### FORENSIC INTELLIGENCE STUDIO
+<br/>
 
-**Windows memory forensics that never leaves your machine** — hashed intake, an engine verified
-byte for byte, an audit trail chained by hash, and reports a third party can check without your
-application.
+[![CI](https://img.shields.io/github/actions/workflow/status/adce626/VEXORA-FORENSIC/ci.yml?style=flat-square&label=CI&labelColor=0b0f1a)](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/version-2.1.0-8b5cf6?style=flat-square&labelColor=0b0f1a)
+![Tests](https://img.shields.io/badge/tests-117%20passing-3ef0c0?style=flat-square&labelColor=0b0f1a)
+![Engine](https://img.shields.io/badge/Volatility-3.2.28.2-5d6890?style=flat-square&labelColor=0b0f1a)
+![Network](https://img.shields.io/badge/network-offline%20by%20default-5d6890?style=flat-square&labelColor=0b0f1a)
+![Licence](https://img.shields.io/badge/licence-VSL%201.0-5d6890?style=flat-square&labelColor=0b0f1a)
 
-[![CI](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml/badge.svg)](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml)
-![version](https://img.shields.io/badge/version-2.1.0-6f2a8f)
-![tests](https://img.shields.io/badge/tests-117%20passing-3EF0C0)
-![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0a7ea4)
-![engine](https://img.shields.io/badge/engine-Volatility%203.2.28.2-111111)
-![offline](https://img.shields.io/badge/network-offline%20by%20default-1a2443)
-![licence](https://img.shields.io/badge/licence-VSL%201.0-8b5cf6)
+![Rust](https://img.shields.io/badge/Rust-0b0f1a?style=flat-square&logo=rust&logoColor=white)
+![Tauri](https://img.shields.io/badge/Tauri-0b0f1a?style=flat-square&logo=tauri&logoColor=24C8D8)
+![React](https://img.shields.io/badge/React-0b0f1a?style=flat-square&logo=react&logoColor=61DAFB)
+![TypeScript](https://img.shields.io/badge/TypeScript-0b0f1a?style=flat-square&logo=typescript&logoColor=3178C6)
+![SQLite](https://img.shields.io/badge/SQLite-0b0f1a?style=flat-square&logo=sqlite&logoColor=7FB3D5)
+![Windows](https://img.shields.io/badge/Windows%2010%20%2F%2011-0b0f1a?style=flat-square&logo=windows11&logoColor=0078D4)
 
-<a href="https://github.com/adce626/VEXORA-FORENSIC/releases/latest">⬇️ <b>Download the installer</b></a> ·
-<a href="#screenshots">🖼️ Screens</a> · <a href="#what-it-does">🔍 Features</a> ·
-<a href="#how-a-case-flows">🧭 Flow</a> · <a href="#quick-start">⚡ Quick start</a> ·
-<a href="#independent-package-verification">🛡️ Verify a package</a> ·
-<a href="#بالعربية">🇸🇦 العربية</a>
+[**Download**](https://github.com/adce626/VEXORA-FORENSIC/releases/latest) &nbsp;|&nbsp;
+[Screens](#screens) &nbsp;|&nbsp; [Features](#features) &nbsp;|&nbsp; [Flow](#case-flow) &nbsp;|&nbsp;
+[Quick start](#quick-start) &nbsp;|&nbsp; [Verify a package](#verify-a-package) &nbsp;|&nbsp; [العربية](#بالعربية)
 
 </div>
 
----
+<br/>
 
-<a id="screenshots"></a>
+## Screens
 
-## Screenshots
+Captured from the running desktop app on a real case (`Win11Dump`, Windows 11). Arabic UI, RTL.
 
-Real captures of **VEXORA 2.1.0** on a real case (`Win11Dump`, Windows 11), taken from the running
-desktop app — not mockups. Arabic UI, RTL. Only four screens are shown, each expanded with a short
-explanation.
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="screenshots/main.png" alt="Intake and scan profile" /><br/>
+<b>Intake</b><br/>
+<sub>SHA-256 streamed and recorded before any analysis. The source file stays read-only. Four scan profiles.</sub>
+</td>
+<td width="50%" valign="top">
+<img src="screenshots/analysis.png" alt="Analysis dashboard" /><br/>
+<b>Analysis</b><br/>
+<sub>Risk score, process tree, MITRE ATT&amp;CK map. Values keep their original form.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="screenshots/plugins.png" alt="Plugin library" /><br/>
+<b>Plugins</b><br/>
+<sub>19 allow-listed Volatility 3 plugins, locked or unlocked per profile. Names are never typed by the user.</sub>
+</td>
+<td width="50%" valign="top">
+<img src="screenshots/reports.png" alt="Reports" /><br/>
+<b>Reports</b><br/>
+<sub>Live preview, three templates, export to DOCX, PDF or JSON. Opens with the chain head, closes with a recompute page.</sub>
+</td>
+</tr>
+</table>
 
-### 1. Main — new case and scan profile
-
-<img src="screenshots/main.png" alt="Main page — new case and scan profile" width="100%" />
-
-The intake screen. Drop a memory image (`.raw`/`.mem`/`.dmp`/`.vmem`/`.lime`); its SHA-256 is
-streamed and recorded before any analysis, the original file stays read-only, and one of four scan
-profiles (Quick / Malware / Network / Comprehensive) is chosen. The engine status card on the right
-shows Volatility detection, offline mode and unloaded plugins.
-
-### 2. Analysis — coverage, risk score and process tree
-
-<img src="screenshots/analysis.png" alt="Analysis dashboard" width="100%" />
-
-The analysis dashboard: a risk score with its gauge, process/network/memory cards, the process tree
-with PID/PPID/state, and the MITRE ATT&CK map below. A side panel shows the selected process's
-command line and evidence. Every value keeps its original form (no "smart" reformatting).
-
-### 3. Plugins — the allow-listed Volatility set
-
-<img src="screenshots/plugins.png" alt="Plugin library" width="100%" />
-
-The plugin library: 19 allow-listed Volatility 3 plugins grouped by category (system, processes,
-malware, network, registry, files/time), each marked as locked/unlocked per scan profile. Plugins
-are never typed by the user — only exact allow-listed names reach the engine.
-
-### 4. Reports — live preview and export
-
-<img src="screenshots/reports.png" alt="Reports" width="100%" />
-
-Reports with a live preview before export: three templates (executive, technical, chain of custody),
-selectable sections, and export to DOCX/PDF/JSON. Every report opens with a cover naming the chain
-head and closes with a "how to recompute" page for a third party.
-
----
+<br/>
 
 ## Why it exists
 
-Most memory-forensics workflows are a folder of shell history, a notebook of screenshots and a
-report someone assembles by hand. The chain of custody ends up in a chat message.
+Memory forensics is often a folder of shell history, screenshots and a hand-built report. VEXORA keeps the four things an examiner has to defend.
 
-VEXORA keeps the four things an examiner actually has to defend:
+| Provenance | Integrity | Repeatability | Delivery |
+|:--|:--|:--|:--|
+| Every run records the exact `argv`, engine path and hash, symbol folder, exit code and duration. | Image hashed at intake and re-hashable. Engine checked against a manifest of **1,408 files** before it may run. | Allow-list, fixed engine, pinned symbols, offline mode. The same case runs the same way next month. | Executive, technical and custody reports, then a sealed package anyone can verify. |
+
+<br/>
+
+## Features
 
 | | |
-|---|---|
-| 🧾 **Provenance** | Every plugin run records the exact `argv`, the engine path and its SHA-256, the symbol folder, the exit code and the duration. |
-| 🔒 **Integrity** | The image is hashed at intake and re-hashable on demand; the engine is verified against a shipped manifest of **1,408 files** before it is allowed to run. |
-| 🔁 **Repeatability** | Plugin allow-list, fixed engine, pinned symbols and offline mode by default — the same case runs the same way next month. |
-| 📦 **Delivery** | Executive, technical and chain-of-custody reports as DOCX, PDF or JSON, then a sealed package anyone can verify. |
+|:--|:--|
+| **Acquire** | SHA-256 with progress, re-verified before export. One workspace folder per case. Symbols downloaded once, then fully offline. |
+| **Analyse** | 19 allow-listed plugins. Parallel or serial runs, per-plugin timeout, hard kill of the process tree. YARA over the whole address space or raw segments, capped and **flagged**, never silently truncated. |
+| **Correlate** | Seven investigation questions answered from stored results. Injection lab (RWX, hidden and unlinked modules) in one scored list. `.evtx` linked to PIDs, with PID reuse marked *before-process*. MITRE ATT&CK mapping. IOC and full-text search, Arabic included. |
+| **Report** | Three templates, DOCX, PDF and JSON, generated locally. |
+| **Hand over** | Audit trail chained by SHA-256, a seal that freezes the case, and a package with chain, seal and reports. `vexora-verify` recomputes everything with no database, engine or network. |
 
----
+<br/>
 
-## What it does
+## Case flow
 
-<table>
-<tr><td width="50%" valign="top">
+<img src="docs/brand/flow.svg" width="100%" alt="Case flow from image to third-party verification" />
 
-**🛰️ Acquire & verify**
-
-- SHA-256 of the image, streamed with progress, re-verified before export
-- One workspace folder per case, next to the database
-- Symbols: download once, then scan fully offline
-
-**🔍 Analyse**
-
-- 19 allow-listed Volatility 3 plugins (processes, network, services, registry, modules, …)
-- Parallel or serial runs, per-plugin timeout, hard kill of the process tree
-- YARA across the whole address space (`VadYaraScan`) or raw segments (`Yarascan`), capped and **flagged** instead of silently truncated
-- Process dumping with automatic hashing
-- YARA matches merged across scanners, graded by **source agreement** — not by row count
-
-</td><td width="50%" valign="top">
-
-**🧪 Correlate**
-
-- Seven investigation questions answered from stored results, each with its evidence and the plugin that answers it
-- Injection lab: RWX regions, hiding, unlinked modules and peers folded into one scored, reasoned list
-- Event logs (`.evtx`) linked to image PIDs, with PID reuse called out as *before-process* instead of a match
-- Findings scored by built-in rules, with MITRE ATT&CK mapping
-- IOC search across every table; full-text search with prefixes and Arabic
-
-**📄 Report & hand over**
-
-- Three templates: executive, technical, chain of custody
-- DOCX and PDF generated locally (headless Edge for print quality), plus machine-readable JSON
-- Audit trail chained by SHA-256, a seal that freezes an exported case, and a package that carries the chain, the seal and the reports
-- Every report opens with a cover naming the chain head, and closes with a **“how to recompute”** page for a third party: the two exact hash formulas, the verifier command, its exit codes and what the seal does *not* prove
-- An independent verifier (`vexora-verify`) recomputes all of it — no database, no engine, no network
-
-</td></tr>
-</table>
-
-<details>
-<summary><b>🎛️ Interface details</b></summary>
-
-- Bilingual Arabic ⇄ English, full RTL; Arabic-first typography is a design decision, not a
-  translation layer
-- Dark, keyboard-friendly grids that keep original values (no “smart” reformatting of evidence)
-- Every destructive action states what it touches; deleting a case requires typing its id
-
-</details>
-
----
-
-## How a case flows
-
-```mermaid
-flowchart LR
-    A[image.mem] --> B[SHA-256<br/>intake]
-    B --> C[case folder]
-    C --> D{engine manifest<br/>1,408 files}
-    D -- matches --> E[plugin run]
-    D -- differs --> X[refused<br/>and logged]
-    E --> F[(SQLite<br/>per case)]
-    F --> G[findings +<br/>MITRE]
-    F --> H[audit.log<br/>chained]
-    F --> I[EVTX link]
-    G --> J[report<br/>docx · pdf · json]
-    H --> J
-    I --> J
-    J --> K[seal]
-    K --> L[package.zip]
-    L --> M[vexora-verify<br/>third party]
-```
-
-The gate is not advisory. If one byte of `engine/` changes, verification names the file and every
-run is refused until the engine is rebuilt:
+The gate is enforced. If one byte of `engine/` changes, verification names the file and every run is refused until the engine is rebuilt. The refusal itself is written to the audit log, because a case file that only records successes is not evidence.
 
 ```text
-تم إيقاف الفحص: ملفات المحرك المضمّن لا تطابق البيان (معدّل 1 · مفقود 0 · إضافي 0).
-أعد بناء المحرك عبر scripts/fetch-engine.ps1.
+Scan stopped: bundled engine files do not match the manifest (modified 1 · missing 0 · extra 0).
+Rebuild the engine with scripts/fetch-engine.ps1.
 ```
 
-And the refusal itself is logged — a case file that only records successes is not evidence.
+<details>
+<summary><b>What an audit entry looks like</b></summary>
 
----
-
-## A real audit line
+<br/>
 
 ```text
 2026-12-02T10:16:48Z  FS-20261202-3129  plugin.run  windows.netscan.NetScan state=ok
-argv=[-r,jsonl,-f,C:/Users/…/Win11Dump.mem,--offline,
--s,C:\Users\…\AppData\Local\Forensic Studio\symbols,windows.netscan.NetScan]
-engine=\\?\D:\…\target\debug\engine sha256=ae5e5a63…1344e
+argv=[-r,jsonl,-f,C:/Users/…/Win11Dump.mem,--offline,-s,<symbols>,windows.netscan.NetScan]
+engine=…\engine  sha256=ae5e5a63…1344e
 ```
-
-The same entry in the database carries the chain link that makes it evidence:
 
 ```json
 { "id": 312, "utc": "2026-12-02T10:16:48Z", "action": "plugin.run",
@@ -191,204 +114,178 @@ The same entry in the database carries the chain link that makes it evidence:
   "prevHash": "9f2c…18ab", "hash": "41d0…7be2" }
 ```
 
-One function builds the argument vector, and both the runner and the audit log call it — so the log
-cannot drift from what actually executed. This was a real defect once: the log said `-r json` while
-the runner used `-r jsonl`, and omitted `--offline` and the symbol path. The fix was to remove the
-hand-written string, not to correct it.
-
----
-
-## Measured, not estimated
-
-| Path | Real result |
-|---|---|
-| Build & tests | **117** tests (113 library · 3 engine · 1 package), zero warnings |
-| Basic scan | info / netscan / pstree / cmdline all succeeded on the image |
-| YARA (kernel) | 1,311 matches in ~12–104 s |
-| YARA (VAD per process) | 15,694 matches in 6 m 12 s |
-| File extraction | 376,832 bytes, SHA-256 computed, 40 s |
-| Symbols offline | 58 s download, then a fully offline scan |
-| Engine integrity | verified (1,408 files) after every run |
-| EVTX linking | 200 events from a real exported `Application` log (21 MB), no field lost |
-| Package verifier | real package → exit 0; one edited byte → exit 1 naming the file |
-
-<details>
-<summary><b>Not yet verified</b> (stated plainly, because a claim without a test is not a result)</summary>
-
-- Linux/macOS images — OS detection, pslist/net/malfind parsers and OS-aware questions are implemented and unit-tested on captured rows, but no full scan of a real Linux or macOS dump has been run end to end
-- Installation on a genuinely clean VM (no WebView2, no Rust, no Node)
-- Browserless mode, case-archive restore
-- A real court-style handover: sealing a live case and opening its package on another machine
-- The sealed hash **binds**, it does not **sign**: no key is involved yet
+One function builds the argument vector, and both the runner and the audit log call it, so the log cannot drift from what executed. This was once a real defect: the log said `-r json` while the runner used `-r jsonl` and omitted `--offline`. The fix was to delete the hand-written string.
 
 </details>
 
----
+<br/>
+
+## Measured
+
+| Path | Result |
+|:--|:--|
+| Build and tests | **117** tests (113 library, 3 engine, 1 package), zero warnings |
+| Basic scan | info, netscan, pstree, cmdline all succeeded |
+| YARA, kernel | 1,311 matches, 12 to 104 s |
+| YARA, VAD per process | 15,694 matches, 6 m 12 s |
+| File extraction | 376,832 bytes hashed, 40 s |
+| Symbols | 58 s download, then a fully offline scan |
+| Engine integrity | verified (1,408 files) after every run |
+| EVTX linking | 200 events from a real 21 MB `Application` log, no field lost |
+| Package verifier | intact package exits 0, one edited byte exits 1 and names the file |
+
+<details>
+<summary><b>Not yet verified</b></summary>
+
+<br/>
+
+A claim without a test is not a result, so these are listed plainly.
+
+- Linux and macOS images: parsers are unit-tested on captured rows, but no full scan of a real dump has been run
+- Installation on a clean VM (no WebView2, Rust or Node)
+- Browserless mode and case-archive restore
+- A real handover: sealing a live case and opening its package on another machine
+- The seal **binds** but does not **sign**. No key is involved yet
+
+</details>
+
+<br/>
 
 ## Quick start
 
-**Just want to run it?** Download `VEXORA_2.1.0_x64-setup.exe` from the
-[latest release](https://github.com/adce626/VEXORA-FORENSIC/releases/latest) — per-user NSIS install, engine
-included, and `SHA256SUMS.txt` beside it. Build from source instead:
+**Run it.** Download `VEXORA_2.1.0_x64-setup.exe` from the [latest release](https://github.com/adce626/VEXORA-FORENSIC/releases/latest). Per-user install, engine included, `SHA256SUMS.txt` alongside.
+
+**Build it.**
 
 ```bash
 git clone https://github.com/adce626/VEXORA-FORENSIC.git
 cd VEXORA-FORENSIC
-
 npm install
 
-# The engine is intentionally not in Git: pinned wheels, verified hashes, ~250 MB.
+# The engine is not in Git: pinned wheels, verified hashes, about 250 MB
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-engine.ps1
-```
 
-```bash
-npm run dev            # frontend only, hot reload on 127.0.0.1:1420
-npm run tauri dev      # full desktop app with hot reload
+npm run tauri dev      # desktop app with hot reload
 npm run tauri build    # release bundle in src-tauri/target/release/bundle
 ```
 
-**Requirements:** Windows 10/11 x64 · Node.js 20+ · Rust stable (MSVC) to build · ~250 MB for the
-engine plus your image · Microsoft Edge for PDF export (part of Windows).
+Requires Windows 10/11 x64, Node.js 20+, Rust stable (MSVC) and Microsoft Edge for PDF export.
+Prepare symbols once (Analysis, *Prepare symbols*), then scan with the cable unplugged. Offline is the default, not an option.
 
-Prepare symbols once (Analysis → *Prepare symbols*), then scan with the cable unplugged. **Offline
-is the default, not an option.**
+<details>
+<summary><b>Tests and CI</b></summary>
 
----
-
-## Verification
+<br/>
 
 ```bash
 npm run build                                    # tsc --noEmit + vite build
-cd src-tauri && cargo test --locked              # 61 library + 3 engine + 1 package test
-cargo test --manifest-path ../verify/Cargo.toml  # the independent verifier, 5 tests
-npm run verify:build                             # builds verify/target/release/vexora-verify.exe
+cd src-tauri && cargo test --locked              # library, engine and package tests
+cargo test --manifest-path ../verify/Cargo.toml  # independent verifier
+npm run verify:build                             # builds vexora-verify.exe
 ```
 
-CI runs the frontend build, `cargo fmt --check` and `cargo test --locked` on a clean Windows runner
-with a freshly fetched engine. A second, explicitly gated job scans a **real memory image** when the
-repository variables `FS_TEST_IMAGE_URL` and `FS_TEST_IMAGE_SHA256` are set — until then it shows as
-*skipped*, never as green.
-
-<details>
-<summary><b>What CI checks, and what it refuses to fake</b></summary>
-
-- The engine is rebuilt from pinned wheels with `--require-hashes`, then started once
-- Formatting is checked before compilation, so a style failure never hides a compile failure
-- Tests that need an image or a browser are skipped **with a printed reason**, and the CI flag makes
-  the engine checks fail instead of skipping
+CI runs the frontend build, `cargo fmt --check` and `cargo test --locked` on a clean Windows runner with a freshly fetched engine. A second job scans a real memory image when `FS_TEST_IMAGE_URL` and `FS_TEST_IMAGE_SHA256` are set. Until then it shows as *skipped*, never green. Tests that need an image or browser skip with a printed reason, and the CI flag turns engine skips into failures.
 
 </details>
 
----
+<br/>
 
-## Independent package verification
+## Verify a package
 
-A sealed case can be handed over as `package.zip`. The recipient checks it with a small binary that
-needs no database, no engine and no network — it only recomputes what the package claims:
+A sealed case ships as `package.zip`. The recipient checks it with a small binary that needs no database, engine or network.
 
 ```bash
-verify/target/release/vexora-verify.exe <package.zip>
-verify/target/release/vexora-verify.exe <package.zip> --json
+vexora-verify.exe package.zip
+vexora-verify.exe package.zip --json
 ```
-
-Example run against a test case (seven parts: manifest, case, results, audit, seal, log, one report):
 
 ```text
-✔ الحزمة: 7 ملفاً
-✔ البيان: VEXORA 2.0.9 — FORENSIC INTELLIGENCE STUDIO
-✔ بصمات الملفات: 6 ملفاً مدرجاً
-✔ لا أجزاء غير مدرجة: كل ملف داخل الحزمة مذكور ببصمته.
-✔ سلسلة التدقيق: 3 رابطاً
-✔ الختم: الختم 2026-12-03T13:18:44Z
-✔ الصورة: مُستشهد بها ببصمتها: 0f00815b…e9f1
+OK  package        7 files
+OK  manifest       VEXORA — FORENSIC INTELLIGENCE STUDIO
+OK  file hashes    6 listed
+OK  no extras      every file in the package is in the manifest
+OK  audit chain    3 links
+OK  seal           2026-12-03T13:18:44Z
+OK  image          cited by hash 0f00815b…e9f1
 ```
 
-It verifies, in order: each stored entry's CRC, every file's SHA-256 and size against
-`manifest.json`, that nothing is missing from the manifest, the audit hash chain link by link (and
-that its head matches the manifest), and that the seal hash is reproduced from its own case id,
-timestamp, chain head and report list. Exit codes: **0** intact · **1** does not hold together ·
-**2** unreadable.
+In order: each entry's CRC, every SHA-256 and size against `manifest.json`, nothing missing from the manifest, the audit chain link by link (head matching the manifest), and the seal hash rebuilt from its case id, timestamp, chain head and report list.
 
----
+| Exit | Meaning |
+|:--:|:--|
+| `0` | intact |
+| `1` | does not hold together |
+| `2` | unreadable |
 
-## Project layout
-
-```text
-├── src/                 React + TypeScript UI (pages, components, i18n, IPC layer)
-├── src-tauri/           Rust backend
-│   ├── src/vol.rs       engine resolution, integrity gate, argv, timeouts
-│   ├── src/case.rs      case lifecycle, plugin runs, audit log
-│   ├── src/questions.rs investigation questions + injection lab
-│   ├── src/evtx.rs      wevtutil import, System-field parser, PID linking
-│   ├── src/seal.rs      seal, package, manifest
-│   ├── src/yara.rs      scanning, CSV export with explicit cap
-│   ├── src/report.rs    DOCX / PDF / JSON rendering
-│   └── src/symbols.rs   offline symbol preparation
-├── verify/              independent package verifier (own crate, no Tauri)
-├── scripts/             fetch-engine · bump-version · backup · notices · readme-shots · make-banner
-├── docs/                banner + screenshots used by this file
-├── engine/              bundled engine (git-ignored, regenerated by script)
-├── assets/yara/         YARA rule set shipped with the build
-├── legal/               licences, third-party notices, library list
-└── LICENSE              Volatility Software License 1.0
-```
-
----
+<br/>
 
 ## Security posture
 
-- **No network by default.** Plugin runs pass `--offline`; the only outbound request is the symbol
-  download you explicitly start.
-- **No plugin string from the UI reaches the shell.** The backend accepts exact allow-listed names.
-- **No shell interpolation.** Processes are spawned with an argument vector; nothing is concatenated
-  into a command line.
-- **No evidence in Git.** `.gitignore` excludes the engine, case folders,
-  `*.mem`/`*.raw`/`*.vmem`/`*.dmp`, logs and `secrets/`.
-- **Sealed means sealed.** A sealed case refuses scans, imports, notes, reports and deletion until it
-  is reopened with a written reason that enters the audit chain.
+| | |
+|:--|:--|
+| **No network by default** | Runs pass `--offline`. The only outbound request is the symbol download you start. |
+| **No UI string reaches a shell** | The backend accepts exact allow-listed plugin names only. |
+| **No interpolation** | Processes get an argument vector. Nothing is concatenated into a command line. |
+| **No evidence in Git** | `.gitignore` excludes the engine, case folders, images, logs and `secrets/`. |
+| **Sealed means sealed** | A sealed case refuses scans, imports, notes, reports and deletion until reopened with a written reason that enters the audit chain. |
 
----
+<details>
+<summary><b>Project layout</b></summary>
 
-## Versioning & backup
+<br/>
 
-The version lives in one place per artifact and moves by one command:
-
-```bash
-npm run bump patch      # also: minor / major, or an explicit version
+```text
+src/                 React + TypeScript UI (pages, components, i18n, IPC)
+src-tauri/src/
+  vol.rs             engine resolution, integrity gate, argv, timeouts
+  case.rs            case lifecycle, plugin runs, audit log
+  questions.rs       investigation questions, injection lab
+  evtx.rs            wevtutil import, System-field parser, PID linking
+  seal.rs            seal, package, manifest
+  yara.rs            scanning, CSV export with explicit cap
+  report.rs          DOCX / PDF / JSON rendering
+  symbols.rs         offline symbol preparation
+verify/              independent verifier (own crate, no Tauri)
+scripts/             fetch-engine, bump-version, backup, notices, readme-shots
+assets/yara/         shipped YARA rule set
+engine/              bundled engine (git-ignored, regenerated by script)
+legal/               licences and third-party notices
 ```
 
-It rewrites `package.json`, `package-lock.json`, `Cargo.toml`, `Cargo.lock` and `tauri.conf.json`.
-The UI reads it from `package.json`, Rust from `CARGO_PKG_VERSION`, reports print it in the footer.
-Nothing hard-codes a number.
+</details>
+
+<details>
+<summary><b>Versioning and backup</b></summary>
+
+<br/>
 
 ```bash
+npm run bump patch     # or minor / major / explicit version
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/backup.ps1
-# C:\Users\<you>\VEXORA-Backups\VEXORA-<UTC>-<commit>.zip  (+ SHA-256, re-read to verify)
 ```
 
----
+`bump` rewrites `package.json`, `package-lock.json`, `Cargo.toml`, `Cargo.lock` and `tauri.conf.json`. The UI reads the version from `package.json`, Rust from `CARGO_PKG_VERSION`, reports print it in the footer. Nothing hard-codes a number. Backups land in `%USERPROFILE%\VEXORA-Backups\` with a SHA-256 and a re-read check.
+
+</details>
+
+<br/>
 
 ## Licence
 
-VEXORA is released under the **Volatility Software License 1.0** — see [LICENSE](LICENSE). That is
-not a free choice: VSL 1.0 covers the Volatility 3 engine VEXORA runs and parses, and it requires
-software built on it to be published under the same terms, source included. This repository is that
-publication.
+Released under the **Volatility Software License 1.0** ([LICENSE](LICENSE)). This is not a free choice: VSL 1.0 covers the Volatility 3 engine VEXORA runs and parses, and requires software built on it to be published under the same terms, source included. This repository is that publication.
 
-- [legal/THIRD-PARTY-NOTICES.md](legal/THIRD-PARTY-NOTICES.md) — the bundled engine (Volatility 3,
-  CPython, capstone, pefile, pycryptodome, yara-x) and what each licence obliges.
-- [legal/LIBRARY-NOTICES.md](legal/LIBRARY-NOTICES.md) — every Rust crate and npm package inside the
-  build, generated from the lockfiles with `node scripts/notices.mjs`.
+[Third-party notices](legal/THIRD-PARTY-NOTICES.md) cover the bundled engine (Volatility 3, CPython, capstone, pefile, pycryptodome, yara-x). [Library notices](legal/LIBRARY-NOTICES.md) list every Rust crate and npm package, generated with `node scripts/notices.mjs`.
 
----
+<br/>
 
 <a id="بالعربية"></a>
 
 ## بالعربية
 
-VEXORA هو استوديو جنائي لذاكرة Windows يعمل كاملاً على الجهاز: تجزئة SHA-256 عند الاستلام، محرك
-Volatility 3 مُتحقق من 1,408 ملف، سلسلة تدقيق مُسلسلة بالتجزئة، وتقارير (DOCX/PDF/JSON) يُمكن لأي طرف
-ثالث التحقق منها عبر `vexora-verify` دون قاعدة بيانات أو محرك أو شبكة. الوضع بدون إنترنت هو
-الافتراضي، وليس خياراً. الأيقونات والواجهة (عربي/إنجليزي، RTL) مصمّمة أولاً بالعربية.
+<div dir="rtl">
 
-EOF
+استوديو جنائي لذاكرة Windows يعمل كاملاً على الجهاز. تجزئة SHA-256 عند الاستلام، ومحرك Volatility 3 يُتحقق منه ملفاً ملفاً (1,408 ملف) قبل كل تشغيل، وسلسلة تدقيق مترابطة بالتجزئة، وتقارير DOCX وPDF وJSON يستطيع أي طرف ثالث التحقق منها عبر `vexora-verify` دون قاعدة بيانات أو محرك أو شبكة.
+
+الوضع بدون إنترنت هو الأساس وليس خياراً. الواجهة عربية أولاً (RTL) مع دعم الإنجليزية.
+
+</div>
