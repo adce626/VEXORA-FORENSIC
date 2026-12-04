@@ -35,143 +35,41 @@ application.
 ## Screenshots
 
 Real captures of **VEXORA 2.1.0** on a real case (`Win11Dump`, Windows 11), taken from the running
-desktop app — not mockups. Arabic UI, RTL; the same screens exist in English (LTR).
+desktop app — not mockups. Arabic UI, RTL. Only four screens are shown, each expanded with a short
+explanation.
 
-### At a glance
+### 1. Main — new case and scan profile
 
-<table>
-<tr>
-  <td align="center" width="50%">
-    <a href="screenshots/main.png"><img src="screenshots/main.png" alt="Main page — new case and scan profile" /></a><br/>
-    <b>Main</b> — new case, memory map and scan profile
-  </td>
-  <td align="center" width="50%">
-    <a href="screenshots/analysis.png"><img src="screenshots/analysis.png" alt="Analysis dashboard" /></a><br/>
-    <b>Analysis</b> — coverage, risk score, process tree, MITRE
-  </td>
-</tr>
-<tr>
-  <td align="center">
-    <a href="screenshots/plugins.png"><img src="screenshots/plugins.png" alt="Plugin library" /></a><br/>
-    <b>Plugins</b> — allow-listed Volatility plugins, grouped and locked per profile
-  </td>
-  <td align="center">
-    <a href="screenshots/reports.png"><img src="screenshots/reports.png" alt="Reports" /></a><br/>
-    <b>Reports</b> — live preview, three templates, DOCX/PDF/JSON export
-  </td>
-</tr>
-<tr>
-  <td align="center">
-    <a href="screenshots/archive.png"><img src="screenshots/archive.png" alt="Case archive" /></a><br/>
-    <b>Archive</b> — saved cases and re-open
-  </td>
-  <td align="center">
-    <a href="screenshots/settings.png"><img src="screenshots/settings.png" alt="Settings" /></a><br/>
-    <b>Settings</b> — engine status, symbols, appearance
-  </td>
-</tr>
-</table>
+<img src="screenshots/main.png" alt="Main page — new case and scan profile" width="100%" />
 
-### In action
+The intake screen. Drop a memory image (`.raw`/`.mem`/`.dmp`/`.vmem`/`.lime`); its SHA-256 is
+streamed and recorded before any analysis, the original file stays read-only, and one of four scan
+profiles (Quick / Malware / Network / Comprehensive) is chosen. The engine status card on the right
+shows Volatility detection, offline mode and unloaded plugins.
 
-Full-page captures from a live run (Arabic UI, RTL).
+### 2. Analysis — coverage, risk score and process tree
 
-<table>
-<tr>
-  <td align="center" width="50%">
-    <a href="screenshots/live-main.png"><img src="screenshots/live-main.png" alt="Live main page" /></a><br/>
-    <b>Live main</b> — case open, scan running
-  </td>
-  <td align="center" width="50%">
-    <a href="screenshots/live-archive.png"><img src="screenshots/live-archive.png" alt="Live archive" /></a><br/>
-    <b>Live archive</b> — case list during a run
-  </td>
-</tr>
-</table>
+<img src="screenshots/analysis.png" alt="Analysis dashboard" width="100%" />
 
-### Deep dive (real case)
+The analysis dashboard: a risk score with its gauge, process/network/memory cards, the process tree
+with PID/PPID/state, and the MITRE ATT&CK map below. A side panel shows the selected process's
+command line and evidence. Every value keeps its original form (no "smart" reformatting).
 
-Selected captures from the real-case walkthrough.
+### 3. Plugins — the allow-listed Volatility set
 
-<table>
-<tr>
-  <td align="center" width="33%">
-    <a href="screenshots/phase3-analysis-real.png"><img src="screenshots/phase3-analysis-real.png" alt="Phase 3 analysis" /></a><br/>
-    <b>Phase 3</b> — analysis
-  </td>
-  <td align="center" width="33%">
-    <a href="screenshots/phase4-analysis-real.png"><img src="screenshots/phase4-analysis-real.png" alt="Phase 4 analysis" /></a><br/>
-    <b>Phase 4</b> — analysis
-  </td>
-  <td align="center" width="33%">
-    <a href="screenshots/phase5-analysis-real.png"><img src="screenshots/phase5-analysis-real.png" alt="Phase 5 analysis" /></a><br/>
-    <b>Phase 5</b> — analysis
-  </td>
-</tr>
-<tr>
-  <td align="center">
-    <a href="screenshots/phase5-attack-real.png"><img src="screenshots/phase5-attack-real.png" alt="Attack view" /></a><br/>
-    <b>Attack</b> — injection lab
-  </td>
-  <td align="center">
-    <a href="screenshots/phase5-network-real.png"><img src="screenshots/phase5-network-real.png" alt="Network view" /></a><br/>
-    <b>Network</b> — connections
-  </td>
-  <td align="center">
-    <a href="screenshots/phase5-reports-real.png"><img src="screenshots/phase5-reports-real.png" alt="Reports view" /></a><br/>
-    <b>Reports</b> — real case
-  </td>
-</tr>
-<tr>
-  <td align="center">
-    <a href="screenshots/phase4-details-real.png"><img src="screenshots/phase4-details-real.png" alt="Details view" /></a><br/>
-    <b>Details</b>
-  </td>
-  <td align="center">
-    <a href="screenshots/phase5-archive-real.png"><img src="screenshots/phase5-archive-real.png" alt="Archive view" /></a><br/>
-    <b>Archive</b>
-  </td>
-  <td align="center">
-    <a href="screenshots/phase5-archive-scores.png"><img src="screenshots/phase5-archive-scores.png" alt="Archive scores" /></a><br/>
-    <b>Scores</b>
-  </td>
-</tr>
-</table>
+<img src="screenshots/plugins.png" alt="Plugin library" width="100%" />
 
-### Bilingual (Arabic ⇄ English)
+The plugin library: 19 allow-listed Volatility 3 plugins grouped by category (system, processes,
+malware, network, registry, files/time), each marked as locked/unlocked per scan profile. Plugins
+are never typed by the user — only exact allow-listed names reach the engine.
 
-Expanded full-page captures of the running desktop app.
+### 4. Reports — live preview and export
 
-<table>
-<tr>
-  <th align="center" width="50%">العربية · RTL</th>
-  <th align="center" width="50%">English · LTR</th>
-</tr>
-<tr>
-  <td><img src="docs/screenshots/analysis-ar.png" alt="لوحة التحليل — VEXORA بالعربية" /></td>
-  <td><img src="docs/screenshots/analysis-en.png" alt="Analysis — VEXORA in English" /></td>
-</tr>
-<tr>
-  <td align="center"><b>لوحة التحليل</b> — تغطية التشغيل، درجة الخطورة، وشجرة العمليات</td>
-  <td align="center"><b>Analysis</b> — coverage, risk score and the process tree</td>
-</tr>
-<tr>
-  <td><img src="docs/screenshots/questions-ar.png" alt="أسئلة التحقيق — VEXORA بالعربية" /></td>
-  <td><img src="docs/screenshots/questions-en.png" alt="Questions — VEXORA in English" /></td>
-</tr>
-<tr>
-  <td align="center"><b>أسئلة التحقيق</b> — سبعة أسئلة تجيبها القضية نفسها، و«لا يمكن الإجابة» حين لا تُشغَّل الإضافة</td>
-  <td align="center"><b>Questions</b> — seven questions answered by the case, and “cannot answer” when its plugin never ran</td>
-</tr>
-<tr>
-  <td><img src="docs/screenshots/reports-ar.png" alt="التقارير — VEXORA بالعربية" /></td>
-  <td><img src="docs/screenshots/reports-en.png" alt="Reports — VEXORA in English" /></td>
-</tr>
-<tr>
-  <td align="center"><b>التقارير</b> — معاينة مباشرة قبل التصدير إلى PDF أو DOCX أو JSON</td>
-  <td align="center"><b>Reports</b> — live preview before PDF, DOCX or JSON export</td>
-</tr>
-</table>
+<img src="screenshots/reports.png" alt="Reports" width="100%" />
+
+Reports with a live preview before export: three templates (executive, technical, chain of custody),
+selectable sections, and export to DOCX/PDF/JSON. Every report opens with a cover naming the chain
+head and closes with a "how to recompute" page for a third party.
 
 ---
 
