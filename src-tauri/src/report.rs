@@ -49,7 +49,7 @@ fn default_report_lang() -> String {
 }
 
 /// Pick an Arabic or English literal based on the report language.
-fn L<'a>(data: &ReportData, ar: &'a str, en: &'a str) -> &'a str {
+fn l<'a>(data: &ReportData, ar: &'a str, en: &'a str) -> &'a str {
     if data.report_lang == "en" {
         en
     } else {
@@ -310,17 +310,17 @@ fn seal_line(data: &ReportData) -> String {
 }
 
 fn cover_html(data: &ReportData) -> String {
-    let l_case = L(data, "رقم القضية", "Case ID");
-    let l_image = L(data, "الصورة", "Image");
-    let l_exported = L(data, "وقت التصدير (UTC)", "Exported (UTC)");
-    let l_version = L(data, "الإصدار", "Version");
-    let l_sha = L(data, "بصمة الصورة SHA-256", "Image SHA-256");
-    let l_chain_head = L(data, "رأس سلسلة التدقيق", "Audit chain head");
-    let l_links = L(data, "رابطاً", "links");
-    let l_footer = L(data, "هذا الرأس يُعاد حسابه من الحزمة وحدها — انظر «كيف يُعاد الحساب» في آخر التقرير.",
+    let l_case = l(data, "رقم القضية", "Case ID");
+    let l_image = l(data, "الصورة", "Image");
+    let l_exported = l(data, "وقت التصدير (UTC)", "Exported (UTC)");
+    let l_version = l(data, "الإصدار", "Version");
+    let l_sha = l(data, "بصمة الصورة SHA-256", "Image SHA-256");
+    let l_chain_head = l(data, "رأس سلسلة التدقيق", "Audit chain head");
+    let l_links = l(data, "رابطاً", "links");
+    let l_footer = l(data, "هذا الرأس يُعاد حسابه من الحزمة وحدها — انظر «كيف يُعاد الحساب» في آخر التقرير.",
         "This head is recomputed from the package alone - see \"How to recompute\" at the end of the report.");
     let state = if data.chain_ok {
-        L(
+        l(
             data,
             if data.report_lang == "en" {
                 "intact"
@@ -330,7 +330,7 @@ fn cover_html(data: &ReportData) -> String {
             "intact",
         )
     } else {
-        L(
+        l(
             data,
             if data.report_lang == "en" {
                 "broken"
@@ -742,16 +742,16 @@ fn report_html(data: &ReportData) -> String {
         body.push_str("<section><h2>بيانات القضية</h2><dl class=\"meta\">");
     }
     for (label, value) in [
-        (L(data, "رقم القضية", "Case ID"), case.id.clone()),
-        (L(data, "الصورة", "Image"), case.image_name.clone()),
-        (L(data, "المسار", "Path"), case.image_path.clone()),
+        (l(data, "رقم القضية", "Case ID"), case.id.clone()),
+        (l(data, "الصورة", "Image"), case.image_name.clone()),
+        (l(data, "المسار", "Path"), case.image_path.clone()),
         (
-            L(data, "الحجم المقدّر", "Estimated size"),
+            l(data, "الحجم المقدّر", "Estimated size"),
             format!("{} ({})", case.image_size, human_size(case.image_size)),
         ),
-        (L(data, "أُنشئت", "Created"), case.created_utc.clone()),
+        (l(data, "أُنشئت", "Created"), case.created_utc.clone()),
         (
-            L(data, "المحلل", "Analyst"),
+            l(data, "المحلل", "Analyst"),
             if case.analyst.is_empty() {
                 "—".to_string()
             } else {
@@ -759,11 +759,11 @@ fn report_html(data: &ReportData) -> String {
             },
         ),
         (
-            L(data, "نظام التشغيل", "Operating system"),
+            l(data, "نظام التشغيل", "Operating system"),
             os_display(case),
         ),
         (
-            L(data, "إصدار Volatility", "Volatility version"),
+            l(data, "إصدار Volatility", "Volatility version"),
             case.vol_version.clone().unwrap_or_else(|| "—".into()),
         ),
     ] {
@@ -1011,7 +1011,7 @@ fn report_html(data: &ReportData) -> String {
                 unmatched
             ));
         }
-        let mut rows: Vec<Vec<String>> = data
+        let rows: Vec<Vec<String>> = data
             .events
             .iter()
             .take(15)
@@ -3288,7 +3288,7 @@ mod export_tests {
 
     #[test]
     fn every_report_carries_the_chain_head_and_the_method_page() {
-        let (mut conn, _dir) = fixture("chain");
+        let (conn, _dir) = fixture("chain");
         let data = collect(&conn, &request("docx", "tech"), &mut |_, _| {}).unwrap();
         assert_eq!(data.chain_head.len(), 64, "a chain head is a SHA-256");
         assert!(data.chain_ok, "a fresh case has an intact chain");
