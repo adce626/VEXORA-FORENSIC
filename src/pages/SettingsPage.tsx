@@ -4,7 +4,20 @@ import { useEffect, useRef, useState } from "react";
 import { ACCENTS, useStore } from "../state/store";
 import { useCases } from "../state/caseStore";
 import { pickFolder } from "../lib/ipc";
-import { engineIntegrity, isDesktop, rulesInfo, type EngineIntegrity, type RulesInfo } from "../lib/ipc";
+import {
+  discoverPlugins,
+  engineIntegrity,
+  enrichmentKeysStatus,
+  isDesktop,
+  rulesInfo,
+  setEnrichmentKey,
+  symbolsCache,
+  type EngineIntegrity,
+  type EnrichmentKeysStatus,
+  type PluginDiscovery,
+  type RulesInfo,
+  type SymbolCache,
+} from "../lib/ipc";
 
 function integrityLabel(lang: Lang, report: EngineIntegrity): string {
   if (report.state === "verified") return `✓ ${t(lang, "engine-integrity-verified")} ${report.checked}`;
@@ -20,6 +33,16 @@ export function SettingsPage() {
   const [saved, setSaved] = useState(false);
   const [rules, setRules] = useState<RulesInfo | null>(null);
   const [integrity, setIntegrity] = useState<EngineIntegrity | null>(null);
+  const [keys, setKeys] = useState<EnrichmentKeysStatus | null>(null);
+  const [vtKey, setVtKey] = useState("");
+  const [mbKey, setMbKey] = useState("");
+  const [hlKey, setHlKey] = useState("");
+  const [keyBusy, setKeyBusy] = useState(false);
+  const [keyMsg, setKeyMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [cache, setCache] = useState<SymbolCache | null>(null);
+  const [discovery, setDiscovery] = useState<PluginDiscovery | null>(null);
+  const [opsBusy, setOpsBusy] = useState(false);
+  const [opsMsg, setOpsMsg] = useState<string | null>(null);
   const timer = useRef<number | null>(null);
 
   useEffect(() => () => (timer.current ? window.clearTimeout(timer.current) : undefined), []);
@@ -29,7 +52,38 @@ export function SettingsPage() {
     rulesInfo()
       .then(setRules)
       .catch(() => undefined);
+    enrichmentKeysStatus()
+      .then(setKeys)
+      .catch(() => undefined);
   }, []);
+
+  // Discovery is read-only and fast (`vol -h`); it runs when the configured
+  // engine changes so the settings page shows what is actually available.
+  useEffect(() => {
+    if (!isDesktop()) return;
+    let cancelled = false;
+    discoverPlugins(settings.volPath)
+      .then((d) => {
+        if (!cancelled) setDiscovery(d);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.volPath]);
+
+  useEffect(() => {
+    if (!isDesktop()) return;
+    let cancelled = false;
+    symbolsCache(settings.symbolsPath)
+      .then((c) => {
+        if (!cancelled) setCache(c);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.symbolsPath]);
 
   // Verification runs off-thread at launch (~2 s); a page opened while it is
   // still pending would otherwise show that first snapshot for ever.
@@ -56,6 +110,69 @@ export function SettingsPage() {
       if (retry) window.clearTimeout(retry);
     };
   }, []);
+
+  const checkCache = async () => {
+    if (!isDesktop()) return;
+    setOpsBusy(true);
+    setOpsMsg(null);
+    try {
+      setCache(await symbolsCache(settings.symbolsPath));
+    } catch (e) {
+      setOpsMsg(String(e));
+    } finally {
+      setOpsBusy(false);
+    }
+  };
+
+  const checkPlugins = async () => {
+    if (!isDesktop()) return;
+    setOpsBusy(true);
+    setOpsMsg(null);
+    try {
+      setDiscovery(await discoverPlugins(settings.volPath));
+    } catch (e) {
+      setOpsMsg(String(e));
+    } finally {
+      setOpsBusy(false);
+    }
+  };
+
+  const saveKeys = async () => {
+    if (!isDesktop()) return;
+    setKeyBusy(true);
+    setKeyMsg(null);
+    try {
+      if (vtKey.trim()) await setEnrichmentKey("virustotal", vtKey);
+      if (mbKey.trim()) await setEnrichmentKey("malwarebazaar", mbKey);
+      if (hlKey.trim()) await setEnrichmentKey("hashlookup", hlKey);
+      setVtKey("");
+      setMbKey("");
+      setHlKey("");
+      setKeys(await enrichmentKeysStatus());
+      setKeyMsg({ ok: true, text: t(lang, "saved") });
+    } catch (e) {
+      setKeyMsg({ ok: false, text: String(e) });
+    } finally {
+      setKeyBusy(false);
+    }
+  };
+
+  const clearKeys = async () => {
+    if (!isDesktop()) return;
+    setKeyBusy(true);
+    setKeyMsg(null);
+    try {
+      for (const provider of ["virustotal", "malwarebazaar", "hashlookup"]) {
+        await setEnrichmentKey(provider, "");
+      }
+      setKeys(await enrichmentKeysStatus());
+      setKeyMsg({ ok: true, text: t(lang, "saved") });
+    } catch (e) {
+      setKeyMsg({ ok: false, text: String(e) });
+    } finally {
+      setKeyBusy(false);
+    }
+  };
 
   const save = () => {
     // Settings persist on every change; this button confirms and gives feedback.
@@ -103,8 +220,22 @@ export function SettingsPage() {
             onChange={(e) => update({ symbolsPath: e.currentTarget.value })}
           />
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <button type="button" className="btn soft" disabled={opsBusy} onClick={() => void checkCache()}>
+              Check symbols cache
+            </button>
+            {cache ? (
+              <span dir="ltr" style={{ fontSize: 11, color: "var(--ink-4)" }}>
+                {cache.files} ISF · {(cache.bytes / 1048576).toFixed(1)} MB · {cache.kernels.length} kernel(s)
+              </span>
+            ) : null}
+          </div>
+          {opsMsg ? <div style={{ fontSize: 11, color: "var(--danger-2)" }}>{opsMsg}</div> : null}
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <button type="button" className="btn soft" onClick={() => void probeEngine(settings.volPath)}>
               {t(lang, "check-engine")}
+            </button>
+            <button type="button" className="btn soft" disabled={opsBusy} onClick={() => void checkPlugins()}>
+              Discover plugins
             </button>
             {engine ? (
               <span dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 13, color: "var(--accent-text)" }}>
@@ -115,6 +246,12 @@ export function SettingsPage() {
           {engine ? (
             <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)", overflowWrap: "anywhere" }}>
               {engine.path}
+            </div>
+          ) : null}
+          {discovery ? (
+            <div dir="ltr" style={{ fontSize: 11, color: "var(--ink-4)" }}>
+              plugins: {discovery.installed.length}/{discovery.installed.length + discovery.missing.length} allow-listed available ·{" "}
+              {discovery.unlisted.length} unlisted (not runnable)
             </div>
           ) : null}
           {engine ? (
@@ -292,6 +429,31 @@ export function SettingsPage() {
             <option value="ar">العربية</option>
             <option value="en">English</option>
           </select>
+        </section>
+
+        <section style={card}>
+          <h2 style={{ margin: 0, fontSize: 18, color: "var(--danger-2)" }}>Enrichment API keys</h2>
+          <p style={{ margin: 0, fontSize: 12, color: "var(--ink-4)", lineHeight: 1.7 }}>
+            تُحفظ في مجلد بيانات التطبيق فقط، ولا تُعاد إلى الواجهة ولا تُكتب في السجلات أو التقارير. اترك الحقل فارغاً للإبقاء على المفتاح الحالي.
+          </p>
+          <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
+            VirusTotal: {keys?.virustotal ? "configured" : "not set"} · MalwareBazaar: {keys?.malwarebazaar ? "configured" : "not set"} · HashLookup: {keys?.hashlookup ? "configured" : "not set"}
+          </div>
+          <label htmlFor="vtkey">VirusTotal API key</label>
+          <input id="vtkey" dir="ltr" type="password" className="field" value={vtKey} onChange={(e) => setVtKey(e.currentTarget.value)} placeholder="••••••••" autoComplete="off" />
+          <label htmlFor="mbkey">MalwareBazaar Auth-Key (optional)</label>
+          <input id="mbkey" dir="ltr" type="password" className="field" value={mbKey} onChange={(e) => setMbKey(e.currentTarget.value)} placeholder="••••••••" autoComplete="off" />
+          <label htmlFor="hlkey">HashLookup API key (optional)</label>
+          <input id="hlkey" dir="ltr" type="password" className="field" value={hlKey} onChange={(e) => setHlKey(e.currentTarget.value)} placeholder="••••••••" autoComplete="off" />
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <button type="button" className="btn primary" disabled={keyBusy} onClick={() => void saveKeys()}>
+              {keyBusy ? "..." : "Save keys"}
+            </button>
+            <button type="button" className="btn soft" disabled={keyBusy} onClick={() => void clearKeys()}>
+              Clear all
+            </button>
+            {keyMsg ? <span style={{ fontSize: 12, color: keyMsg.ok ? "var(--accent-text)" : "var(--danger-2)" }}>{keyMsg.text}</span> : null}
+          </div>
         </section>
 
         <section style={card}>

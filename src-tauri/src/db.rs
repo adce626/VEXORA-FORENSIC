@@ -1,5 +1,6 @@
 //! SQLite storage: one local database, one row per case, plugin run and audit entry.
 
+use crate::persistence::PersistenceFinding;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -19,6 +20,10 @@ pub struct CaseRecord {
     pub vol_version: Option<String>,
     pub os_name: Option<String>,
     pub os_family: Option<String>,
+    /// Acquisition metadata (chain of custody for the image).
+    pub acquired_utc: Option<String>,
+    pub acquisition_tool: Option<String>,
+    pub image_format: Option<String>,
     /// Set when the case is sealed; every mutating command refuses to run
     /// while it is present.
     pub sealed_utc: Option<String>,
@@ -139,6 +144,32 @@ pub struct FileHashRow {
     pub size: i64,
     pub sha256: String,
     pub dumped_utc: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistenceRow {
+    pub os: String,
+    pub kind: String,
+    pub path: String,
+    pub detail: String,
+    pub mitre: Option<String>,
+    pub confidence: String,
+    pub sha256: Option<String>,
+    pub source_pid: Option<i64>,
+    pub source_process: Option<String>,
+    pub analyzed_utc: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CachedEnrichment {
+    pub provider: String,
+    pub hash: String,
+    pub status: String,
+    pub verdict: String,
+    pub detail: String,
+    pub fetched_utc: String,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -423,11 +454,36 @@ CREATE TABLE IF NOT EXISTS file_hashes (
 );
 CREATE INDEX IF NOT EXISTS idx_filehash_case ON file_hashes(case_id);
 CREATE INDEX IF NOT EXISTS idx_filehash_sha ON file_hashes(case_id, sha256);
+CREATE TABLE IF NOT EXISTS persistence_findings (
+  case_id        TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  seq            INTEGER NOT NULL,
+  os             TEXT NOT NULL,
+  kind           TEXT NOT NULL,
+  path           TEXT NOT NULL,
+  detail         TEXT NOT NULL,
+  mitre          TEXT,
+  confidence     TEXT NOT NULL,
+  sha256         TEXT,
+  source_pid     INTEGER,
+  source_process TEXT,
+  analyzed_utc   TEXT NOT NULL,
+  PRIMARY KEY (case_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_persistence_case ON persistence_findings(case_id);
+CREATE TABLE IF NOT EXISTS enrichment_cache (
+  provider    TEXT NOT NULL,
+  hash        TEXT NOT NULL,
+  status      TEXT NOT NULL,
+  verdict     TEXT NOT NULL,
+  detail      TEXT NOT NULL,
+  fetched_utc TEXT NOT NULL,
+  PRIMARY KEY (provider, hash)
+);
 "#;
 
 /// Schema version stored in `PRAGMA user_version`. Add a step to [`migrate`]
 /// and raise this together, never on its own.
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 10;
 
 /// The chain starts from a fixed, all-zero link so the first row is verifiable
 /// without a special case in the walker.
@@ -584,6 +640,70 @@ fn migrate(conn: &mut Connection) -> Result<(), String> {
                         .map_err(|e| format!("تعذر إضافة عمود os_family: {e}"))?;
                 }
             }
+            7 => {
+                for col in ["acquired_utc", "acquisition_tool", "image_format"] {
+                    let exists: bool = tx
+                        .query_row(
+                            &format!("SELECT COUNT(*) FROM pragma_table_info('cases') WHERE name = '{col}'"),
+                            [],
+                            |row| row.get::<_, i64>(0).map(|n| n > 0),
+                        )
+                        .unwrap_or(false);
+                    if !exists {
+                        tx.execute_batch(&format!("ALTER TABLE cases ADD COLUMN {col} TEXT;"))
+                            .map_err(|e| format!("تعذر إضافة عمود {col}: {e}"))?;
+                    }
+                }
+            }
+            8 => {
+                // Persisted persistence findings so reports, notes and filters
+                // keep working after the analysis panel is closed.
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS persistence_findings (
+                       case_id        TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+                       seq            INTEGER NOT NULL,
+                       os             TEXT NOT NULL,
+                       kind           TEXT NOT NULL,
+                       path           TEXT NOT NULL,
+                       detail         TEXT NOT NULL,
+                       mitre          TEXT,
+                       confidence     TEXT NOT NULL,
+                       sha256         TEXT,
+                       source_pid     INTEGER,
+                       source_process TEXT,
+                       analyzed_utc   TEXT NOT NULL,
+                       PRIMARY KEY (case_id, seq)
+                     );
+                     CREATE INDEX IF NOT EXISTS idx_persistence_case ON persistence_findings(case_id);",
+                )
+                .map_err(|e| format!("تعذر إنشاء جدول تحليل الثبات: {e}"))?;
+            }
+            9 => {
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS enrichment_cache (
+                       provider    TEXT NOT NULL,
+                       hash        TEXT NOT NULL,
+                       status      TEXT NOT NULL,
+                       verdict     TEXT NOT NULL,
+                       detail      TEXT NOT NULL,
+                       fetched_utc TEXT NOT NULL,
+                       PRIMARY KEY (provider, hash)
+                     );",
+                )
+                .map_err(|e| format!("تعذر إنشاء جدول إثراء البصمات: {e}"))?;
+            }
+            10 => {
+                // The plugin list a scan was started with, so an interrupted run
+                // can be resumed without asking the analyst to rebuild it.
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS scan_plans (
+                       case_id      TEXT PRIMARY KEY REFERENCES cases(id) ON DELETE CASCADE,
+                       plugins      TEXT NOT NULL,
+                       updated_utc  TEXT NOT NULL
+                     );",
+                )
+                .map_err(|e| format!("تعذر إنشاء جدول خطة الفحص: {e}"))?;
+            }
             other => return Err(format!("ترحيل غير معروف: {other}")),
         }
         tx.pragma_update(None, "user_version", step)
@@ -669,8 +789,8 @@ pub fn open(path: &Path) -> Result<Connection, String> {
 
 pub fn insert_case(conn: &Connection, rec: &CaseRecord) -> Result<(), String> {
     conn.execute(
-        "INSERT INTO cases (id, image_path, image_name, image_size, sha256, created_utc, analyst, case_dir, status, vol_version, os_name, os_family)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        "INSERT INTO cases (id, image_path, image_name, image_size, sha256, created_utc, analyst, case_dir, status, vol_version, os_name, os_family, acquired_utc, acquisition_tool, image_format)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         params![
             rec.id,
             rec.image_path,
@@ -684,6 +804,9 @@ pub fn insert_case(conn: &Connection, rec: &CaseRecord) -> Result<(), String> {
             rec.vol_version,
             rec.os_name,
             rec.os_family,
+            rec.acquired_utc,
+            rec.acquisition_tool,
+            rec.image_format,
         ],
     )
     .map_err(|e| format!("تعذر حفظ القضية: {e}"))?;
@@ -704,11 +827,14 @@ fn row_to_case(row: &rusqlite::Row<'_>) -> rusqlite::Result<CaseRecord> {
         vol_version: row.get(9)?,
         os_name: row.get(10)?,
         os_family: row.get(11)?,
-        sealed_utc: row.get(12)?,
+        acquired_utc: row.get(12)?,
+        acquisition_tool: row.get(13)?,
+        image_format: row.get(14)?,
+        sealed_utc: row.get(15)?,
     })
 }
 
-const CASE_COLS: &str = "id, image_path, image_name, image_size, sha256, created_utc, analyst, case_dir, status, vol_version, os_name, os_family, sealed_utc";
+const CASE_COLS: &str = "id, image_path, image_name, image_size, sha256, created_utc, analyst, case_dir, status, vol_version, os_name, os_family, acquired_utc, acquisition_tool, image_format, sealed_utc";
 
 pub fn get_case(conn: &Connection, id: &str) -> Result<Option<CaseRecord>, String> {
     conn.query_row(
@@ -1720,6 +1846,126 @@ pub fn file_hash_count(conn: &Connection, case_id: &str) -> Result<i64, String> 
     .map_err(|e| format!("تعذر عد بصمات الملفات: {e}"))
 }
 
+/// Replaces the stored persistence findings of a case after a fresh analysis.
+pub fn replace_persistence_findings(
+    conn: &mut Connection,
+    case_id: &str,
+    findings: &[PersistenceFinding],
+    analyzed_utc: &str,
+) -> Result<(), String> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "DELETE FROM persistence_findings WHERE case_id = ?1",
+        params![case_id],
+    )
+    .map_err(|e| format!("تعذر تحديث نتائج الثبات: {e}"))?;
+    {
+        let mut stmt = tx
+            .prepare(
+                "INSERT INTO persistence_findings
+                   (case_id, seq, os, kind, path, detail, mitre, confidence, sha256, source_pid, source_process, analyzed_utc)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            )
+            .map_err(|e| e.to_string())?;
+        for (i, f) in findings.iter().enumerate() {
+            stmt.execute(params![
+                case_id,
+                i as i64,
+                f.os,
+                f.kind,
+                f.path,
+                f.detail,
+                f.mitre,
+                f.confidence,
+                f.sha256,
+                f.source_pid,
+                f.source_process,
+                analyzed_utc,
+            ])
+            .map_err(|e| format!("تعذر حفظ نتيجة ثبات: {e}"))?;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())
+}
+
+pub fn persistence_rows(
+    conn: &Connection,
+    case_id: &str,
+    limit: i64,
+) -> Result<Vec<PersistenceRow>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT os, kind, path, detail, mitre, confidence, sha256, source_pid, source_process, analyzed_utc
+             FROM persistence_findings WHERE case_id = ?1 ORDER BY seq ASC LIMIT ?2",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![case_id, limit.max(1)], |row| {
+            Ok(PersistenceRow {
+                os: row.get(0)?,
+                kind: row.get(1)?,
+                path: row.get(2)?,
+                detail: row.get(3)?,
+                mitre: row.get(4)?,
+                confidence: row.get(5)?,
+                sha256: row.get(6)?,
+                source_pid: row.get(7)?,
+                source_process: row.get(8)?,
+                analyzed_utc: row.get(9)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
+pub fn enrichment_cached(
+    conn: &Connection,
+    provider: &str,
+    hash: &str,
+) -> Result<Option<CachedEnrichment>, String> {
+    conn.query_row(
+        "SELECT provider, hash, status, verdict, detail, fetched_utc
+         FROM enrichment_cache WHERE provider = ?1 AND hash = ?2",
+        params![provider, hash],
+        |row| {
+            Ok(CachedEnrichment {
+                provider: row.get(0)?,
+                hash: row.get(1)?,
+                status: row.get(2)?,
+                verdict: row.get(3)?,
+                detail: row.get(4)?,
+                fetched_utc: row.get(5)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(|e| format!("تعذر قراءة ذاكرة الإثراء: {e}"))
+}
+
+pub fn put_enrichment(conn: &Connection, row: &CachedEnrichment) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO enrichment_cache (provider, hash, status, verdict, detail, fetched_utc)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(provider, hash) DO UPDATE SET
+           status = excluded.status,
+           verdict = excluded.verdict,
+           detail = excluded.detail,
+           fetched_utc = excluded.fetched_utc",
+        params![
+            row.provider,
+            row.hash,
+            row.status,
+            row.verdict,
+            row.detail,
+            row.fetched_utc
+        ],
+    )
+    .map_err(|e| format!("تعذر حفظ نتيجة الإثراء: {e}"))?;
+    Ok(())
+}
+
 pub fn yara_match_total(conn: &Connection, case_id: &str) -> Result<i64, String> {
     conn.query_row(
         "SELECT COUNT(*) FROM yara_matches WHERE case_id = ?1",
@@ -2056,6 +2302,36 @@ pub struct PluginTiming {
     pub samples: i64,
 }
 
+pub fn set_scan_plan(conn: &Connection, case_id: &str, plugins: &[String]) -> Result<(), String> {
+    let json = serde_json::to_string(plugins).map_err(|e| format!("تعذر حفظ خطة الفحص: {e}"))?;
+
+    conn.execute(
+        "INSERT INTO scan_plans(case_id, plugins, updated_utc) VALUES(?1, ?2, ?3)
+         ON CONFLICT(case_id) DO UPDATE SET plugins = excluded.plugins, updated_utc = excluded.updated_utc",
+        rusqlite::params![case_id, json, crate::timefmt::now_utc()],
+    )
+    .map_err(|e| format!("تعذر حفظ خطة الفحص: {e}"))?;
+
+    Ok(())
+}
+
+pub fn scan_plan(conn: &Connection, case_id: &str) -> Result<Vec<String>, String> {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT plugins FROM scan_plans WHERE case_id = ?1",
+            [case_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("تعذر قراءة خطة الفحص: {e}"))?;
+
+    let Some(raw) = raw else {
+        return Ok(Vec::new());
+    };
+
+    serde_json::from_str(&raw).map_err(|e| format!("خطة الفحص المحفوظة غير صالحة: {e}"))
+}
+
 pub fn plugin_timings(conn: &Connection) -> Result<Vec<PluginTiming>, String> {
     let mut stmt = conn
         .prepare(
@@ -2276,6 +2552,9 @@ mod tests {
             vol_version: None,
             os_name: None,
             os_family: None,
+            acquired_utc: None,
+            acquisition_tool: None,
+            image_format: None,
             sealed_utc: None,
         }
     }
@@ -2719,5 +2998,65 @@ mod tests {
         assert!(!timings
             .iter()
             .any(|t| t.plugin == "windows.handles.Handles"));
+    }
+
+    #[test]
+    fn persistence_findings_roundtrip() {
+        let (mut conn, _dir) = tmp_db("persistence");
+        insert_case(&conn, &sample("FS-P")).unwrap();
+        let f = crate::persistence::PersistenceFinding {
+            os: "macos".into(),
+            kind: "launchd".into(),
+            path: "Library/LaunchDaemons/com.evil.plist".into(),
+            detail: "Label=com.evil".into(),
+            mitre: Some("T1543.001".into()),
+            confidence: "confirmed".into(),
+            sha256: Some("b".repeat(64)),
+            source_pid: Some(42),
+            source_process: Some("launchd".into()),
+        };
+        replace_persistence_findings(&mut conn, "FS-P", &[f], "2026-12-04T00:00:00Z").unwrap();
+        let rows = persistence_rows(&conn, "FS-P", 100).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, "launchd");
+        assert_eq!(rows[0].confidence, "confirmed");
+        assert_eq!(rows[0].source_pid, Some(42));
+        assert_eq!(rows[0].sha256.as_ref().unwrap().len(), 64);
+    }
+
+    #[test]
+    fn scan_plan_roundtrip() {
+        let (conn, _dir) = tmp_db("scan-plan");
+        let id = "FS-PLAN";
+        insert_case(&conn, &sample(id)).unwrap();
+        assert!(scan_plan(&conn, id).unwrap().is_empty());
+        set_scan_plan(&conn, id, &["windows.pslist.PsList".into(), "banners.Banners".into()])
+            .unwrap();
+        assert_eq!(
+            scan_plan(&conn, id).unwrap(),
+            vec!["windows.pslist.PsList".to_string(), "banners.Banners".to_string()]
+        );
+    }
+
+    #[test]
+    fn enrichment_cache_roundtrip() {
+        let (conn, _dir) = tmp_db("enrichment");
+        let hash = "d".repeat(64);
+        assert!(enrichment_cached(&conn, "virustotal", &hash).unwrap().is_none());
+        put_enrichment(
+            &conn,
+            &CachedEnrichment {
+                provider: "virustotal".into(),
+                hash: hash.clone(),
+                status: "found".into(),
+                verdict: "malicious".into(),
+                detail: "malicious=7".into(),
+                fetched_utc: "2026-12-04T00:00:00Z".into(),
+            },
+        )
+        .unwrap();
+        let row = enrichment_cached(&conn, "virustotal", &hash).unwrap().unwrap();
+        assert_eq!(row.verdict, "malicious");
+        assert_eq!(row.detail, "malicious=7");
     }
 }

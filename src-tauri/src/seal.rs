@@ -38,6 +38,8 @@ pub struct SealInfo {
     /// `None` when the case is not sealed; otherwise whether the reports on
     /// disk still hash to what the seal recorded.
     pub reports_match: Option<bool>,
+    /// Whether the stored seal hash still matches the current case (incl. image hash).
+    pub seal_hash_matches: Option<bool>,
     pub reopen_reason: Option<String>,
     /// Hex-encoded Ed25519 signature over the seal preimage, if signed.
     pub signature: Option<String>,
@@ -101,8 +103,8 @@ fn reports_dir(record: &CaseRecord) -> PathBuf {
 }
 
 /// The seal binds the case, the moment, the chain head and the report hashes.
-pub fn seal_hash(case_id: &str, sealed_utc: &str, chain_head: &str, reports: &str) -> String {
-    crate::hash::sha256_hex(format!("{case_id}\n{sealed_utc}\n{chain_head}\n{reports}").as_bytes())
+pub fn seal_hash(case_id: &str, sealed_utc: &str, chain_head: &str, reports: &str, image_sha256: &str) -> String {
+    crate::hash::sha256_hex(format!("{case_id}\n{sealed_utc}\n{chain_head}\n{reports}\n{image_sha256}").as_bytes())
 }
 
 pub fn state(conn: &Connection, case_id: &str) -> Result<SealInfo, String> {
@@ -112,7 +114,7 @@ pub fn state(conn: &Connection, case_id: &str) -> Result<SealInfo, String> {
     let seal = db::open_seal(conn, case_id)?;
     let current = report_files(&reports_dir(&record));
 
-    let (reports, reports_match, sealed_utc, seal_hash, reason, signature, public_key) = match &seal
+    let (reports, reports_match, sealed_utc, stored_seal_hash, reason, signature, public_key) = match &seal
     {
         Some(row) => {
             let recorded: Vec<ReportFile> = serde_json::from_str(&row.reports).unwrap_or_default();
@@ -131,10 +133,19 @@ pub fn state(conn: &Connection, case_id: &str) -> Result<SealInfo, String> {
         None => (current, None, None, None, None, None, None),
     };
 
+    let seal_hash_matches = match &seal {
+        Some(row) => {
+            // recompute with current record image hash
+            let recomputed = seal_hash(case_id, row.sealed_utc.as_str(), &row.chain_head, &row.reports, &record.sha256);
+            Some(recomputed == row.seal_hash)
+        }
+        None => None,
+    };
     Ok(SealInfo {
         sealed: seal.is_some(),
         sealed_utc,
-        seal_hash,
+        seal_hash: stored_seal_hash,
+        seal_hash_matches,
         chain_ok: chain.ok,
         chain_entries: chain.entries,
         chain_head: chain.head,
@@ -183,7 +194,7 @@ pub fn seal(conn: &Connection, case_id: &str, key_dir: Option<&Path>) -> Result<
         "case.sealed",
         &format!("reports={}", reports.len()),
     )?;
-    let hash = seal_hash(case_id, &sealed_utc, &head, &reports_json);
+    let hash = seal_hash(case_id, &sealed_utc, &head, &reports_json, &record.sha256);
     // Sign the seal preimage with the analyst's key, if one is available.
     // The signature is optional: a missing key leaves the seal valid but
     // unsigned, so old databases and headless tests keep working.
@@ -640,6 +651,9 @@ mod tests {
             vol_version: Some("2.28.2".to_string()),
             os_name: Some("Windows 11".to_string()),
             os_family: Some("windows".to_string()),
+            acquired_utc: None,
+            acquisition_tool: None,
+            image_format: None,
             sealed_utc: None,
         };
         insert_case(&conn, &record).unwrap();

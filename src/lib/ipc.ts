@@ -192,6 +192,7 @@ export async function pickFolder(title: string): Promise<string | null> {
 
 export const imageMeta = (path: string) => invoke<ImageMeta>("image_meta", { path });
 export const hashImage = (path: string) => invoke<string>("hash_image", { path });
+export const verifyImage = (caseId: string) => invoke<{ caseId: string; expected: string; computed: string; matches: boolean; size: number }>("verify_image_hash", { caseId });
 /** Result of re-hashing the evidence image against the digest stored with the case. */
 export type ImageVerdict = {
   state: "match" | "changed" | "missing" | "unreadable";
@@ -223,7 +224,19 @@ export type SymbolPrep = {
   files: number;
   bytes: number;
   kernel: string | null;
+  cached: boolean;
+  kernels: string[];
 };
+
+export type SymbolCache = { dir: string; files: number; bytes: number; kernels: string[] };
+
+export const symbolsCache = (symbolsDir: string) =>
+  invoke<SymbolCache>("symbols_cache", { symbolsDir });
+
+export type PluginDiscovery = { installed: string[]; missing: string[]; unlisted: string[] };
+
+export const discoverPlugins = (volPath: string) =>
+  invoke<PluginDiscovery>("vol_plugins", { volPath });
 
 /** Downloads this image's kernel symbols into a folder later runs reuse offline. */
 export const prepareSymbols = (input: {
@@ -278,6 +291,7 @@ export type SealInfo = {
   brokenAt: number | null;
   reports: SealReport[];
   reportsMatch: boolean | null;
+  sealHashMatches: boolean | null;
   reopenReason: string | null;
 };
 
@@ -479,6 +493,70 @@ export type YaraScanResult = {
 
 export const yaraScan = (input: YaraScanInput) => invoke<YaraScanResult>("yara_scan", { input });
 
+export type YaraFileScanInput = {
+  caseId: string;
+  rulesPath: string;
+  root: string;
+  volPath: string;
+  paths?: string[] | null;
+  maxFiles?: number | null;
+};
+
+export type YaraFileMatch = {
+  rule: string;
+  namespace: string | null;
+  tags: string[];
+  path: string;
+  rel: string;
+};
+
+export type EnrichmentHit = {
+  provider: string;
+  hash: string;
+  status: string;
+  verdict: string;
+  detail: string;
+  cached: boolean;
+  fetchedUtc: string;
+};
+
+export type EnrichmentResult = {
+  provider: string;
+  hits: EnrichmentHit[];
+  queried: number;
+  cached: number;
+  rateLimited: boolean;
+  note: string;
+};
+
+export type EnrichmentKeysStatus = { virustotal: boolean; malwarebazaar: boolean; hashlookup: boolean };
+
+export const enrichmentLookup = (input: {
+  caseId: string;
+  provider: string;
+  hashes: string[];
+  refresh?: boolean;
+}) => invoke<EnrichmentResult>("enrichment_lookup", { input });
+
+export const enrichmentKeysStatus = () => invoke<EnrichmentKeysStatus>("enrichment_keys_status");
+
+export const setEnrichmentKey = (provider: string, key: string) =>
+  invoke<void>("set_enrichment_key", { provider, key });
+
+export type YaraFileScanResult = {
+  matches: YaraFileMatch[];
+  scanned: number;
+  skipped: number;
+  stored: number;
+  truncated: boolean;
+  rulesPath: string;
+  rulesSha256: string;
+  note: string;
+};
+
+export const yaraScanFiles = (input: YaraFileScanInput) =>
+  invoke<YaraFileScanResult>("yara_scan_files", { input });
+
 export type YaraMatchRow = {
   rule: string;
   component: string | null;
@@ -628,6 +706,8 @@ export type ScanInput = {
   offline: boolean;
   parallelism: string;
   timeoutSecs?: number | null;
+  /** Skip plugins that already succeeded; an empty list reuses the saved plan. */
+  resume?: boolean;
 };
 
 export const runScan = (input: ScanInput) => invoke<CaseDetail>("run_scan", { input });
@@ -710,6 +790,21 @@ export const evtxEvents = (caseId: string, limit?: number) =>
   invoke<EvtxLedger>("evtx_events", { caseId, limit });
 export const stopScan = () => invoke<void>("stop_scan");
 
+export type PersistenceFinding = {
+  os: string;
+  kind: string;
+  path: string;
+  detail: string;
+  mitre: string | null;
+  confidence: "confirmed" | "suspicious" | "benign";
+  sha256: string | null;
+  sourcePid: number | null;
+  sourceProcess: string | null;
+};
+
+export const analyzePersistence = (root: string, caseId?: string | null) =>
+  invoke<PersistenceFinding[]>("analyze_persistence", { root, caseId: caseId ?? null });
+
 export type ScanProgress = {
   caseId: string;
   plugin: string;
@@ -717,6 +812,9 @@ export type ScanProgress = {
   done: number;
   total: number;
   state: string;
+  etaSeconds?: number | null;
+  percent?: number | null;
+  skipped?: number;
 };
 
 export function onScanProgress(cb: (p: ScanProgress) => void): Promise<UnlistenFn> {

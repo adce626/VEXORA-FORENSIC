@@ -203,6 +203,278 @@ fn export_result(total: i64, written: i64) -> YaraExport {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YaraFileScanInput {
+    pub case_id: String,
+    pub rules_path: String,
+    pub root: String,
+    #[serde(default)]
+    pub vol_path: String,
+    /// Relative paths under `root` to scan. Empty/absent walks the whole root.
+    #[serde(default)]
+    pub paths: Option<Vec<String>>,
+    #[serde(default)]
+    pub max_files: Option<usize>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct YaraFileMatch {
+    pub rule: String,
+    pub namespace: Option<String>,
+    pub tags: Vec<String>,
+    pub path: String,
+    pub rel: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YaraFileScanResult {
+    pub matches: Vec<YaraFileMatch>,
+    pub scanned: usize,
+    pub skipped: usize,
+    pub stored: usize,
+    pub truncated: bool,
+    pub rules_path: String,
+    pub rules_sha256: String,
+    pub note: String,
+}
+
+static YARA_TMP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn yara_tmp(ext: &str) -> PathBuf {
+    let n = YARA_TMP.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    std::env::temp_dir().join(format!("vexora-yara-{}-{}.{}", std::process::id(), n, ext))
+}
+
+/// The bundled engine runs on its own Python; a user-supplied `vol.exe` may not,
+/// so fall back to `python` on PATH when the bundled interpreter is unavailable.
+fn yara_python(vol_path: &str) -> Result<PathBuf, String> {
+    if let Ok(engine) = vol::resolve_engine(vol_path) {
+        if !engine.prefix.is_empty() {
+            return Ok(engine.program);
+        }
+        if let Some(dir) = PathBuf::from(&engine.label).parent() {
+            let sibling = dir.join("python").join("python.exe");
+            if sibling.is_file() {
+                return Ok(sibling);
+            }
+        }
+    }
+    for candidate in ["python", "python3"] {
+        if std::process::Command::new(candidate)
+            .arg("--version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+        {
+            return Ok(PathBuf::from(candidate));
+        }
+    }
+    Err("تعذر العثور على Python مع yara-x لفحص الملفات؛ استخدم المحرك المضمّن.".to_string())
+}
+
+/// Runs YARA-X over extracted files (or a targeted list of persistence
+/// artifacts) and stores the matches under the `filesystem` plugin.
+#[tauri::command]
+pub async fn yara_scan_files(
+    state: State<'_, AppState>,
+    input: YaraFileScanInput,
+) -> Result<YaraFileScanResult, String> {
+    let rules = PathBuf::from(input.rules_path.trim().trim_matches('"'));
+    if !rules.is_file() {
+        return Err("ملف قواعد YARA غير موجود أو ليس ملفاً.".to_string());
+    }
+    let root = PathBuf::from(input.root.trim().trim_matches('"'));
+    if !root.is_dir() {
+        return Err(format!("مجلد الاستخراج غير موجود: {}", root.display()));
+    }
+    {
+        let conn = lock(&state)?;
+        db::ensure_open(&conn, &input.case_id)?;
+        db::get_case(&conn, &input.case_id)?
+            .ok_or_else(|| format!("القضية غير موجودة: {}", input.case_id))?;
+    }
+
+    let python = yara_python(&input.vol_path)?;
+    let script = yara_tmp("py");
+    let out = yara_tmp("json");
+    let paths_file = input.paths.as_ref().filter(|p| !p.is_empty()).map(|_| yara_tmp("json"));
+    std::fs::write(&script, YARA_FILE_SCAN_PY).map_err(|e| format!("تعذر كتابة سكربت YARA: {e}"))?;
+    if let (Some(file), Some(list)) = (&paths_file, &input.paths) {
+        let absolute: Vec<String> = list
+            .iter()
+            .map(|rel| {
+                let p = PathBuf::from(rel);
+                if p.is_absolute() {
+                    p.to_string_lossy().to_string()
+                } else {
+                    root.join(p).to_string_lossy().to_string()
+                }
+            })
+            .collect();
+        std::fs::write(file, serde_json::to_vec(&absolute).map_err(|e| e.to_string())?)
+            .map_err(|e| format!("تعذر كتابة قائمة ملفات YARA: {e}"))?;
+    }
+    let max_files = input.max_files.unwrap_or(5000).clamp(1, 20_000);
+    let mut cmd = std::process::Command::new(&python);
+    cmd.arg(&script)
+        .arg(&rules)
+        .arg(&root)
+        .arg(&out)
+        .arg(paths_file.as_ref().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| "-".to_string()))
+        .arg(max_files.to_string())
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8")
+        .stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let output = cmd.output().map_err(|e| format!("تعذر تشغيل YARA-X: {e}"))?;
+    let _ = std::fs::remove_file(&script);
+    if let Some(p) = &paths_file {
+        let _ = std::fs::remove_file(p);
+    }
+    if !output.status.success() {
+        let tail: String = String::from_utf8_lossy(&output.stderr)
+            .chars()
+            .rev()
+            .take(400)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let _ = std::fs::remove_file(&out);
+        return Err(format!("فشل فحص YARA للملفات: {tail}"));
+    }
+    let text = std::fs::read_to_string(&out).map_err(|e| format!("تعذر قراءة نتيجة YARA: {e}"))?;
+    let _ = std::fs::remove_file(&out);
+    let parsed: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("نتيجة YARA غير صالحة: {e}"))?;
+    let scanned = parsed["scanned"].as_u64().unwrap_or(0) as usize;
+    let skipped = parsed["skipped"].as_u64().unwrap_or(0) as usize;
+    let matches: Vec<YaraFileMatch> = parsed["matches"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|m| {
+                    Some(YaraFileMatch {
+                        rule: m["rule"].as_str()?.to_string(),
+                        namespace: m["namespace"].as_str().map(|s| s.to_string()),
+                        tags: m["tags"]
+                            .as_array()
+                            .map(|t| t.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                            .unwrap_or_default(),
+                        path: m["path"].as_str().unwrap_or_default().to_string(),
+                        rel: m["rel"].as_str().unwrap_or_default().to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let rules_sha256 = hash::sha256_file(&rules, |_, _| {}).unwrap_or_default();
+    let scanned_utc = timefmt::now_utc();
+    let rows: Vec<db::YaraMatchRow> = matches
+        .iter()
+        .take(YARA_STORE_LIMIT)
+        .map(|m| db::YaraMatchRow {
+            rule: m.rule.clone(),
+            component: if m.tags.is_empty() { m.namespace.clone() } else { Some(m.tags.join(",")) },
+            target: Some(m.rel.clone()),
+            pid: None,
+            offset: None,
+            value: None,
+            plugin: "filesystem".to_string(),
+            rules_path: rules.to_string_lossy().to_string(),
+            rules_sha256: rules_sha256.clone(),
+            scanned_utc: scanned_utc.clone(),
+        })
+        .collect();
+    let stored = rows.len();
+    let truncated = matches.len() > stored;
+    {
+        let mut conn = lock(&state)?;
+        db::replace_yara_matches(&mut conn, &input.case_id, "filesystem", &rows)?;
+        db::audit(
+            &conn,
+            Some(&input.case_id),
+            "yara.files",
+            &format!(
+                "root={} rules={} scanned={} matches={}",
+                root.display(),
+                rules.display(),
+                scanned,
+                matches.len()
+            ),
+        )?;
+    }
+    Ok(YaraFileScanResult {
+        matches,
+        scanned,
+        skipped,
+        stored,
+        truncated,
+        rules_path: rules.to_string_lossy().to_string(),
+        rules_sha256,
+        note: format!(
+            "فُحص {scanned} ملفاً من أصل الاستخراج؛ {stored} مطابقة YARA محفوظة{}.",
+            if truncated { " (اقتُطع العدد عند الحد الأقصى)" } else { "" }
+        ),
+    })
+}
+
+const YARA_FILE_SCAN_PY: &str = r#"
+import json, os, sys
+import yara_x
+rules_path, root, out_path, paths_path, max_files = sys.argv[1:6]
+max_files = int(max_files)
+source = open(rules_path, 'r', encoding='utf-8', errors='replace').read()
+rules = yara_x.compile(source)
+if paths_path != '-':
+    targets = json.load(open(paths_path, encoding='utf-8'))
+else:
+    targets = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))]
+        for name in filenames:
+            p = os.path.join(dirpath, name)
+            if not os.path.islink(p) and os.path.isfile(p):
+                targets.append(p)
+matches = []
+scanned = 0
+skipped = 0
+for p in targets:
+    if scanned >= max_files:
+        break
+    try:
+        if os.path.getsize(p) > 10 * 1024 * 1024:
+            skipped += 1
+            continue
+        data = open(p, 'rb').read()
+    except OSError:
+        skipped += 1
+        continue
+    scanned += 1
+    try:
+        result = rules.scan(data)
+        for m in result.matching_rules:
+            matches.append({
+                'rule': m.identifier,
+                'namespace': m.namespace,
+                'tags': list(m.tags),
+                'path': p,
+                'rel': os.path.relpath(p, root),
+            })
+    except Exception:
+        skipped += 1
+json.dump({'scanned': scanned, 'skipped': skipped, 'matches': matches}, open(out_path, 'w', encoding='utf-8'))
+"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;

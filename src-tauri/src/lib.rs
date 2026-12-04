@@ -1,11 +1,14 @@
 pub mod db;
+pub mod enrichment;
 pub mod evtx;
 pub mod hash;
 pub mod parse;
+pub mod persistence;
 pub mod questions;
 pub mod report;
 pub mod rules;
 pub mod seal;
+pub mod secrets;
 pub mod sign;
 pub mod timefmt;
 pub mod vol;
@@ -61,8 +64,9 @@ pub fn run() {
             case::hash_image,
             case::probe_vol,
             case::engine_integrity,
-            case::verify_image,
+            case::verify_image_hash,
             symbols::prepare_symbols,
+            symbols::symbols_cache,
             case::create_case,
             case::list_cases,
             case::get_case,
@@ -83,15 +87,21 @@ pub fn run() {
             ioc::read_text_file,
             yara::yara_status,
             yara::yara_scan,
+            yara::yara_scan_files,
             yara::yara_matches,
+            enrichment::enrichment_lookup,
+            secrets::enrichment_keys_status,
+            secrets::set_enrichment_key,
             yara::yara_merged,
             yara::yara_export_csv,
             dump::dump_files,
+            case::analyze_persistence,
             case::set_note_status,
             case::delete_note,
             case::rules_info,
             case::export_report,
             case::scan_estimate,
+            vol::vol_plugins,
             questions::investigation_questions,
             questions::injection_lab,
             evtx::import_evtx,

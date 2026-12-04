@@ -513,6 +513,13 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
                     : t(lang, "reports-changed")}
                 </span>
               ) : null}
+              {sealInfo.sealed && sealInfo.sealHashMatches !== null ? (
+                <span style={{ color: sealInfo.sealHashMatches ? "var(--accent-text)" : "#FF9DA8" }}>
+                  {sealInfo.sealHashMatches
+                    ? t(lang, "seal-hash-matches")
+                    : t(lang, "seal-hash-mismatch")}
+                </span>
+              ) : null}
             </div>
             {sealInfo.sealed && sealInfo.sealHash ? (
               <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)" }}>

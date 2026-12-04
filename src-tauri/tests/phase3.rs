@@ -35,6 +35,10 @@ fn hash_and_case_roundtrip() {
         status: "created".into(),
         vol_version: None,
         os_name: None,
+        os_family: None,
+        acquired_utc: None,
+        acquisition_tool: None,
+        image_format: None,
         sealed_utc: None,
     };
     db::insert_case(&conn, &record).unwrap();

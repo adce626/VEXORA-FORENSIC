@@ -60,7 +60,7 @@ impl ScanControl {
 /// The plugin paths verified against Volatility 3 2.28.2 on this machine.
 /// `yarascan`/`vadyarascan` are allow-listed but only load when the Python
 /// `yara-x` or `yara-python` module is installed in the engine's environment.
-pub const ALLOWED_PLUGINS: [&str; 30] = [
+pub const ALLOWED_PLUGINS: [&str; 34] = [
     "banners.Banners",
     "windows.info.Info",
     "linux.pslist.PsList",
@@ -68,11 +68,15 @@ pub const ALLOWED_PLUGINS: [&str; 30] = [
     "linux.bash.Bash",
     "linux.sockstat.Sockstat",
     "linux.malware.malfind.Malfind",
+    "linux.lsof.Lsof",
+    "linux.lsmod.Lsmod",
     "mac.pslist.PsList",
     "mac.pstree.PsTree",
     "mac.bash.Bash",
     "mac.netstat.Netstat",
     "mac.malfind.Malfind",
+    "mac.list_files.ListFiles",
+    "mac.lsmod.Lsmod",
     "windows.svcscan.SvcScan",
     "windows.pslist.PsList",
     "windows.psscan.PsScan",
@@ -157,8 +161,11 @@ pub fn symbols_dir(configured: Option<&str>) -> Option<PathBuf> {
 /// The engine arguments for one plugin run. The runner and the audit log both
 /// call this, so a recorded command is the command that actually ran.
 pub fn command_args(plugin: &str, image: &Path, opts: &RunOpts, extra: &[String]) -> Vec<String> {
+    // Deliberately no `-q`: the quiet flag swaps Volatility's `Progress: 64.75`
+    // meter for its silent handler, which is the only per-plugin progress the
+    // engine reports. Those lines are dropped from the stored stderr, and the
+    // audit log calls this same function, so what it records is what ran.
     let mut args: Vec<String> = vec![
-        "-q".into(),
         "-r".into(),
         "jsonl".into(),
         "-f".into(),
@@ -183,6 +190,21 @@ pub fn command_args(plugin: &str, image: &Path, opts: &RunOpts, extra: &[String]
     args.push(plugin.to_string());
     args.extend(extra.iter().cloned());
     args
+}
+
+/// Drops Volatility's `Progress: 64.75` meter from the captured stderr.
+///
+/// The meter rewrites a single line with `\r` between updates, so the live sink
+/// sees every percentage; the stored copy is the error tail shown for a failed
+/// plugin and has to stay readable.
+fn strip_progress(stderr: &str) -> String {
+    let kept: Vec<&str> = stderr
+        .split(|c| c == '\r' || c == '\n')
+        .map(str::trim)
+        .filter(|part| !part.is_empty() && !part.contains("Progress:"))
+        .collect();
+
+    kept.join("\n")
 }
 
 /// How the engine is invoked: a program plus fixed leading arguments.
@@ -576,6 +598,82 @@ pub fn verbose_help(configured: &str) -> Result<String, String> {
     Ok(text)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginDiscovery {
+    /// Allow-listed plugins this engine can actually load.
+    pub installed: Vec<String>,
+    /// Allow-listed plugins the engine does not expose.
+    pub missing: Vec<String>,
+    /// Plugins present in the engine but not on the allow-list (never auto-run).
+    pub unlisted: Vec<String>,
+}
+
+/// The plugin names in `vol -h`: four-space-indented lines whose first token is
+/// a dotted id. The list is grouped only by blank lines, so the indentation is
+/// the reliable marker; `unlisted` is informational and is not added to the run
+/// allow-list.
+pub fn discover_plugins(configured: &str) -> Result<PluginDiscovery, String> {
+    let help = verbose_help(configured)?;
+
+    let mut present: Vec<String> = Vec::new();
+
+    for line in help.lines() {
+        let Some(rest) = line.strip_prefix("    ") else {
+            continue;
+        };
+
+        if rest.starts_with(' ') {
+            continue;
+        }
+
+        let Some(token) = rest.split_whitespace().next() else {
+            continue;
+        };
+
+        if !token.contains('.')
+            || !token
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
+        {
+            continue;
+        }
+
+        present.push(token.to_string());
+    }
+
+    present.sort();
+    present.dedup();
+
+    let installed: Vec<String> = ALLOWED_PLUGINS
+        .iter()
+        .filter(|id| present.iter().any(|p| p == *id))
+        .map(|id| id.to_string())
+        .collect();
+
+    let missing: Vec<String> = ALLOWED_PLUGINS
+        .iter()
+        .filter(|id| !installed.iter().any(|p| p == *id))
+        .map(|id| id.to_string())
+        .collect();
+
+    let unlisted: Vec<String> = present
+        .into_iter()
+        .filter(|p| !plugin_allowed(p))
+        .collect();
+
+    Ok(PluginDiscovery {
+        installed,
+        missing,
+        unlisted,
+    })
+}
+
+#[tauri::command]
+pub fn vol_plugins(vol_path: String) -> Result<PluginDiscovery, String> {
+    discover_plugins(&vol_path)
+}
+
 /// `vol -q -h` prints `Volatility 3 Framework <version>` on its first line.
 /// (`--version` is not a supported flag in 2.28.2.)
 pub fn probe(configured: &str) -> Result<VolProbe, String> {
@@ -879,7 +977,7 @@ fn run_plugin_full(
         }
     }
 
-    let stderr = String::from_utf8_lossy(&stderr_bytes).to_string();
+    let stderr = strip_progress(&String::from_utf8_lossy(&stderr_bytes));
 
     Ok(RunOutput {
         rows: rows_json.len(),
@@ -917,6 +1015,35 @@ mod tests {
         assert!(plugin_allowed("windows.info.Info"));
         assert!(!plugin_allowed("windows.malware.malfind.Malfind --dump"));
         assert!(!plugin_allowed("; rm -rf /"));
+    }
+
+    #[test]
+    fn the_audited_command_reports_progress() {
+        let args = command_args(
+            "windows.pslist.PsList",
+            &PathBuf::from("D:/case/mem.raw"),
+            &RunOpts::default(),
+            &[],
+        );
+        // The shape the audit entry records: output format, image, plugin id.
+        assert_eq!(args[0], "-r");
+        assert_eq!(args[1], "jsonl");
+        assert!(args.contains(&"D:/case/mem.raw".to_string()));
+        assert_eq!(args.last().unwrap(), "windows.pslist.PsList");
+        // `-q` mutes the meter, so a run that expects progress must not carry it.
+        assert!(!args.iter().any(|a| a == "-q"));
+    }
+
+    #[test]
+    fn progress_meter_is_kept_out_of_the_stored_stderr() {
+        let raw = "WARNING  volatility3.framework: no symbol table\rProgress:  64.75\t\tScanning\rProgress: 100.00\t\tScanning\r";
+        assert_eq!(
+            strip_progress(raw),
+            "WARNING  volatility3.framework: no symbol table"
+        );
+        // A clean run stays silent, exactly as it did under `-q`.
+        assert_eq!(strip_progress("\rProgress: 12.00\t\tScanning"), "");
+        assert_eq!(strip_progress(" "), "");
     }
 
     #[test]
@@ -1142,6 +1269,17 @@ mod tests {
         assert_eq!(out.rows_json[0]["PID"], 1);
         assert_eq!(std::fs::read_to_string(&raw).unwrap().lines().count(), 3);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn discovery_separates_installed_missing_and_unlisted() {
+        let found = discover_plugins("").unwrap();
+        assert!(found
+            .installed
+            .iter()
+            .any(|p| p == "windows.pslist.PsList"));
+        assert!(found.missing.iter().all(|p| !found.installed.contains(p)));
+        assert!(found.unlisted.iter().all(|p| !plugin_allowed(p)));
     }
 
     #[test]

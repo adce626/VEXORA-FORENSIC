@@ -8,8 +8,9 @@ import * as ipc from "../lib/ipc";
 import { useCases } from "../state/caseStore";
 
 export function PluginsPage() {
-  const { lang } = useStore();
+  const { lang, settings } = useStore();
   const { osDetection } = useCases();
+  const [discovery, setDiscovery] = useState<ipc.PluginDiscovery | null>(null);
   const [cat, setCat] = useState<PluginCat | "all">("all");
   const [profile, setProfile] = useState<ProfileId>("malware");
   const overrides = useProfileOverrides();
@@ -39,6 +40,22 @@ export function PluginsPage() {
       cancelled = true;
     };
   }, [activeKey, activeCount]);
+
+  // The engine's own help output decides whether a listed plugin exists in the
+  // installed build; missing ones are shown, never silently offered as runnable.
+  useEffect(() => {
+    if (!ipc.isDesktop()) return;
+    let cancelled = false;
+    ipc
+      .discoverPlugins(settings.volPath)
+      .then((value) => {
+        if (!cancelled) setDiscovery(value);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.volPath]);
 
   const timingFor = (id: string) => estimate?.perPlugin.find((p) => p.plugin === id) ?? null;
   const osFamily = osDetection?.family ?? "windows";
@@ -143,6 +160,7 @@ export function PluginsPage() {
       <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))", gap: 12 }}>
         {shown.map((p) => {
           const on = isEnabled(profile, p.id, overrides);
+          const missing = discovery?.missing.includes(p.id) ?? false;
           const meta = catMeta(p.cat);
           return (
             <article
@@ -176,6 +194,14 @@ export function PluginsPage() {
                       {t(lang, "heavy")}
                     </span>
                   ) : null}
+                  {missing ? (
+                    <span
+                      title="not listed by the configured engine"
+                      style={{ fontSize: 12, padding: "3px 10px", borderRadius: 99, background: "#2A1218", color: "#FF9DA8" }}
+                    >
+                      missing
+                    </span>
+                  ) : null}
                 </span>
                 <span style={{ width: 9, height: 9, borderRadius: "50%", background: meta.tint, animation: "blink 2.4s infinite" }} />
               </div>
@@ -189,8 +215,11 @@ export function PluginsPage() {
               <button
                 type="button"
                 aria-pressed={on}
+                disabled={missing}
                 onClick={() => togglePlugin(profile, p.id)}
                 style={{
+                  opacity: missing ? 0.45 : 1,
+                  cursor: missing ? "not-allowed" : "pointer",
                   minHeight: 44,
                   borderRadius: 12,
                   border: `1px solid ${on ? "var(--accent-line)" : "var(--line-4)"}`,

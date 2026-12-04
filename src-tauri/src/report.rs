@@ -88,6 +88,7 @@ struct ReportData {
     events: Vec<db::EvtxRow>,
     findings: Vec<FindingRow>,
     notes: Vec<NoteRow>,
+    persistence: Vec<db::PersistenceRow>,
     contradictions: Vec<db::ContradictionRow>,
     assessment: Option<AssessmentRow>,
     audit: Vec<AuditRow>,
@@ -248,6 +249,7 @@ fn collect(
         audit: db::audit_rows(conn, &req.case_id)?,
         findings,
         notes,
+        persistence: db::persistence_rows(conn, &req.case_id, REPORT_LIST_LIMIT)?,
         contradictions,
         attack,
         exported_utc: timefmt::now_utc(),
@@ -576,6 +578,17 @@ fn html_table(headers: &[&str], rows: Vec<Vec<String>>) -> String {
     out
 }
 
+/// ATT&CK coverage map for persistence findings: technique -> count.
+fn persistence_attack(data: &ReportData) -> Vec<(String, usize)> {
+    let mut map: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for row in &data.persistence {
+        if let Some(id) = &row.mitre {
+            *map.entry(id.clone()).or_insert(0) += 1;
+        }
+    }
+    map.into_iter().collect()
+}
+
 fn report_html(data: &ReportData) -> String {
     let case = &data.case;
     let score = data.assessment.as_ref().map(|a| a.score);
@@ -670,6 +683,10 @@ fn report_html(data: &ReportData) -> String {
         "windows.registry.userassist.UserAssist",
         "windows.registry.scheduled_tasks.ScheduledTasks",
         "windows.filescan.FileScan",
+        "linux.lsof.Lsof",
+        "linux.lsmod.Lsmod",
+        "mac.list_files.ListFiles",
+        "mac.lsmod.Lsmod",
         "timeliner.Timeliner",
         "windows.dumpfiles.DumpFiles",
     ];
@@ -1229,6 +1246,76 @@ fn report_html(data: &ReportData) -> String {
         }
         body.push_str("</section>");
     }
+
+    // Persistence artifacts: source file hash, process link and ATT&CK coverage.
+    if data.report_lang == "en" {
+        body.push_str("<section><h2>Persistence artifacts (Linux/macOS)</h2>");
+    } else {
+        body.push_str("<section><h2>آليات الثبات (Linux/macOS)</h2>");
+    }
+    if data.persistence.is_empty() {
+        body.push_str(if data.report_lang == "en" {
+            "<p class=\"muted\">No persistence analysis stored for this case.</p>"
+        } else {
+            "<p class=\"muted\">لا يوجد تحليل ثبات محفوظ لهذه القضية.</p>"
+        });
+    } else {
+        let coverage = persistence_attack(data);
+        if !coverage.is_empty() {
+            let line = coverage
+                .iter()
+                .map(|(id, n)| format!("{} ×{}", id, n))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            body.push_str(&format!(
+                "<p class=\"muted\">{} {}</p>",
+                if data.report_lang == "en" { "ATT&CK coverage:" } else { "تغطية ATT&CK:" },
+                esc(&line)
+            ));
+        }
+        let rows = data
+            .persistence
+            .iter()
+            .map(|p| {
+                let key = format!("{}::{}", p.kind, p.path);
+                let linked = data
+                    .notes
+                    .iter()
+                    .filter(|n| n.target_kind == "persistence" && n.target_id.as_deref() == Some(key.as_str()))
+                    .map(|n| {
+                        let mut text = String::new();
+                        if let Some(tag) = &n.tag {
+                            text.push_str(&format!("#{tag} "));
+                        }
+                        text.push_str(&n.text);
+                        text
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                vec![
+                    p.os.clone(),
+                    p.kind.clone(),
+                    p.confidence.clone(),
+                    p.mitre.clone().unwrap_or_default(),
+                    p.path.clone(),
+                    p.sha256.clone().map(|h| h.chars().take(12).collect()).unwrap_or_default(),
+                    p.source_pid.map(|pid| pid.to_string()).unwrap_or_default(),
+                    p.source_process.clone().unwrap_or_default(),
+                    p.detail.clone(),
+                    linked,
+                ]
+            })
+            .collect();
+        body.push_str(&html_table(
+            if data.report_lang == "en" {
+                &["OS", "Kind", "Confidence", "ATT&CK", "Path", "SHA-256", "PID", "Process", "Detail", "Notes"]
+            } else {
+                &["النظام", "النوع", "الثقة", "ATT&CK", "المسار", "SHA-256", "PID", "العملية", "التفصيل", "الملاحظات"]
+            },
+            rows,
+        ));
+    }
+    body.push_str("</section>");
 
     if data.include_ioc {
         if data.report_lang == "en" {
@@ -2309,6 +2396,14 @@ pub fn export(
                 "timeline": &data.timeline,
                 "events": &data.events,
                 "findings": &data.findings,
+                "persistence": {
+                    "count": data.persistence.len(),
+                    "findings": &data.persistence,
+                    "attackCoverage": persistence_attack(&data)
+                        .iter()
+                        .map(|(id, n)| serde_json::json!({"id": id, "count": n}))
+                        .collect::<Vec<_>>(),
+                },
                 "yara": {
                     "rulesPath": data.yara.first().map(|m| &m.rules_path),
                     "rulesSha256": data.yara.first().map(|m| &m.rules_sha256),
@@ -2933,6 +3028,9 @@ mod export_tests {
             vol_version: Some("2.28.2".into()),
             os_name: Some("Windows 11".into()),
             os_family: Some("windows".into()),
+            acquired_utc: None,
+            acquisition_tool: None,
+            image_format: None,
             sealed_utc: None,
         };
         db::insert_case(&conn, &case).unwrap();
@@ -3140,6 +3238,23 @@ mod export_tests {
     #[test]
     fn json_export_describes_the_written_file() {
         let (mut conn, _dir) = fixture("json");
+        db::replace_persistence_findings(
+            &mut conn,
+            "FS-20261202-0001",
+            &[crate::persistence::PersistenceFinding {
+                os: "macos".into(),
+                kind: "launchd".into(),
+                path: "Library/LaunchDaemons/com.evil.plist".into(),
+                detail: "Label=com.evil".into(),
+                mitre: Some("T1543.001".into()),
+                confidence: "confirmed".into(),
+                sha256: Some("c".repeat(64)),
+                source_pid: Some(7),
+                source_process: Some("launchd".into()),
+            }],
+            "2026-12-04T00:00:00Z",
+        )
+        .unwrap();
         let result = export(&mut conn, &request("json", "tech"), |_, _| {}).unwrap();
         let text = std::fs::read_to_string(&result.path).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
@@ -3155,6 +3270,10 @@ mod export_tests {
         // Imported events reach the report and the timeline, not only the UI.
         assert_eq!(parsed["events"].as_array().unwrap().len(), 2);
         assert_eq!(parsed["events"][1]["verdict"], "before-process");
+        assert_eq!(parsed["persistence"]["count"], 1);
+        assert_eq!(parsed["persistence"]["findings"][0]["kind"], "launchd");
+        assert_eq!(parsed["persistence"]["attackCoverage"][0]["id"], "T1543.001");
+        assert_eq!(parsed["persistence"]["findings"][0]["sourcePid"], 7);
         assert_eq!(parsed["timeline"].as_array().unwrap().len(), 2);
         assert_eq!(parsed["timeline"][0]["kind"], "event");
         assert_eq!(

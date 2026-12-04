@@ -35,6 +35,8 @@ type CaseStore = {
   stopScan: () => Promise<void>;
   /** Re-runs only the plugins that failed in the open case. */
   rerunFailed: () => Promise<void>;
+  /** Continues the saved plan, skipping plugins that already succeeded. */
+  resumeScan: () => Promise<void>;
   openCase: (id: string) => Promise<void>;
   refreshCases: () => Promise<void>;
   probeEngine: (configured?: string) => Promise<void>;
@@ -262,6 +264,32 @@ export function CaseProvider({ children }: { children: ReactNode }) {
     [image, sha256, settings, engine, refreshCases, go, lang],
   );
 
+  const resumeScan = useCallback(async () => {
+    if (!detail || !ipc.isDesktop()) return;
+    setError(null);
+    setBusy("scan");
+    try {
+      const updated = await ipc.runScan({
+        caseId: detail.record.id,
+        plugins: [],
+        volPath: settings.volPath,
+        symbolsPath: settings.symbolsPath,
+        offline: settings.offline,
+        parallelism: settings.parallelism,
+        timeoutSecs: settings.scanTimeoutMin * 60,
+        resume: true,
+      });
+      setDetail(updated);
+      await refreshCases();
+    } catch (e) {
+      setError(String(e));
+      await refreshCases();
+    } finally {
+      setScan(null);
+      setBusy(null);
+    }
+  }, [detail, settings, refreshCases]);
+
   const stopScan = useCallback(async () => {
     if (!ipc.isDesktop()) return;
     try {
@@ -360,6 +388,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
       startAnalysis,
       stopScan,
       rerunFailed,
+      resumeScan,
       openCase,
       refreshCases,
       probeEngine,
@@ -384,6 +413,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
       startAnalysis,
       stopScan,
       rerunFailed,
+      resumeScan,
       openCase,
       refreshCases,
       probeEngine,
