@@ -14,7 +14,7 @@
 
 [![CI](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml/badge.svg)](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml)
 ![version](https://img.shields.io/badge/version-2.0.16-6f2a8f)
-![tests](https://img.shields.io/badge/tests-65%20passing-3EF0C0)
+![tests](https://img.shields.io/badge/tests-117%20passing-3EF0C0)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0a7ea4)
 ![engine](https://img.shields.io/badge/engine-Volatility%203.2.28.2-111111)
 ![offline](https://img.shields.io/badge/network-offline%20by%20default-1a2443)
@@ -145,7 +145,7 @@ flowchart LR
 
 ```text
 2026-12-02T10:16:48Z  FS-20261202-3129  plugin.run  windows.netscan.NetScan state=ok
-argv=[-q,-r,jsonl,-f,C:/Users/…/Win11Dump.mem,--offline,
+argv=[-r,jsonl,-f,C:/Users/…/Win11Dump.mem,--offline,
 -s,C:\Users\…\AppData\Local\Forensic Studio\symbols,windows.netscan.NetScan]
 engine=\\?\D:\…\target\debug\engine sha256=ae5e5a63…1344e
 ```
