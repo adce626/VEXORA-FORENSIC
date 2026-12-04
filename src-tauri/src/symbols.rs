@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use crate::vol::{self, RunOpts};
 
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SymbolPrep {
     /// Folder that now holds the symbols (also the `-s` value to reuse).
     pub dir: String,
@@ -19,6 +20,44 @@ pub struct SymbolPrep {
     pub bytes: u64,
     /// Kernel ISF relative to `dir`, e.g. `windows/ntkrnlmp.pdb/8E33…-1.json.xz`.
     pub kernel: Option<String>,
+    /// True when the folder already held symbols before this run.
+    pub cached: bool,
+    pub kernels: Vec<String>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SymbolCache {
+    pub dir: String,
+    pub files: usize,
+    pub bytes: u64,
+    pub kernels: Vec<String>,
+}
+
+/// Read-only view of the symbol cache, used by Settings before a scan.
+#[tauri::command]
+pub fn symbols_cache(symbols_dir: String) -> Result<SymbolCache, String> {
+    let dir = vol::symbols_dir(Some(&symbols_dir))
+        .ok_or_else(|| "تعذر تحديد مجلد الرموز؛ اختر مجلداً أولاً.".to_string())?;
+
+    if !dir.is_dir() {
+        return Ok(SymbolCache {
+            dir: dir.to_string_lossy().to_string(),
+            files: 0,
+            bytes: 0,
+            kernels: Vec::new(),
+        });
+    }
+
+    let (files, bytes, kernels) = scan_all(&dir)
+        .map_err(|e| format!("تعذر قراءة مجلد الرموز {}: {e}", dir.display()))?;
+
+    Ok(SymbolCache {
+        dir: dir.to_string_lossy().to_string(),
+        files,
+        bytes,
+        kernels,
+    })
 }
 
 /// Downloads the symbols an image needs and stores them in a reusable folder.
@@ -38,6 +77,9 @@ pub fn prepare_symbols(
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("تعذر إنشاء مجلد الرموز {}: {e}", dir.display()))?;
 
+    let before = scan_all(&dir)
+        .map_err(|e| format!("تعذر قراءة مجلد الرموز {}: {e}", dir.display()))?;
+
     let engine = vol::resolve_engine(&vol_path)?;
     let opts = RunOpts {
         // The one run that is allowed to reach the symbol server.
@@ -55,8 +97,8 @@ pub fn prepare_symbols(
             "انتهت المهلة بعد {seconds} ثانية قبل اكتمال تنزيل الرموز."
         ));
     }
-    let (files, bytes, kernel) =
-        scan(&dir).map_err(|e| format!("تعذر قراءة مجلد الرموز {}: {e}", dir.display()))?;
+    let (files, bytes, kernels) =
+        scan_all(&dir).map_err(|e| format!("تعذر قراءة مجلد الرموز {}: {e}", dir.display()))?;
     if files == 0 {
         return Err(format!(
             "لم يُكتب أي ملف رموز في {}. تحقق من اتصال الإنترنت ثم أعد المحاولة. {}",
@@ -68,18 +110,26 @@ pub fn prepare_symbols(
         dir: dir.to_string_lossy().to_string(),
         files,
         bytes,
-        kernel,
+        kernel: kernels.first().cloned(),
+        cached: before.0 > 0 && files == before.0,
+        kernels,
     })
 }
 
 /// Counts the ISF files under `dir` and names the first (the kernel's).
 fn scan(dir: &Path) -> std::io::Result<(usize, u64, Option<String>)> {
+    let (files, bytes, kernels) = scan_all(dir)?;
+    Ok((files, bytes, kernels.into_iter().next()))
+}
+
+/// Counts every ISF under `dir` and lists them relative to it.
+fn scan_all(dir: &Path) -> std::io::Result<(usize, u64, Vec<String>)> {
     let mut found: Vec<(PathBuf, u64)> = Vec::new();
     collect(dir, &mut found)?;
     found.sort();
     let bytes = found.iter().map(|(_, size)| *size).sum();
-    let kernel = found.first().map(|(path, _)| rel(dir, path));
-    Ok((found.len(), bytes, kernel))
+    let kernels = found.iter().map(|(path, _)| rel(dir, path)).collect();
+    Ok((found.len(), bytes, kernels))
 }
 
 fn collect(dir: &Path, out: &mut Vec<(PathBuf, u64)>) -> std::io::Result<()> {

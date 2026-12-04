@@ -1,5 +1,6 @@
 import { duration, t } from "../i18n";
 import { useEffect, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
 import { useStore } from "../state/store";
 import { formatNumber } from "../lib/fmt";
 import { useCases } from "../state/caseStore";
@@ -12,6 +13,9 @@ import { RelationshipGraph } from "../components/RelationshipGraph";
 
 /** The four windows.info keys worth showing on the dashboard. */
 const INFO_KEYS = ["NtBuildLab", "Is64Bit", "Kernel Base", "NtSystemRoot"];
+
+const persistKey = (f: ipc.PersistenceFinding) => `${f.kind}::${f.path}`;
+const normPath = (p: string) => p.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
 
 const TONE: Record<string, string> = {
   ok: "var(--accent-text)",
@@ -111,7 +115,7 @@ function ProcTree({
 
 export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: CaseDetail | null }) {
   const { lang, settings, update } = useStore();
-  const { scan, busy, stopScan, rerunFailed, verdict, verifying } = useCases();
+  const { scan, busy, stopScan, rerunFailed, resumeScan, verdict, verifying } = useCases();
   const ar = lang === "ar";
   const [selected, setSelected] = useState<number | null>(null);
   const [notes, setNotes] = useState<ipc.NoteRow[]>([]);
@@ -123,6 +127,29 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
   const [rawLoading, setRawLoading] = useState(false);
   const [symBusy, setSymBusy] = useState(false);
   const [symMsg, setSymMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [verifyMsg, setVerifyMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [persistRoot, setPersistRoot] = useState<string>("");
+  const [persistFindings, setPersistFindings] = useState<ipc.PersistenceFinding[]>([]);
+  const [persistBusy, setPersistBusy] = useState(false);
+  const [persistError, setPersistError] = useState<string | null>(null);
+  const [persistKind, setPersistKind] = useState("all");
+  const [persistOs, setPersistOs] = useState("all");
+  const [persistMitre, setPersistMitre] = useState("all");
+  const [persistConfidence, setPersistConfidence] = useState("all");
+  const [persistNoteFor, setPersistNoteFor] = useState<string | null>(null);
+  const [persistNoteText, setPersistNoteText] = useState("");
+  const [persistNoteTag, setPersistNoteTag] = useState("");
+  const [persistNoteStatus, setPersistNoteStatus] = useState<"confirmed" | "review" | "false_positive">("review");
+  const [yaraRules, setYaraRules] = useState("");
+  const [yaraBusy, setYaraBusy] = useState(false);
+  const [yaraMsg, setYaraMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [yaraMatches, setYaraMatches] = useState<Record<string, ipc.YaraFileMatch[]>>({});
+  const [enrichProvider, setEnrichProvider] = useState("virustotal");
+  const [enrichBusy, setEnrichBusy] = useState(false);
+  const [enrichMsg, setEnrichMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [enrichHits, setEnrichHits] = useState<Record<string, ipc.EnrichmentHit>>({});
+  const [enrichRefresh, setEnrichRefresh] = useState(false);
 
   const refreshNotes = async () => {
     if (!data?.id || !ipc.isDesktop()) return;
@@ -181,11 +208,12 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
       update({ symbolsPath: prep.dir });
       setSymMsg({
         ok: true,
-        text: t(lang, "symbols-ready", {
-          kernel: prep.kernel ?? "—",
-          files: prep.files,
-          mb: formatNumber(lang, prep.bytes / 1048576, { maximumFractionDigits: 1 }),
-        }),
+        text:
+          t(lang, "symbols-ready", {
+            kernel: prep.kernel ?? "—",
+            files: prep.files,
+            mb: formatNumber(lang, prep.bytes / 1048576, { maximumFractionDigits: 1 }),
+          }) + (prep.cached ? " · cache" : ""),
       });
       if (data?.id) {
         void ipc.auditNote(data.id, "symbols.downloaded", `${prep.dir} · ${prep.files}`).catch(() => undefined);
@@ -234,6 +262,25 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
       cancelled = true;
     };
   }, [failedKey]);
+
+  const persistKinds = Array.from(new Set(persistFindings.map((f) => f.kind))).sort();
+  const persistOses = Array.from(new Set(persistFindings.map((f) => f.os))).sort();
+  const persistMitres = Array.from(
+    new Set(persistFindings.map((f) => f.mitre).filter((m): m is string => Boolean(m))),
+  ).sort();
+  const persistFiltered = persistFindings.filter(
+    (f) =>
+      (persistKind === "all" || f.kind === persistKind) &&
+      (persistOs === "all" || f.os === persistOs) &&
+      (persistMitre === "all" || f.mitre === persistMitre) &&
+      (persistConfidence === "all" || f.confidence === persistConfidence),
+  );
+  const persistAttack = Array.from(
+    persistFindings.reduce((map, f) => {
+      if (f.mitre) map.set(f.mitre, (map.get(f.mitre) ?? 0) + 1);
+      return map;
+    }, new Map<string, number>()),
+  ).sort((a, b) => b[1] - a[1]);
 
   return (
     <div className="fs-page tight">
@@ -303,6 +350,31 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
           >
             {data?.sha256 ? (t(lang, "hash-verified-read-only")) : t(lang, "hash-not-computed")}
           </span>
+          {detail?.record?.id ? (
+            <button
+              type="button"
+              className="btn soft"
+              disabled={verifyBusy}
+              onClick={async () => {
+                if (!detail?.record?.id) return;
+                setVerifyBusy(true);
+                setVerifyMsg(null);
+                try {
+                  const r = await ipc.verifyImage(detail.record.id);
+                  setVerifyMsg({ ok: r.matches, text: r.matches ? t(lang, "verify-image-match") : t(lang, "verify-image-mismatch") });
+                } catch (e) {
+                  setVerifyMsg({ ok: false, text: String(e) });
+                } finally {
+                  setVerifyBusy(false);
+                }
+              }}
+            >
+              {verifyBusy ? "..." : t(lang, "verify-image")}
+            </button>
+          ) : null}
+          {verifyMsg ? (
+            <span style={{ fontSize: 13, color: verifyMsg.ok ? "var(--accent-text)" : "var(--danger-2)" }}>{verifyMsg.text}</span>
+          ) : null}
           <button
             type="button"
             className="btn soft"
@@ -312,6 +384,19 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
           >
             {t(lang, "stop")}
           </button>
+          {!scanning &&
+          (detail?.record.status === "scan_stopped" ||
+            detail?.record.status === "scan_partial" ||
+            detail?.record.status === "scanning") ? (
+            <button
+              type="button"
+              className="btn soft"
+              onClick={() => void resumeScan()}
+              title={lang === "ar" ? "يكمل خطة الفحص ويتخطى الإضافات الناجحة" : "Continues the saved plan and skips plugins that succeeded"}
+            >
+              {lang === "ar" ? "استئناف" : "Resume"}
+            </button>
+          ) : null}
           <button
             type="button"
             className="btn primary"
@@ -343,7 +428,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
             {t(lang, "status")}
             <span dir="ltr" style={{ fontFamily: "var(--mono)", color: disabled ? "var(--ink-3)" : scanning ? "var(--amber-2)" : "var(--accent-text)" }}>
               {scanning && scan
-                ? `${shortPluginName(scan.plugin)} ${scan.done}/${scan.total}`
+                ? `${shortPluginName(scan.plugin)} ${scan.done}/${scan.total}${scan.percent != null ? ` · ${scan.percent}%` : ""}${scan.skipped ? ` · ${scan.skipped} resumed` : ""}${scan.etaSeconds != null && scan.etaSeconds > 0 ? ` · ~${scan.etaSeconds}s` : ""}`
                 : disabled
                   ? "—"
                   : data?.pluginsFailed.length
@@ -358,7 +443,16 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
         <div style={{ height: 8, borderRadius: 99, background: "#1D2748", overflow: "hidden" }}>
           <div
             style={{
-              width: `${scan ? Math.max(3, (scan.done / Math.max(1, scan.total)) * 100) : data ? 100 : 0}%`,
+              width: `${
+                scan
+                  ? Math.max(
+                      3,
+                      ((scan.done + (scan.percent ?? 0) / 100) / Math.max(1, scan.total)) * 100,
+                    )
+                  : data
+                    ? 100
+                    : 0
+              }%`,
               height: "100%",
               borderRadius: 99,
               background: "var(--accent)",
@@ -987,6 +1081,342 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
           </div>
         </div>
       ) : null}
+
+      <section style={{ padding: 16, borderRadius: 18, background: "var(--card)", border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+          <h2 className="fs-h2">{t(lang, "persistence-analysis")}</h2>
+          <span style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "persistence-sub")}</span>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <input
+            value={persistRoot}
+            onChange={(e) => setPersistRoot(e.currentTarget.value)}
+            placeholder={t(lang, "persistence-root-placeholder")}
+            style={{ flex: "1 1 260px", padding: "8px 10px", borderRadius: 10, border: "1px solid var(--line-3)", background: "var(--well)", color: "var(--ink)", fontSize: 12, fontFamily: "var(--mono)" }}
+          />
+          <button
+            type="button"
+            className="btn soft"
+            onClick={async () => {
+              const picked = await ipc.pickFolder(t(lang, "persistence-pick-title"));
+              if (picked) setPersistRoot(picked);
+            }}
+          >
+            {t(lang, "browse")}
+          </button>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={persistBusy || !persistRoot.trim() || !ipc.isDesktop()}
+            onClick={async () => {
+              if (!persistRoot.trim()) return;
+              setPersistBusy(true);
+              setPersistError(null);
+              setPersistFindings([]);
+              setYaraMatches({});
+              setYaraMsg(null);
+              setEnrichHits({});
+              setEnrichMsg(null);
+              try {
+                setPersistFindings(await ipc.analyzePersistence(persistRoot.trim(), data?.id ?? null));
+              } catch (e) {
+                setPersistError(String(e));
+              } finally {
+                setPersistBusy(false);
+              }
+            }}
+          >
+            {persistBusy ? "..." : t(lang, "analyze")}
+          </button>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <input
+            value={yaraRules}
+            onChange={(e) => setYaraRules(e.currentTarget.value)}
+            placeholder="YARA rules (.yar)"
+            style={{ flex: "1 1 240px", padding: "8px 10px", borderRadius: 10, border: "1px solid var(--line-3)", background: "var(--well)", color: "var(--ink)", fontSize: 12, fontFamily: "var(--mono)" }}
+          />
+          <button
+            type="button"
+            className="btn soft"
+            onClick={async () => {
+              if (!ipc.isDesktop()) return;
+              const picked = await open({
+                multiple: false,
+                directory: false,
+                title: t(lang, "choose-a-yara-rules-file"),
+                filters: [
+                  { name: "YARA rules", extensions: ["yar", "yara", "rule"] },
+                  { name: "All files", extensions: ["*"] },
+                ],
+              });
+              if (typeof picked === "string") setYaraRules(picked);
+            }}
+          >
+            {t(lang, "browse")}
+          </button>
+          <button
+            type="button"
+            className="btn violet"
+            disabled={yaraBusy || !data?.id || !yaraRules.trim() || !persistRoot.trim() || persistFiltered.length === 0}
+            onClick={async () => {
+              if (!data?.id || !yaraRules.trim()) return;
+              setYaraBusy(true);
+              setYaraMsg(null);
+              try {
+                const res = await ipc.yaraScanFiles({
+                  caseId: data.id,
+                  rulesPath: yaraRules.trim(),
+                  root: persistRoot.trim(),
+                  volPath: settings.volPath,
+                  paths: Array.from(new Set(persistFindings.map((f) => f.path))),
+                });
+                const map: Record<string, ipc.YaraFileMatch[]> = {};
+                for (const m of res.matches) {
+                  const key = normPath(m.rel);
+                  (map[key] ??= []).push(m);
+                }
+                setYaraMatches(map);
+                setYaraMsg({ ok: true, text: res.note });
+              } catch (e) {
+                setYaraMsg({ ok: false, text: String(e) });
+              } finally {
+                setYaraBusy(false);
+              }
+            }}
+          >
+            {yaraBusy ? "..." : "YARA scan"}
+          </button>
+          {yaraMsg ? (
+            <span style={{ fontSize: 11, color: yaraMsg.ok ? "var(--accent-text)" : "#FF9DA8" }}>{yaraMsg.text}</span>
+          ) : null}
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <select
+            value={enrichProvider}
+            onChange={(e) => setEnrichProvider(e.currentTarget.value)}
+            style={{ padding: "6px 8px", borderRadius: 8, border: "1px solid var(--line-3)", background: "var(--well)", color: "var(--ink)", fontSize: 11 }}
+          >
+            <option value="virustotal">VirusTotal</option>
+            <option value="malwarebazaar">MalwareBazaar</option>
+            <option value="hashlookup">HashLookup</option>
+          </select>
+          <label style={{ display: "flex", gap: 4, alignItems: "center", fontSize: 11, color: "var(--ink-3)" }}>
+            <input type="checkbox" checked={enrichRefresh} onChange={(e) => setEnrichRefresh(e.currentTarget.checked)} />
+            refresh
+          </label>
+          <button
+            type="button"
+            className="btn soft"
+            disabled={enrichBusy || !data?.id || persistFindings.length === 0}
+            onClick={async () => {
+              if (!data?.id) return;
+              setEnrichBusy(true);
+              setEnrichMsg(null);
+              try {
+                const res = await ipc.enrichmentLookup({
+                  caseId: data.id,
+                  provider: enrichProvider,
+                  hashes: Array.from(new Set(persistFindings.map((f) => f.sha256).filter((h): h is string => Boolean(h)))),
+                  refresh: enrichRefresh,
+                });
+                setEnrichHits((prev) => {
+                  const next = { ...prev };
+                  for (const hit of res.hits) next[`${hit.provider}:${hit.hash}`] = hit;
+                  return next;
+                });
+                setEnrichMsg({ ok: true, text: res.note });
+              } catch (e) {
+                setEnrichMsg({ ok: false, text: String(e) });
+              } finally {
+                setEnrichBusy(false);
+              }
+            }}
+          >
+            {enrichBusy ? "..." : "Enrich hashes"}
+          </button>
+          {enrichMsg ? (
+            <span style={{ fontSize: 11, color: enrichMsg.ok ? "var(--accent-text)" : "#FF9DA8" }}>{enrichMsg.text}</span>
+          ) : null}
+        </div>
+        {persistError ? <div style={{ fontSize: 12, color: "#FF9DA8" }}>{persistError}</div> : null}
+        {persistFindings.length > 0 ? (
+          <>
+            {persistAttack.length > 0 ? (
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                <span style={{ fontSize: 11, color: "var(--ink-4)" }}>ATT&CK:</span>
+                {persistAttack.map(([id, n]) => (
+                  <span key={id} style={{ padding: "2px 8px", borderRadius: 99, background: "#1A2443", color: "var(--ink-2)", fontFamily: "var(--mono)", fontSize: 11 }}>
+                    {id} ×{n}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {[
+                { value: persistKind, set: setPersistKind, label: "kind", options: persistKinds },
+                { value: persistOs, set: setPersistOs, label: "os", options: persistOses },
+                { value: persistMitre, set: setPersistMitre, label: "mitre", options: persistMitres },
+                { value: persistConfidence, set: setPersistConfidence, label: "confidence", options: ["confirmed", "suspicious", "benign"] },
+              ].map((f) => (
+                <select
+                  key={f.label}
+                  value={f.value}
+                  onChange={(e) => f.set(e.currentTarget.value)}
+                  style={{ padding: "4px 8px", borderRadius: 8, border: "1px solid var(--line-3)", background: "var(--well)", color: "var(--ink)", fontSize: 11 }}
+                >
+                  <option value="all">{f.label}: all</option>
+                  {f.options.map((o) => (
+                    <option key={o} value={o}>
+                      {o}
+                    </option>
+                  ))}
+                </select>
+              ))}
+            </div>
+          </>
+        ) : null}
+        {persistFindings.length === 0 && !persistBusy && !persistError ? (
+          <div style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "no-persistence-found")}</div>
+        ) : persistFiltered.length === 0 ? (
+          <div style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "no-persistence-found")}</div>
+        ) : (
+          <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 6 }}>
+            {persistFiltered.map((f, i) => {
+              const key = persistKey(f);
+              const linkedNotes = notes.filter((n) => n.targetKind === "persistence" && n.targetId === key);
+              const yaraHits = yaraMatches[normPath(f.path)] ?? [];
+              const enrichHit = f.sha256 ? enrichHits[`${enrichProvider}:${f.sha256}`] : undefined;
+              return (
+                <li key={`${key}-${i}`} style={{ padding: 10, borderRadius: 10, background: "#0C1222", border: "1px solid var(--line-2)", fontSize: 12, display: "flex", flexDirection: "column", gap: 4 }}>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                    <span style={{ padding: "2px 8px", borderRadius: 99, background: "#1A2443", color: "var(--ink-2)" }}>{f.kind} · {f.os}</span>
+                    <span
+                      title={f.confidence}
+                      style={{
+                        padding: "2px 8px",
+                        borderRadius: 99,
+                        fontSize: 11,
+                        fontWeight: 600,
+                        background: f.confidence === "confirmed" ? "#0F2C29" : f.confidence === "suspicious" ? "#2A1E0F" : "#1A2443",
+                        color: f.confidence === "confirmed" ? "#7FE3C8" : f.confidence === "suspicious" ? "#FFC56E" : "#9FB0D0",
+                      }}
+                    >
+                      {f.confidence}
+                    </span>
+                    {f.mitre ? <span style={{ fontFamily: "var(--mono)", color: "var(--ink-4)", fontSize: 11 }}>{f.mitre}</span> : null}
+                    <button
+                      type="button"
+                      className="btn soft"
+                      style={{ minHeight: 26, padding: "0 8px", fontSize: 11 }}
+                      onClick={() => setPersistNoteFor(persistNoteFor === key ? null : key)}
+                    >
+                      + note
+                    </button>
+                  </div>
+                  <div style={{ fontFamily: "var(--mono)", color: "var(--ink-3)", fontSize: 11, overflowWrap: "anywhere" }}>{f.path}</div>
+                  <div style={{ color: "var(--ink)", lineHeight: 1.6 }}>{f.detail}</div>
+                  <div style={{ display: "flex", gap: 10, flexWrap: "wrap", color: "var(--ink-4)", fontFamily: "var(--mono)", fontSize: 10 }}>
+                    {f.sha256 ? <span title={f.sha256}>sha256 {f.sha256.slice(0, 16)}…</span> : null}
+                    {f.sourcePid ? <span>PID {f.sourcePid}</span> : null}
+                    {f.sourceProcess ? <span>{f.sourceProcess}</span> : null}
+                  </div>
+                  {enrichHit ? (
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                      <span
+                        title={enrichHit.detail}
+                        style={{
+                          padding: "2px 8px",
+                          borderRadius: 99,
+                          fontSize: 10,
+                          background: enrichHit.verdict === "malicious" ? "#2A1218" : enrichHit.verdict === "suspicious" ? "#2A1E0F" : "#0F2C29",
+                          color: enrichHit.verdict === "malicious" ? "#FF9DA8" : enrichHit.verdict === "suspicious" ? "#FFC56E" : "#7FE3C8",
+                        }}
+                      >
+                        {enrichHit.provider}: {enrichHit.status === "not_found" ? "not found" : enrichHit.verdict}
+                        {enrichHit.cached ? " · cache" : ""}
+                      </span>
+                    </div>
+                  ) : null}
+                  {yaraHits.length > 0 ? (
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                      <span style={{ fontSize: 10, color: "#FF9DA8", fontWeight: 600 }}>YARA</span>
+                      {yaraHits.map((m, idx) => (
+                        <span key={`${m.rule}-${idx}`} title={m.namespace ?? undefined} style={{ padding: "2px 8px", borderRadius: 99, background: "#2A1218", color: "#FF9DA8", fontFamily: "var(--mono)", fontSize: 10 }}>
+                          {m.rule}
+                          {m.tags.length > 0 ? ` · ${m.tags.join(",")}` : ""}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                  {linkedNotes.map((n) => (
+                    <div key={n.id} style={{ padding: 6, borderRadius: 8, background: "#141C33", color: "var(--ink-2)", fontSize: 11 }}>
+                      {n.tag ? <span style={{ color: "var(--accent-text)", marginInlineEnd: 6 }}>#{n.tag}</span> : null}
+                      {n.text}
+                    </div>
+                  ))}
+                  {persistNoteFor === key ? (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!data?.id || !persistNoteText.trim() || !ipc.isDesktop()) return;
+                        setNoteBusy(true);
+                        try {
+                          await ipc.addNote({
+                            caseId: data.id,
+                            targetKind: "persistence",
+                            targetId: key,
+                            text: persistNoteText.trim(),
+                            tag: persistNoteTag.trim() || null,
+                            status: persistNoteStatus,
+                          });
+                          setPersistNoteText("");
+                          setPersistNoteTag("");
+                          setPersistNoteFor(null);
+                          await refreshNotes();
+                        } catch {
+                          // ignore
+                        } finally {
+                          setNoteBusy(false);
+                        }
+                      }}
+                      style={{ display: "flex", flexDirection: "column", gap: 6, paddingTop: 4 }}
+                    >
+                      <textarea
+                        value={persistNoteText}
+                        onChange={(e) => setPersistNoteText(e.currentTarget.value)}
+                        placeholder={t(lang, "note-on-evidence-pid-or-case")}
+                        rows={2}
+                        style={{ padding: 8, borderRadius: 8, border: "1px solid var(--line-3)", background: "var(--well)", color: "var(--ink)", fontSize: 12 }}
+                      />
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                        <input
+                          value={persistNoteTag}
+                          onChange={(e) => setPersistNoteTag(e.currentTarget.value)}
+                          placeholder="tag"
+                          style={{ width: 110, padding: "4px 8px", borderRadius: 8, border: "1px solid var(--line-3)", background: "var(--well)", color: "var(--ink)", fontSize: 11 }}
+                        />
+                        <select
+                          value={persistNoteStatus}
+                          onChange={(e) => setPersistNoteStatus(e.currentTarget.value as typeof persistNoteStatus)}
+                          style={{ padding: "4px 8px", borderRadius: 8, border: "1px solid var(--line-3)", background: "var(--well)", color: "var(--ink)", fontSize: 11 }}
+                        >
+                          <option value="confirmed">{t(lang, "confirmed")}</option>
+                          <option value="review">{t(lang, "needs-review")}</option>
+                          <option value="false_positive">{t(lang, "false-positive")}</option>
+                        </select>
+                        <button type="submit" className="btn primary" disabled={noteBusy || !persistNoteText.trim()} style={{ minHeight: 30, padding: "0 12px", fontSize: 11 }}>
+                          {t(lang, "add-note")}
+                        </button>
+                      </div>
+                    </form>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

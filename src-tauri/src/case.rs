@@ -4,9 +4,13 @@ use crate::db::{
     self, AssessmentRow, CaseDetail, CaseListItem, CaseRecord, MemRow, NetRow, ProcRow, TimelineRow,
 };
 
-use crate::{hash, parse, report, rules, seal, timefmt, vol};
+use crate::{hash, parse, persistence, report, rules, seal, timefmt, vol};
 
 use serde::{Deserialize, Serialize};
+
+use std::cell::Cell;
+
+use std::collections::{HashMap, HashSet};
 
 use std::path::PathBuf;
 
@@ -46,6 +50,14 @@ struct ScanProgress {
     total: usize,
 
     state: String,
+
+    eta_seconds: Option<u64>,
+
+    /// Volatility's own `Progress:` percentage for the running plugin.
+    percent: Option<u32>,
+
+    /// Plugins the resume skipped because they already succeeded in this case.
+    skipped: usize,
 }
 
 #[derive(Serialize)]
@@ -348,6 +360,64 @@ pub fn image_meta(path: String) -> Result<ImageMeta, String> {
 
         name,
 
+        size,
+    })
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyImageResult {
+    pub case_id: String,
+    pub expected: String,
+    pub computed: String,
+    pub matches: bool,
+    pub size: u64,
+}
+
+/// Re-hashes the case image and compares it to the recorded SHA-256 (chain of custody).
+#[tauri::command]
+pub async fn verify_image_hash(app: AppHandle, case_id: String) -> Result<VerifyImageResult, String> {
+    tauri::async_runtime::spawn_blocking(move || verify_image_hash_blocking(app, case_id))
+        .await
+        .map_err(|e| format!("فشل التحقق من الصورة: {e}"))?
+}
+
+fn verify_image_hash_blocking(app: AppHandle, case_id: String) -> Result<VerifyImageResult, String> {
+    let state = app.state::<AppState>();
+    let record = {
+        let conn = lock(&state)?;
+        db::ensure_open(&conn, &case_id)?;
+        db::get_case(&conn, &case_id)?
+            .ok_or_else(|| format!("القضية غير موجودة: {case_id}"))?
+    };
+
+    let image = PathBuf::from(&record.image_path);
+    if !image.is_file() {
+        return Err("صورة الذاكرة غير موجودة.".to_string());
+    }
+    let size = std::fs::metadata(&image)
+        .map_err(|e| format!("تعذر قراءة بيانات الملف: {e}"))?
+        .len();
+
+    let computed = hash::sha256_file(&image, |_, _| {})?;
+    let matches = computed == record.sha256.to_ascii_lowercase();
+
+    let verdict = if matches { "verified" } else { "mismatch" };
+    {
+        let conn = lock(&state)?;
+        db::audit(
+            &conn,
+            Some(&case_id),
+            "image.verify",
+            &format!("expected={} computed={} result={}", record.sha256, computed, verdict),
+        )?;
+    }
+
+    Ok(VerifyImageResult {
+        case_id,
+        expected: record.sha256,
+        computed,
+        matches,
         size,
     })
 }
@@ -680,6 +750,13 @@ fn create_case_blocking(app: AppHandle, input: CreateCaseInput) -> Result<CaseRe
 
         os_name: None,
         os_family: None,
+
+        acquired_utc: Some(timefmt::now_utc()),
+        acquisition_tool: Some("VEXORA".into()),
+        image_format: image
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase()),
 
         sealed_utc: None,
     };
@@ -1040,6 +1117,25 @@ fn run_info_blocking(app: AppHandle, input: RunInput) -> Result<CaseDetail, Stri
     })
 }
 
+/// Reads Volatility's `Progress: 64.75` line, with or without a `%` sign.
+fn progress_percent(line: &str) -> Option<u32> {
+    let after = line.rsplit_once("Progress:")?.1;
+
+    let token = after
+        .trim()
+        .trim_end_matches('%')
+        .split_whitespace()
+        .next()?;
+
+    let value: f64 = token.parse().ok()?;
+
+    if !value.is_finite() {
+        return None;
+    }
+
+    Some(value.clamp(0.0, 100.0).round() as u32)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 
@@ -1058,6 +1154,10 @@ pub struct ScanInput {
 
     #[serde(default)]
     pub timeout_secs: Option<u64>,
+
+    /// Skip plugins that already have a successful run in this case.
+    #[serde(default)]
+    pub resume: bool,
 }
 
 fn tail_of(out: &vol::RunOutput) -> String {
@@ -1068,6 +1168,35 @@ fn tail_of(out: &vol::RunOutput) -> String {
     };
 
     source.chars().take(400).collect()
+}
+
+/// Splits the requested plugins into what a resume still has to run, plus how
+/// many it skipped.
+///
+/// `runs` is ordered oldest first, as `db::runs` returns it, so the newest
+/// attempt for a plugin decides: one whose latest run succeeded is skipped,
+/// while one whose latest attempt failed, timed out or was cancelled is
+/// retried.
+fn resume_pending(requested: &[String], runs: &[db::PluginRunRow]) -> (Vec<String>, usize) {
+    let mut succeeded: HashSet<String> = HashSet::new();
+
+    for run in runs {
+        if run.ok {
+            succeeded.insert(run.plugin.clone());
+        } else {
+            succeeded.remove(&run.plugin);
+        }
+    }
+
+    let pending: Vec<String> = requested
+        .iter()
+        .filter(|p| !succeeded.contains(*p))
+        .cloned()
+        .collect();
+
+    let skipped = requested.len().saturating_sub(pending.len());
+
+    (pending, skipped)
 }
 
 /// Runs a list of allow-listed plugins in order, storing typed rows.
@@ -1085,14 +1214,8 @@ pub async fn run_scan(app: AppHandle, input: ScanInput) -> Result<CaseDetail, St
 fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, String> {
     let state = app.state::<AppState>();
 
-    if input.plugins.is_empty() {
+    if input.plugins.is_empty() && !input.resume {
         return Err("لم تُحدَّد أي إضافة للتشغيل.".to_string());
-    }
-
-    for plugin in &input.plugins {
-        if !vol::plugin_allowed(plugin) {
-            return Err(format!("الإضافة غير مسموحة: {plugin}"));
-        }
     }
 
     let record = {
@@ -1103,6 +1226,37 @@ fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, Str
         db::get_case(&conn, &input.case_id)?
             .ok_or_else(|| format!("القضية غير موجودة: {}", input.case_id))?
     };
+
+    // A resume with no explicit list reuses the plan the interrupted run saved.
+    let requested: Vec<String> = if input.plugins.is_empty() {
+        let conn = lock(&state)?;
+
+        let saved = db::scan_plan(&conn, &record.id)?;
+
+        if saved.is_empty() {
+            return Err("لا توجد خطة فحص محفوظة لهذه القضية؛ اختر الإضافات أولاً.".to_string());
+        }
+
+        saved
+    } else {
+        input.plugins.clone()
+    };
+
+    for plugin in &requested {
+        if !vol::plugin_allowed(plugin) {
+            return Err(format!("الإضافة غير مسموحة: {plugin}"));
+        }
+    }
+
+    {
+        let conn = lock(&state)?;
+
+        db::set_scan_plan(&conn, &record.id, &requested)?;
+
+        // A crash leaves this status behind together with the saved plan, which
+        // is what turns the UI's Resume button on after a restart.
+        db::set_case_status(&conn, &record.id, "scanning", None, None)?;
+    }
 
     let engine = vol::resolve_engine(&input.vol_path)?;
 
@@ -1126,7 +1280,48 @@ fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, Str
 
     state.scan.reset();
 
-    let total = input.plugins.len();
+    // Resume: the newest run for a plugin decides whether it is still pending.
+    // A failed or cancelled run is retried; a successful one is skipped.
+    let (plan, skipped) = if input.resume {
+        let conn = lock(&state)?;
+
+        let runs = db::runs(&conn, &record.id)?;
+
+        resume_pending(&requested, &runs)
+    } else {
+        (requested.clone(), 0)
+    };
+
+    if plan.is_empty() {
+        let mut conn = lock(&state)?;
+
+        db::set_case_status(&conn, &record.id, "scan_done", version.as_deref(), None)?;
+
+        db::audit(
+            &conn,
+            Some(&record.id),
+            "scan.resumed",
+            &format!("nothing to do: {} plugin(s) already succeeded", skipped),
+        )?;
+
+        assess(&app, &mut conn, &record.id)?;
+
+        return detail(&conn, &record.id);
+    }
+
+    // Historical per-plugin cost makes the ETA survive a fresh run and resume.
+    let history: HashMap<String, f64> = {
+        let conn = lock(&state)?;
+
+        db::plugin_timings(&conn)?
+            .into_iter()
+            .map(|t| (t.plugin, t.secs))
+            .collect()
+    };
+
+    let total = plan.len();
+
+    let mut completed_durations_ms: Vec<u128> = Vec::new();
 
     let mut procs: Vec<parse::ProcNode> = {
         let conn = lock(&state)?;
@@ -1136,10 +1331,46 @@ fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, Str
 
     let mut failed = 0usize;
 
-    for (index, plugin) in input.plugins.iter().enumerate() {
+    for (index, plugin) in plan.iter().enumerate() {
         if state.scan.should_stop() {
             break;
         }
+
+        let fallback_secs = if completed_durations_ms.is_empty() {
+            None
+        } else {
+            Some(
+                completed_durations_ms.iter().sum::<u128>() as f64
+                    / completed_durations_ms.len() as f64
+                    / 1000.0,
+            )
+        };
+
+        let predicted_current = history.get(plugin).copied().or(fallback_secs);
+
+        let rest_after: Option<u64> = {
+            let mut sum = 0.0f64;
+
+            let mut known = 0usize;
+
+            for id in plan.iter().skip(index + 1) {
+                if let Some(secs) = history.get(id).copied().or(fallback_secs) {
+                    sum += secs;
+
+                    known += 1;
+                }
+            }
+
+            if known > 0 {
+                Some(sum.ceil() as u64)
+            } else {
+                None
+            }
+        };
+
+        let running_eta = predicted_current.map(|secs| {
+            (secs.ceil() as u64).saturating_add(rest_after.unwrap_or(0))
+        });
 
         let _ = app.emit(
             "fs://scan",
@@ -1155,6 +1386,12 @@ fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, Str
                 total,
 
                 state: "running".to_string(),
+
+                eta_seconds: running_eta,
+
+                percent: None,
+
+                skipped,
             },
         );
 
@@ -1168,7 +1405,75 @@ fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, Str
 
         plugin_opts.raw_out = Some(case_dir.join("raw").join(format!("{safe}.txt")));
 
-        let outcome = vol::run_plugin(&engine, plugin, &image, &plugin_opts, Some(&state.scan));
+        let plugin_start = std::time::Instant::now();
+
+        // Volatility prints `Progress: 64.75` on stderr; stream it as per-plugin
+        // progress and refine the ETA with the time this plugin has already
+        // spent. The last emitted percentage avoids an event per stderr line.
+        let last_percent = Cell::new(0u32);
+
+        let progress_app = app.clone();
+
+        let progress_case = record.id.clone();
+
+        let progress_plugin = plugin.clone();
+
+        let outcome = vol::run_plugin_with_progress(
+            &engine,
+            plugin,
+            &image,
+            &plugin_opts,
+            &[],
+            Some(&state.scan),
+            Some(Box::new(move |line| {
+                let Some(percent) = progress_percent(line) else {
+                    return;
+                };
+
+                if percent == last_percent.get() {
+                    return;
+                }
+
+                last_percent.set(percent);
+
+                let elapsed = plugin_start.elapsed().as_secs_f64();
+
+                let current_remaining = if percent > 0 {
+                    elapsed * (100.0 - percent as f64) / percent as f64
+                } else {
+                    predicted_current.unwrap_or(0.0)
+                };
+
+                let eta = if percent > 0 || predicted_current.is_some() {
+                    Some((current_remaining.ceil() as u64).saturating_add(rest_after.unwrap_or(0)))
+                } else {
+                    rest_after
+                };
+
+                let _ = progress_app.emit(
+                    "fs://scan",
+                    ScanProgress {
+                        case_id: progress_case.clone(),
+
+                        plugin: progress_plugin.clone(),
+
+                        index,
+
+                        done: index,
+
+                        total,
+
+                        state: "running".to_string(),
+
+                        eta_seconds: eta,
+
+                        percent: Some(percent),
+
+                        skipped,
+                    },
+                );
+            })),
+        );
 
         let finished = timefmt::now_utc();
 
@@ -1457,6 +1762,12 @@ fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, Str
                         total,
 
                         state: "stopped".to_string(),
+
+                        eta_seconds: None,
+
+                        percent: None,
+
+                        skipped,
                     },
                 );
 
@@ -1487,6 +1798,32 @@ fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, Str
             }
         }
 
+        completed_durations_ms.push(plugin_start.elapsed().as_millis());
+
+        let done_eta: Option<u64> = {
+            let fallback = completed_durations_ms.iter().sum::<u128>() as f64
+                / completed_durations_ms.len() as f64
+                / 1000.0;
+
+            let mut sum = 0.0f64;
+
+            let mut known = 0usize;
+
+            for id in plan.iter().skip(index + 1) {
+                if let Some(secs) = history.get(id).copied().or(Some(fallback)) {
+                    sum += secs;
+
+                    known += 1;
+                }
+            }
+
+            if known > 0 {
+                Some(sum.ceil() as u64)
+            } else {
+                None
+            }
+        };
+
         let _ = app.emit(
             "fs://scan",
             ScanProgress {
@@ -1501,6 +1838,12 @@ fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, Str
                 total,
 
                 state: state_label.to_string(),
+
+                eta_seconds: done_eta,
+
+                percent: Some(100),
+
+                skipped,
             },
         );
 
@@ -1536,7 +1879,10 @@ fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, Str
             &conn,
             Some(&record.id),
             "scan.finished",
-            &format!("status={status} plugins={} failed={failed}", total),
+            &format!(
+                "status={status} plugins={} failed={failed} skipped={skipped}",
+                total
+            ),
         )?;
 
         assess(&app, &mut conn, &record.id)?;
@@ -1547,7 +1893,10 @@ fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, Str
         &timefmt::now_utc(),
         &record.id,
         "scan.finished",
-        &format!("status={status} plugins={} failed={failed}", total),
+        &format!(
+            "status={status} plugins={} failed={failed} skipped={skipped}",
+            total
+        ),
     );
 
     let conn = lock(&state)?;
@@ -2912,6 +3261,40 @@ pub fn clear_dumps(state: State<'_, AppState>, case_id: String) -> Result<CaseSt
     storage_of(&conn, &record)
 }
 
+/// Runs the persistence analyzer over an extracted-files folder and, when a case
+/// is supplied, stores the findings so reports and notes can cite them later.
+#[tauri::command]
+pub async fn analyze_persistence(
+    state: State<'_, AppState>,
+    root: String,
+    case_id: Option<String>,
+) -> Result<Vec<persistence::PersistenceFinding>, String> {
+    let dir = PathBuf::from(&root);
+    if !dir.is_dir() {
+        return Err(format!("not a directory: {root}"));
+    }
+    let procs = match &case_id {
+        Some(id) => {
+            let conn = lock(&state)?;
+            db::procs(&conn, id).unwrap_or_default()
+        }
+        None => Vec::new(),
+    };
+    let findings = persistence::analyze_dir_with_procs(&dir, &procs);
+    if let Some(id) = case_id {
+        let mut conn = lock(&state)?;
+        db::ensure_open(&conn, &id)?;
+        db::replace_persistence_findings(&mut conn, &id, &findings, &timefmt::now_utc())?;
+        db::audit(
+            &conn,
+            Some(&id),
+            "persistence.analyze",
+            &format!("root={} findings={}", dir.display(), findings.len()),
+        )?;
+    }
+    Ok(findings)
+}
+
 /// Deletes a case row (cascading to its results) and its case folder.
 /// `confirm_id` must repeat the case id, and the image must live outside the folder.
 #[tauri::command]
@@ -3098,4 +3481,87 @@ fn detect_os_blocking(app: AppHandle, input: DetectOsInput) -> Result<OsDetectio
         banner,
         supported,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{progress_percent, resume_pending};
+
+    #[test]
+    fn volatility_progress_lines_are_parsed() {
+        assert_eq!(progress_percent("Progress:  64.75"), Some(65));
+        assert_eq!(progress_percent("Progress: 100.00%"), Some(100));
+        assert_eq!(progress_percent("\rProgress: 0.4"), Some(0));
+        assert_eq!(progress_percent("Progress: n/a"), None);
+        assert_eq!(progress_percent("Scanning 50%"), None);
+    }
+
+    /// One row of `db::runs`; only the plugin and the verdict decide a resume.
+    fn run_row(plugin: &str, ok: bool) -> crate::db::PluginRunRow {
+        crate::db::PluginRunRow {
+            id: 0,
+            plugin: plugin.to_string(),
+            started_utc: String::new(),
+            finished_utc: None,
+            exit_code: Some(if ok { 0 } else { 1 }),
+            rows: None,
+            duration_ms: None,
+            ok,
+            error: None,
+        }
+    }
+
+    fn names(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn resume_skips_plugins_whose_last_run_succeeded() {
+        let requested = names(&["windows.pslist.PsList", "windows.netscan.NetScan"]);
+        let runs = vec![
+            run_row("windows.pslist.PsList", true),
+            run_row("windows.netscan.NetScan", true),
+        ];
+
+        let (pending, skipped) = resume_pending(&requested, &runs);
+        assert!(pending.is_empty());
+        assert_eq!(skipped, 2);
+
+        // A plugin outside the saved plan neither runs nor counts as skipped.
+        let unrelated = vec![
+            run_row("windows.pslist.PsList", true),
+            run_row("windows.netscan.NetScan", true),
+            run_row("windows.info.Info", true),
+        ];
+        let (pending, skipped) = resume_pending(&requested, &unrelated);
+        assert!(pending.is_empty());
+        assert_eq!(skipped, 2);
+    }
+
+    #[test]
+    fn resume_retries_plugins_whose_last_run_failed() {
+        let requested = names(&["windows.pslist.PsList", "windows.malfind.Malfind"]);
+        // PsList succeeded earlier and then failed in the interrupted run, so its
+        // newest attempt decides and it has to be retried.
+        let runs = vec![
+            run_row("windows.pslist.PsList", true),
+            run_row("windows.pslist.PsList", false),
+            run_row("windows.malfind.Malfind", false),
+        ];
+
+        let (pending, skipped) = resume_pending(&requested, &runs);
+        assert_eq!(pending, names(&["windows.pslist.PsList", "windows.malfind.Malfind"]));
+        assert_eq!(skipped, 0);
+
+        // Once the retry succeeds the next resume skips it.
+        let recovered = vec![
+            run_row("windows.pslist.PsList", true),
+            run_row("windows.pslist.PsList", false),
+            run_row("windows.malfind.Malfind", false),
+            run_row("windows.pslist.PsList", true),
+        ];
+        let (pending, skipped) = resume_pending(&requested, &recovered);
+        assert_eq!(pending, names(&["windows.malfind.Malfind"]));
+        assert_eq!(skipped, 1);
+    }
 }

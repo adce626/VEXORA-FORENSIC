@@ -458,6 +458,83 @@ pub fn annotate_file_lines(raw: &str, entries: &mut [FileEntry]) {
     }
 }
 
+/// One kernel module / extension from `linux.lsmod.Lsmod` or `mac.lsmod.Lsmod`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModuleEntry {
+    pub name: String,
+    pub size: Option<i64>,
+    pub line: Option<usize>,
+}
+
+/// Parse `linux.lsmod.Lsmod` rows. Columns: "Offset", "Module Name",
+/// "Code Size", "Taints", "Load Arguments", "File Output".
+pub fn parse_linux_lsmod(rows: &[Value]) -> Vec<ModuleEntry> {
+    rows.iter()
+        .filter_map(|row| {
+            let obj = row.as_object()?;
+            let name = pick(obj, &["Module Name", "Name", "Module"]);
+            if name.is_empty() {
+                return None;
+            }
+            Some(ModuleEntry {
+                name,
+                size: num(obj.get("Code Size").or_else(|| obj.get("Size"))),
+                line: None,
+            })
+        })
+        .collect()
+}
+
+/// Parse `mac.lsmod.Lsmod` rows. Columns: "Offset", "Name", "Size".
+pub fn parse_mac_lsmod(rows: &[Value]) -> Vec<ModuleEntry> {
+    rows.iter()
+        .filter_map(|row| {
+            let obj = row.as_object()?;
+            let name = pick(obj, &["Name", "Module Name", "Module"]);
+            if name.is_empty() {
+                return None;
+            }
+            Some(ModuleEntry {
+                name,
+                size: num(obj.get("Size").or_else(|| obj.get("Code Size"))),
+                line: None,
+            })
+        })
+        .collect()
+}
+
+/// Parse `linux.lsof.Lsof` rows into file entries. Volatility's column is
+/// "Path" (with "Process Name"/"PID" alongside); we keep the path as the name.
+pub fn parse_linux_lsof(rows: &[Value]) -> Vec<FileEntry> {
+    rows.iter()
+        .filter_map(|row| {
+            let obj = row.as_object()?;
+            let name = pick(obj, &["Path", "File Path", "Name"]);
+            if name.is_empty() {
+                None
+            } else {
+                Some(FileEntry { name, line: None })
+            }
+        })
+        .collect()
+}
+
+/// Parse `mac.list_files.ListFiles` rows into file entries. Volatility's column
+/// is "File Path" (with an "Address" alongside).
+pub fn parse_mac_list_files(rows: &[Value]) -> Vec<FileEntry> {
+    rows.iter()
+        .filter_map(|row| {
+            let obj = row.as_object()?;
+            let name = pick(obj, &["File Path", "Path", "Name"]);
+            if name.is_empty() {
+                None
+            } else {
+                Some(FileEntry { name, line: None })
+            }
+        })
+        .collect()
+}
+
 /// One scheduled task from `windows.registry.scheduled_tasks.ScheduledTasks`.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct TaskEntry {
@@ -776,6 +853,51 @@ mod tests {
         assert_eq!(regions.len(), 1);
         assert_eq!(regions[0].protection, "PAGE_EXECUTE_READWRITE");
         assert_eq!(regions[0].start_vpn, "0x1a0000");
+    }
+
+    #[test]
+    fn linux_lsof_maps_path() {
+        let rows = vec![json!({
+            "PID": 1234, "TID": 1234, "Process Name": "nginx",
+            "FD": 3, "Path": "/var/log/nginx/access.log",
+            "Device": "8:1", "Inode": 100, "Type": "REG", "Mode": "r",
+            "Changed": null, "Modified": null, "Accessed": null, "Size": 0
+        })];
+        let entries = parse_linux_lsof(&rows);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "/var/log/nginx/access.log");
+    }
+
+    #[test]
+    fn mac_list_files_maps_file_path() {
+        let rows = vec![json!({
+            "Address": "0xabc", "File Path": "/System/Library/foo.dylib"
+        })];
+        let entries = parse_mac_list_files(&rows);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "/System/Library/foo.dylib");
+    }
+
+    #[test]
+    fn linux_lsmod_maps_module_name() {
+        let rows = vec![json!({
+            "Offset": "0xabc", "Module Name": "ext4", "Code Size": 0x1000, "Taints": ""
+        })];
+        let entries = parse_linux_lsmod(&rows);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "ext4");
+        assert_eq!(entries[0].size, Some(0x1000));
+    }
+
+    #[test]
+    fn mac_lsmod_maps_name() {
+        let rows = vec![json!({
+            "Offset": "0xabc", "Name": "com.apple.kext.foo", "Size": 4096
+        })];
+        let entries = parse_mac_lsmod(&rows);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "com.apple.kext.foo");
+        assert_eq!(entries[0].size, Some(4096));
     }
 }
 

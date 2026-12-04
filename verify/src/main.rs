@@ -26,8 +26,8 @@ fn audit_hash(prev: &str, id: i64, utc: &str, case_id: &str, action: &str, detai
 
 /// The seal binds the case, the moment, the chain head and the exact report
 /// list string the application stored.
-fn seal_hash(case_id: &str, sealed_utc: &str, chain_head: &str, reports: &str) -> String {
-    sha256_hex(format!("{case_id}\n{sealed_utc}\n{chain_head}\n{reports}").as_bytes())
+fn seal_hash(case_id: &str, sealed_utc: &str, chain_head: &str, reports: &str, image_sha256: &str) -> String {
+    sha256_hex(format!("{case_id}\n{sealed_utc}\n{chain_head}\n{reports}\n{image_sha256}").as_bytes())
 }
 
 fn crc32(data: &[u8]) -> u32 {
@@ -284,7 +284,12 @@ fn verify(bytes: &[u8]) -> Report {
         let seal_head = text(&seal, "chainHead").unwrap_or_default();
         let reports_json = text(&seal, "reportsJson").unwrap_or_default();
         let stored = text(&seal, "sealHash").unwrap_or_default();
-        let expect = seal_hash(&case_id, &sealed_utc, &seal_head, &reports_json);
+        let image_sha = by_name
+            .get("manifest.json")
+            .and_then(|raw| serde_json::from_slice::<Value>(raw).ok())
+            .and_then(|v| v.get("image").and_then(|i| i.get("sha256")).and_then(|s| s.as_str()).map(|s| s.to_string()))
+            .unwrap_or_default();
+        let expect = seal_hash(&case_id, &sealed_utc, &seal_head, &reports_json, &image_sha);
         let mut ok = !case_id.is_empty() && !stored.is_empty();
         let mut detail = if ok {
             format!("الختم {sealed_utc}")
@@ -536,7 +541,7 @@ mod tests {
     fn build(sealed: bool, report: &[u8]) -> Vec<u8> {
         let chain = chain();
         let reports_json = r#"[{"name":"FS-TEST-tech-1.pdf","size":9,"sha256":"x"}]"#;
-        let seal_hash_value = seal_hash("FS-TEST", "2026-12-03T10:05:00Z", &chain.head, reports_json);
+        let seal_hash_value = seal_hash("FS-TEST", "2026-12-03T10:05:00Z", &chain.head, reports_json, &"a".repeat(64));
         let audit = serde_json::json!({
             "chain": {"ok": true, "entries": 3, "head": chain.head, "brokenAt": null},
             "rows": chain.rows,

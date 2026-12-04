@@ -69,6 +69,10 @@ fn the_independent_verifier_accepts_a_real_package_and_catches_edits() {
         status: "scanned".into(),
         vol_version: Some("2.28.2".into()),
         os_name: Some("Windows 11".into()),
+        os_family: Some("windows".into()),
+        acquired_utc: None,
+        acquisition_tool: None,
+        image_format: None,
         sealed_utc: None,
     };
     db::insert_case(&conn, &record).unwrap();
