@@ -59,6 +59,13 @@ jobs:
       - name: tauri build (installer)
         run: npm run tauri build
 
+      - name: Sign installer (if certificate secret is present)
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sign-release.ps1
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
@@ -75,7 +82,7 @@ jobs:
     steps:
       - name: Download released installer
         run: |
-          $url = "https://github.com/${{ github.repository }}/releases/latest/download/VEXORA_2.0.11_x64-setup.exe"
+          $url = "https://github.com/${{ github.repository }}/releases/latest/download/VEXORA_2.1.0_x64-setup.exe"
           Invoke-WebRequest -Uri $url -OutFile installer.exe
           Get-FileHash installer.exe -Algorithm SHA256
 
