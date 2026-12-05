@@ -199,7 +199,7 @@ pub fn command_args(plugin: &str, image: &Path, opts: &RunOpts, extra: &[String]
 /// plugin and has to stay readable.
 fn strip_progress(stderr: &str) -> String {
     let kept: Vec<&str> = stderr
-        .split(|c| c == '\r' || c == '\n')
+        .split(['\r', '\n'])
         .map(str::trim)
         .filter(|part| !part.is_empty() && !part.contains("Progress:"))
         .collect();
@@ -793,6 +793,9 @@ pub fn run_plugin_in_dir(
 /// Same as [`run_plugin_with_args`], calling `sink` with each stderr line while
 /// the plugin runs. Volatility reports progress there ("Progress:  64.75"), and
 /// a long plugin such as a YARA scan would otherwise be silent until it ends.
+/// Streaming callback used by the progress reporters.
+type LineSink = Option<Box<dyn Fn(&str) + Send>>;
+
 pub fn run_plugin_with_progress(
     engine: &Engine,
     plugin: &str,
@@ -800,7 +803,7 @@ pub fn run_plugin_with_progress(
     opts: &RunOpts,
     extra: &[String],
     control: Option<&ScanControl>,
-    sink: Option<Box<dyn Fn(&str) + Send>>,
+    sink: LineSink,
 ) -> Result<RunOutput, String> {
     run_plugin_full(engine, plugin, image, opts, extra, None, sink, control)
 }
@@ -813,7 +816,7 @@ fn run_plugin_full(
     opts: &RunOpts,
     extra: &[String],
     cwd: Option<&Path>,
-    sink: Option<Box<dyn Fn(&str) + Send>>,
+    sink: LineSink,
     control: Option<&ScanControl>,
 ) -> Result<RunOutput, String> {
     if !plugin_allowed(plugin) {

@@ -1,5 +1,4 @@
 //! IOC search: indicator normalisation/classification, cross-case matching, and list import.
-
 use crate::case::{lock, AppState};
 use crate::db;
 use serde::{Deserialize, Serialize};
@@ -7,7 +6,6 @@ use tauri::State;
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
-
 pub struct IocHit {
     pub ioc: String,
 
@@ -30,7 +28,6 @@ pub struct IocHit {
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-
 pub struct IocSearchResult {
     pub iocs: Vec<String>,
 
@@ -143,7 +140,6 @@ fn classify_ioc(s: &str) -> String {
 }
 
 /// Matches hash indicators against the SHA-256 of files already extracted from memory.
-
 fn add_file_hash_hits(
     conn: &rusqlite::Connection,
 
@@ -193,6 +189,7 @@ fn add_file_hash_hits(
     }
 }
 
+#[allow(clippy::too_many_arguments)] // one parameter per output column of a hit
 fn push_hit(
     hits: &mut Vec<IocHit>,
 
@@ -463,7 +460,6 @@ fn search_case(
 }
 
 #[tauri::command]
-
 pub fn ioc_search(
     state: State<'_, AppState>,
 
@@ -556,7 +552,6 @@ pub fn ioc_search(
 }
 
 /// IOC lists exported from Excel or Windows tools are often UTF-16 with a BOM.
-
 fn decode_text(bytes: &[u8]) -> String {
     if bytes.starts_with(&[0xFF, 0xFE]) {
         let units: Vec<u16> = bytes[2..]
@@ -582,11 +577,8 @@ fn decode_text(bytes: &[u8]) -> String {
 }
 
 /// Reads an external IOC list (UTF-8 or UTF-16), capped so a stray binary file
-
 /// cannot be pulled into the UI as one huge string.
-
 #[tauri::command]
-
 pub fn read_text_file(path: String) -> Result<String, String> {
     const MAX: u64 = 4 * 1024 * 1024;
 

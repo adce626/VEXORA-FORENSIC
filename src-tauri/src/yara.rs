@@ -1,5 +1,4 @@
 //! YARA scans: engine diagnosis, analyst-chosen rules, and stored matches.
-
 use crate::case::{lock, AppState};
 use crate::db;
 use crate::{hash, timefmt, vol};
@@ -7,9 +6,11 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+/// Streaming callback used for YARA progress lines.
+type LineSink = Option<Box<dyn Fn(&str) + Send>>;
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-
 pub struct YaraStatus {
     pub available: bool,
 
@@ -20,9 +21,7 @@ pub struct YaraStatus {
 }
 
 /// Runs `vol -vv -h` and reports whether the YARA plugins could be imported.
-
 #[tauri::command]
-
 pub fn yara_status(vol_path: String) -> Result<YaraStatus, String> {
     let text = vol::verbose_help(&vol_path)?;
 
@@ -54,7 +53,6 @@ pub fn yara_status(vol_path: String) -> Result<YaraStatus, String> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-
 pub struct YaraScanInput {
     pub case_id: String,
 
@@ -77,7 +75,6 @@ pub struct YaraScanInput {
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-
 pub struct YaraScanResult {
     pub plugin: String,
 
@@ -101,10 +98,8 @@ pub struct YaraScanResult {
 }
 
 /// What a CSV export wrote, what the case holds, and whether the cap was hit.
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-
 pub struct YaraExport {
     pub rows: i64,
 
@@ -114,11 +109,8 @@ pub struct YaraExport {
 }
 
 /// Writes every stored match of a case to a CSV file the analyst picked,
-
 /// so YARA evidence can be cited outside the app.
-
 #[tauri::command]
-
 pub fn yara_export_csv(
     state: State<'_, AppState>,
 
@@ -528,10 +520,8 @@ fn csv_cell(value: &str) -> String {
 }
 
 /// Progress event sent to the UI while a scan runs.
-
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-
 pub struct YaraProgress {
     pub case_id: String,
 
@@ -543,7 +533,6 @@ pub struct YaraProgress {
 }
 
 /// Volatility prints `Progress:  64.75` on stderr while it works.
-
 fn vol_progress_percent(line: &str) -> Option<u32> {
     let rest = line.split("Progress:").nth(1)?;
 
@@ -563,7 +552,6 @@ const YARA_STORE_LIMIT: usize = 20_000;
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-
 pub struct YaraStored {
     pub rows: Vec<db::YaraMatchRow>,
 
@@ -573,11 +561,8 @@ pub struct YaraStored {
 }
 
 /// Stored YARA matches for a case, so a scan stays available after the panel closes
-
 /// and can be cited by the exported report.
-
 #[tauri::command]
-
 pub fn yara_matches(
     state: State<'_, AppState>,
 
@@ -600,7 +585,6 @@ pub fn yara_matches(
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-
 pub struct YaraMerged {
     pub rules: Vec<db::MergedYaraRule>,
 
@@ -610,9 +594,7 @@ pub struct YaraMerged {
 }
 
 /// Folded matches for a case, graded by how many independent scanners agree.
-
 #[tauri::command]
-
 pub fn yara_merged(
     state: State<'_, AppState>,
 
@@ -634,11 +616,8 @@ pub fn yara_merged(
 }
 
 /// Runs a YARA scan with analyst-chosen rules against the case image.
-
 /// The raw JSON output is kept under `raw/`, and the run is written to the audit log.
-
 #[tauri::command]
-
 pub async fn yara_scan(app: AppHandle, input: YaraScanInput) -> Result<YaraScanResult, String> {
     tauri::async_runtime::spawn_blocking(move || yara_scan_blocking(app, input))
         .await
@@ -719,7 +698,7 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
 
     let last_percent = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(u32::MAX));
 
-    let sink: Option<Box<dyn Fn(&str) + Send>> = Some(Box::new(move |line: &str| {
+    let sink: LineSink = Some(Box::new(move |line: &str| {
         let Some(percent) = vol_progress_percent(line) else {
             return;
         };
