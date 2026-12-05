@@ -611,21 +611,53 @@ pub fn restore_package(
         std::fs::write(&target, data).map_err(|e| format!("تعذر كتابة {}: {e}", name))?;
     }
 
-    // sealed_utc from seal.json if present and sealed.
-    let sealed_utc = seal_bytes
+    // seal.json is what keeps a restored case chained to its original seal;
+    // without the row the case would refuse changes while reading as unsealed.
+    let seal_value = seal_bytes
         .as_ref()
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok())
-        .and_then(|v| {
-            v.get("sealedUtc")
-                .and_then(|x| x.as_str())
-                .map(|s| s.to_string())
-        })
-        .filter(|s| !s.is_empty());
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok());
+    let sealed_utc = seal_value
+        .as_ref()
+        .and_then(|v| v.get("sealedUtc").and_then(|x| x.as_str()))
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
 
     record.id = new_id.clone();
     record.case_dir = case_dir.to_string_lossy().to_string();
-    record.sealed_utc = sealed_utc;
+    record.sealed_utc = sealed_utc.clone();
     db::insert_case(conn, &record)?;
+
+    if let (Some(value), Some(utc)) = (&seal_value, sealed_utc.as_deref()) {
+        let was_sealed = value
+            .get("sealed")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if was_sealed {
+            let reports_json = value
+                .get("reportsJson")
+                .and_then(|v| v.as_str())
+                .unwrap_or("[]");
+            let chain_head = value
+                .get("chainHead")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            if let Some(seal_hash) = value.get("sealHash").and_then(|v| v.as_str()) {
+                db::insert_seal(
+                    conn,
+                    &new_id,
+                    utc,
+                    chain_head,
+                    reports_json,
+                    seal_hash,
+                    value.get("signature").and_then(|v| v.as_str()),
+                    value.get("publicKey").and_then(|v| v.as_str()),
+                )?;
+                // `insert_case` does not carry sealed_utc, so freeze the
+                // restored case explicitly.
+                db::set_sealed(conn, &new_id, Some(utc))?;
+            }
+        }
+    }
 
     // Audit entry for the restore (new chain link).
     let _ = db::audit(

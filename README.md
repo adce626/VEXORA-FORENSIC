@@ -11,7 +11,7 @@ Hashed intake. A verified engine. An audit trail chained by hash. Reports a thir
 
 [![CI](https://img.shields.io/github/actions/workflow/status/adce626/VEXORA-FORENSIC/ci.yml?style=flat-square&label=CI&labelColor=0b0f1a)](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml)
 ![Version](https://img.shields.io/badge/version-2.1.0-8b5cf6?style=flat-square&labelColor=0b0f1a)
-![Tests](https://img.shields.io/badge/tests-117%20passing-3ef0c0?style=flat-square&labelColor=0b0f1a)
+![Tests](https://img.shields.io/badge/tests-119%20passing-3ef0c0?style=flat-square&labelColor=0b0f1a)
 ![Engine](https://img.shields.io/badge/Volatility-3.2.28.2-5d6890?style=flat-square&labelColor=0b0f1a)
 ![Network](https://img.shields.io/badge/network-offline%20by%20default-5d6890?style=flat-square&labelColor=0b0f1a)
 ![Licence](https://img.shields.io/badge/licence-VSL%201.0-5d6890?style=flat-square&labelColor=0b0f1a)
@@ -121,7 +121,7 @@ One function builds the argument vector, and both the runner and the audit log c
 
 | Path | Result |
 |:--|:--|
-| Build and tests | **117** tests (113 library, 3 engine, 1 package), zero warnings |
+| Build and tests | **119** tests (114 library, 3 engine, 2 package), zero warnings |
 | Basic scan | info, netscan, pstree, cmdline all succeeded |
 | YARA, kernel | 1,311 matches, 12 to 104 s |
 | YARA, VAD per process | 15,694 matches, 6 m 12 s |
@@ -142,7 +142,7 @@ A claim without a test is not a result, so these are listed plainly.
 - Installation on a clean VM (no WebView2, Rust or Node)
 - Browserless mode and case-archive restore
 - A real handover: sealing a live case and opening its package on another machine
-- The seal **binds** but does not **sign**. No key is involved yet
+- **Who** sealed it. The seal is signed with an Ed25519 key created on this machine and the package carries its public key, so re-sealing a copy elsewhere is detectable; the signature does not name the examiner (there is no certificate or identity behind the key)
 
 </details>
 
@@ -181,7 +181,7 @@ cargo test --manifest-path ../verify/Cargo.toml  # independent verifier
 npm run verify:build                             # builds vexora-verify.exe
 ```
 
-CI runs the frontend build, `cargo fmt --check` and `cargo test --locked` on a clean Windows runner with a freshly fetched engine. A second job scans a real memory image when `FS_TEST_IMAGE_URL` and `FS_TEST_IMAGE_SHA256` are set. Until then it shows as *skipped*, never green. Tests that need an image or browser skip with a printed reason, and the CI flag turns engine skips into failures.
+CI runs the frontend build, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` (blocking), the Vitest suite and `cargo test --locked` on a clean Windows runner with a freshly fetched engine. A second job scans a real memory image when `FS_TEST_IMAGE_URL` and `FS_TEST_IMAGE_SHA256` are set. Until then it shows as *skipped*, never green. Tests that need an image or browser skip with a printed reason, and the CI flag turns engine skips into failures.
 
 </details>
 
@@ -197,16 +197,19 @@ vexora-verify.exe package.zip --json
 ```
 
 ```text
-OK  package        7 files
-OK  manifest       VEXORA — FORENSIC INTELLIGENCE STUDIO
-OK  file hashes    6 listed
-OK  no extras      every file in the package is in the manifest
-OK  audit chain    3 links
-OK  seal           2026-12-03T13:18:44Z
-OK  image          cited by hash 0f00815b…e9f1
+حزمة: package.zip
+بصمة الملف: 9f2c…18ab
+✔ الحزمة: 7 ملفاً
+✔ البيان: VEXORA 2.1.0 — FORENSIC INTELLIGENCE STUDIO
+✔ بصمات الملفات: 6 ملفاً مدرجاً
+✔ لا أجزاء غير مدرجة: كل ملف داخل الحزمة مذكور ببصمته.
+✔ سلسلة التدقيق: 3 رابطاً
+✔ التوقيع: سليم بمفتاح 41d0…7be2
+✔ الختم: الختم 2026-12-03T13:18:44Z
+✔ الصورة: مُستشهد بها ببصمتها: 0f00815b…e9f1
 ```
 
-In order: each entry's CRC, every SHA-256 and size against `manifest.json`, nothing missing from the manifest, the audit chain link by link (head matching the manifest), and the seal hash rebuilt from its case id, timestamp, chain head and report list.
+The verifier prints Arabic; `--json` returns the same checks as data. In order: each entry's CRC, every SHA-256 and size against `manifest.json`, nothing missing from the manifest, the audit chain link by link (head matching the manifest), the seal hash rebuilt from its case id, timestamp, chain head and report list, and the Ed25519 seal signature over that preimage. A seal without a signature still verifies, but is labelled unsigned.
 
 | Exit | Meaning |
 |:--:|:--|
