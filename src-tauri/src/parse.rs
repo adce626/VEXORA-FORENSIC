@@ -723,6 +723,50 @@ fn vol_parse_rows(raw: &str) -> Result<Vec<Value>, String> {
     Err("invalid json".to_string())
 }
 
+/// Linux pslist (linux.pslist.PsList): columns PID, TID, PPID, COMM, ..., CREATION TIME.
+pub fn parse_linux_pslist(rows: &[Value]) -> Vec<ProcNode> {
+    rows.iter()
+        .filter_map(|row| {
+            let obj = row.as_object()?;
+            let pid = num(obj.get("PID"))?;
+            Some(ProcNode {
+                pid,
+                ppid: num(obj.get("PPID")).unwrap_or(0),
+                name: text(obj.get("COMM")).unwrap_or_else(|| format!("PID {pid}")),
+                path: None,
+                cmd: None,
+                created: text(obj.get("CREATION TIME")),
+                exited: None,
+                depth: 0,
+                source: None,
+                line: None,
+            })
+        })
+        .collect()
+}
+
+/// macOS pslist (mac.pslist.PsList): columns OFFSET, NAME, PID, UID, GID, Start Time, PPID.
+pub fn parse_mac_pslist(rows: &[Value]) -> Vec<ProcNode> {
+    rows.iter()
+        .filter_map(|row| {
+            let obj = row.as_object()?;
+            let pid = num(obj.get("PID"))?;
+            Some(ProcNode {
+                pid,
+                ppid: num(obj.get("PPID")).unwrap_or(0),
+                name: text(obj.get("NAME")).unwrap_or_else(|| format!("PID {pid}")),
+                path: None,
+                cmd: None,
+                created: text(obj.get("Start Time")),
+                exited: None,
+                depth: 0,
+                source: None,
+                line: None,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -899,48 +943,4 @@ mod tests {
         assert_eq!(entries[0].name, "com.apple.kext.foo");
         assert_eq!(entries[0].size, Some(4096));
     }
-}
-
-/// Linux pslist (linux.pslist.PsList): columns PID, TID, PPID, COMM, ..., CREATION TIME.
-pub fn parse_linux_pslist(rows: &[Value]) -> Vec<ProcNode> {
-    rows.iter()
-        .filter_map(|row| {
-            let obj = row.as_object()?;
-            let pid = num(obj.get("PID"))?;
-            Some(ProcNode {
-                pid,
-                ppid: num(obj.get("PPID")).unwrap_or(0),
-                name: text(obj.get("COMM")).unwrap_or_else(|| format!("PID {pid}")),
-                path: None,
-                cmd: None,
-                created: text(obj.get("CREATION TIME")),
-                exited: None,
-                depth: 0,
-                source: None,
-                line: None,
-            })
-        })
-        .collect()
-}
-
-/// macOS pslist (mac.pslist.PsList): columns OFFSET, NAME, PID, UID, GID, Start Time, PPID.
-pub fn parse_mac_pslist(rows: &[Value]) -> Vec<ProcNode> {
-    rows.iter()
-        .filter_map(|row| {
-            let obj = row.as_object()?;
-            let pid = num(obj.get("PID"))?;
-            Some(ProcNode {
-                pid,
-                ppid: num(obj.get("PPID")).unwrap_or(0),
-                name: text(obj.get("NAME")).unwrap_or_else(|| format!("PID {pid}")),
-                path: None,
-                cmd: None,
-                created: text(obj.get("Start Time")),
-                exited: None,
-                depth: 0,
-                source: None,
-                line: None,
-            })
-        })
-        .collect()
 }

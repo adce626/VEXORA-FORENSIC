@@ -5,6 +5,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+/// One `evtx_events` row as read for the timeline: utc, provider, event id, pid,
+/// process and verdict.
+type EvtxEventRow = (String, String, String, Option<i64>, Option<String>, String);
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct CaseRecord {
@@ -950,6 +954,7 @@ pub fn info_rows(conn: &Connection, case_id: &str) -> Result<Vec<InfoRow>, Strin
     Ok(rows)
 }
 
+#[allow(clippy::too_many_arguments)] // one parameter per bound column of the INSERT below
 pub fn insert_run(
     conn: &Connection,
     case_id: &str,
@@ -1506,6 +1511,7 @@ pub fn set_sealed(
     .map_err(|e| format!("تعذر تحديث ختم القضية: {e}"))
 }
 
+#[allow(clippy::too_many_arguments)] // one parameter per bound column of the INSERT below
 pub fn insert_seal(
     conn: &Connection,
     case_id: &str,
@@ -2475,7 +2481,7 @@ pub fn merge_evtx_timeline(conn: &Connection, case_id: &str) -> Result<i64, Stri
         )
         .map_err(|e| format!("تعذر قراءة الخط الزمني: {e}"))?;
 
-    let events: Vec<(String, String, String, Option<i64>, Option<String>, String)> = {
+    let events: Vec<EvtxEventRow> = {
         let mut stmt = tx
             .prepare(
                 "SELECT utc, provider, event_id, pid, process, verdict FROM evtx_events

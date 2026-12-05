@@ -137,7 +137,7 @@ pub fn stamp_seconds(value: &str) -> Option<String> {
     if !date.contains('-') || date.len() != 10 {
         return None;
     }
-    let time_start = digits.find(|c| c == 'T' || c == ' ')? + 1;
+    let time_start = digits.find(['T', ' '])? + 1;
     let time = digits.get(time_start..time_start + 8)?;
     if !time.contains(':') {
         return None;

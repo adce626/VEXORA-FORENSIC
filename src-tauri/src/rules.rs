@@ -233,7 +233,7 @@ pub fn evaluate(
 
         for rule in file.process_rules.iter().filter(|r| r.enabled).filter(|r| {
             r.os.as_deref().map_or(true, |o| {
-                os_family.map_or(false, |f| f.eq_ignore_ascii_case(o))
+                os_family.is_some_and(|f| f.eq_ignore_ascii_case(o))
             })
         }) {
             let params = &rule.params;
@@ -359,7 +359,7 @@ pub fn evaluate(
         let foreign_port = conn.foreign_port;
         for rule in file.network_rules.iter().filter(|r| r.enabled).filter(|r| {
             r.os.as_deref().map_or(true, |o| {
-                os_family.map_or(false, |f| f.eq_ignore_ascii_case(o))
+                os_family.is_some_and(|f| f.eq_ignore_ascii_case(o))
             })
         }) {
             let params = &rule.params;
@@ -448,7 +448,7 @@ pub fn evaluate(
         let protection = region.protection.to_ascii_uppercase();
         for rule in file.memory_rules.iter().filter(|r| r.enabled).filter(|r| {
             r.os.as_deref().map_or(true, |o| {
-                os_family.map_or(false, |f| f.eq_ignore_ascii_case(o))
+                os_family.is_some_and(|f| f.eq_ignore_ascii_case(o))
             })
         }) {
             let values: Option<Vec<(&str, String)>> = match rule.kind.as_str() {

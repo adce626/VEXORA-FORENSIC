@@ -926,19 +926,7 @@ fn report_html(data: &ReportData) -> String {
                         r.exit_code
                             .map(|c| c.to_string())
                             .unwrap_or_else(|| "—".into()),
-                        if r.ok {
-                            if data.report_lang == "en" {
-                                "ok".into()
-                            } else {
-                                "ok".into()
-                            }
-                        } else {
-                            if data.report_lang == "en" {
-                                "failed".into()
-                            } else {
-                                "failed".into()
-                            }
-                        },
+                        if r.ok { "ok".into() } else { "failed".into() },
                     ]
                 })
                 .collect(),
