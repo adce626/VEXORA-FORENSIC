@@ -5,6 +5,9 @@
   "type": "module",
   "description": "VEXORA — FORENSIC INTELLIGENCE STUDIO: Windows memory forensics on Volatility 3",
   "license": "SEE LICENSE IN LICENSE",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -13,6 +16,7 @@
     "icon": "node scripts/make-icon.mjs && tauri icon app-icon.png",
     "bump": "node scripts/bump-version.mjs",
     "verify:build": "cargo build --release --manifest-path verify/Cargo.toml",
+    "test": "vitest run",
     "smoke:browserless": "node scripts/smoke-browserless.mjs"
   },
   "dependencies": {
@@ -30,6 +34,7 @@
     "playwright-core": "1.65.1",
     "sharp": "^0.35.5",
     "typescript": "^7.0.2",
-    "vite": "^8.4.0"
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
   }
 }

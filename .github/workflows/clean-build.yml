@@ -10,7 +10,7 @@ jobs:
   build-and-test:
     name: Build + test on a clean Windows runner
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -28,13 +28,13 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          components: rustfmt
 
       - name: Install NSIS (for the installer bundle)
         run: choco install nsis -y
@@ -56,21 +56,30 @@ jobs:
       - name: verifier tests
         run: cargo test --manifest-path verify/Cargo.toml
 
-      - name: tauri build (installer)
+      # tauri.conf.json bundles both targets: NSIS (per-user) and MSI
+      # (machine-wide). The Tauri CLI fetches WiX for the MSI on demand.
+      - name: tauri build (NSIS + MSI installers)
         run: npm run tauri build
 
-      - name: Sign installer (if certificate secret is present)
+      - name: Sign installers (if certificate secret is present)
         shell: pwsh
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sign-release.ps1
         env:
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
 
-      - name: Upload installer artifact
+      - name: Upload NSIS installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VEXORA-installer
+          name: VEXORA-nsis
           path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+
+      - name: Upload MSI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VEXORA-msi
+          path: src-tauri/target/release/bundle/msi/*.msi
           if-no-files-found: error
 
   installer-smoke:
@@ -102,3 +111,56 @@ jobs:
             Write-Host "engine python not at expected path; listing resources"
             Get-ChildItem "$env:LOCALAPPDATA\VEXORA" -Recurse -Filter python.exe | Select-Object -First 5
           }
+
+      # Evidence must survive the uninstaller: it removes the application only.
+      - name: Uninstall keeps case data
+        shell: pwsh
+        run: |
+          $cases = Join-Path $env:LOCALAPPDATA "studio.forensic.app\cases"
+          New-Item -ItemType Directory -Force -Path $cases | Out-Null
+          $marker = Join-Path $cases "uninstall-keep.txt"
+          Set-Content -Path $marker -Value "evidence"
+          $uninstaller = Join-Path $env:LOCALAPPDATA "VEXORA\uninstall.exe"
+          if (-not (Test-Path $uninstaller)) { throw "uninstaller missing: $uninstaller" }
+          Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait
+          if (Test-Path "$env:LOCALAPPDATA\VEXORA\VEXORA.exe") { throw "uninstall left the binary behind" }
+          if (-not (Test-Path $marker)) { throw "uninstall removed case data" }
+          Write-Host "uninstall removed the app and kept $marker"
+
+  msi-smoke:
+    name: Silent machine-wide MSI install
+    runs-on: windows-latest
+    needs: build-and-test
+    timeout-minutes: 20
+    steps:
+      - name: Download the built MSI
+        uses: actions/download-artifact@v4
+        with:
+          name: VEXORA-msi
+          path: msi
+
+      - name: Install, verify, and uninstall (keeping case data)
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem msi -Filter *.msi | Select-Object -First 1
+          if (-not $msi) { throw "no MSI artifact" }
+          Write-Host "installing $($msi.Name)"
+          $cases = Join-Path $env:LOCALAPPDATA "studio.forensic.app\cases"
+          New-Item -ItemType Directory -Force -Path $cases | Out-Null
+          $marker = Join-Path $cases "uninstall-keep.txt"
+          Set-Content -Path $marker -Value "evidence"
+
+          Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /qn /norestart" -Wait
+
+          # The WiX bundle keeps the cargo binary name; NSIS renames it to VEXORA.exe.
+          $dir = Join-Path $env:ProgramFiles "VEXORA"
+          $exe = @("VEXORA.exe", "forensic-studio.exe") |
+            ForEach-Object { Join-Path $dir $_ } |
+            Where-Object { Test-Path $_ } |
+            Select-Object -First 1
+          if (-not $exe) { throw "MSI did not install the application under $dir" }
+          Write-Host "installed: $exe"
+
+          Start-Process msiexec.exe -ArgumentList "/x `"$($msi.FullName)`" /qn /norestart" -Wait
+          if (-not (Test-Path $marker)) { throw "MSI uninstall removed case data" }
+          Write-Host "MSI uninstall kept $marker"

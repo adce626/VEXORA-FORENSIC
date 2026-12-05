@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Signs the VEXORA NSIS installer with Authenticode (signtool).
+  Signs the VEXORA installers (NSIS and MSI) with Authenticode (signtool).
 
 .DESCRIPTION
   Looks for a code-signing certificate in this priority order:
@@ -76,6 +76,26 @@ Write-Host "Verifying signature"
 if ($LASTEXITCODE -ne 0) {
   if ($cleanup -and $certPath) { Remove-Item $certPath -Force -ErrorAction SilentlyContinue }
   throw "signature verification failed"
+}
+
+$msi = Get-ChildItem -Path "src-tauri/target/release/bundle/msi" -Filter "*.msi" -ErrorAction SilentlyContinue |
+       Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if ($msi) {
+  Write-Host "Signing $($msi.FullName)"
+  & $signtool sign /f $certPath /p $env:WINDOWS_CERTIFICATE_PASSWORD /tr $ts /td sha256 /fd sha256 $msi.FullName
+  if ($LASTEXITCODE -ne 0) {
+    if ($cleanup -and $certPath) { Remove-Item $certPath -Force -ErrorAction SilentlyContinue }
+    throw "signtool failed on the MSI with exit code $LASTEXITCODE"
+  }
+  Write-Host "Verifying MSI signature"
+  & $signtool verify /pa $msi.FullName
+  if ($LASTEXITCODE -ne 0) {
+    if ($cleanup -and $certPath) { Remove-Item $certPath -Force -ErrorAction SilentlyContinue }
+    throw "MSI signature verification failed"
+  }
+  Write-Host "Signed and verified: $($msi.FullName)"
+} else {
+  Write-Warning "No MSI under src-tauri/target/release/bundle/msi; the NSIS installer was signed only."
 }
 
 if ($cleanup -and $certPath) { Remove-Item $certPath -Force -ErrorAction SilentlyContinue }
