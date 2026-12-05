@@ -14,7 +14,7 @@
 
 [![CI](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml/badge.svg)](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml)
 ![version](https://img.shields.io/badge/version-2.1.0-6f2a8f)
-![tests](https://img.shields.io/badge/tests-117%20passing-3EF0C0)
+![tests](https://img.shields.io/badge/tests-119%20passing-3EF0C0)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0a7ea4)
 ![engine](https://img.shields.io/badge/engine-Volatility%203.2.28.2-111111)
 ![offline](https://img.shields.io/badge/network-offline%20by%20default-1a2443)
@@ -166,7 +166,7 @@ engine=\\?\D:\…\target\debug\engine sha256=ae5e5a63…1344e
 
 | المسار | نتيجة حقيقية |
 |---|---|
-| البناء والاختبارات | **117** اختبار (113 مكتبة · 3 محرك · 1 حزمة)، صفر تحذيرات |
+| البناء والاختبارات | **119** اختبار (114 مكتبة · 3 محرك · 2 حزمة)، صفر تحذيرات |
 | الفحص الأساسي | info / netscan / pstree / cmdline كلها ناجحة على الصورة |
 | YARA (kernel) | 1,311 تطابق في ~12–104 ث |
 | YARA (VAD per process) | 15,694 تطابقاً في 6 د 12 ث |
@@ -181,9 +181,9 @@ engine=\\?\D:\…\target\debug\engine sha256=ae5e5a63…1344e
 
 - صور Linux/macOS — كشف نظام التشغيل ومحلّلات pslist/net/malfind والأسئلة الخاصة بنظام التشغيل منفّذة ومغطاة باختبارات على صفوف محفوظة، لكن لم يُنفَّذ فحص كامل لصورة Linux أو macOS حقيقية من البداية إلى النهاية
 - التثبيت على VM نظيفة تماماً (بدون WebView2، بدون Rust، بدون Node)
-- وضع browserless، استعادة أرشيف القضايا
+- وضع browserless
 - تسليم court-style حقيقي: ختم قضية حية وفتح حزمتها على جهاز آخر
-- التجزئة المختومة **تربط، ولا توقّع**: لا مفتاح بعد
+- **هوية** الخاتم: الختم موقّع بمفتاح Ed25519 يُنشأ على هذا الجهاز وتحمل الحزمة مفتاحه العام، فأي إعادة ختم في مكان آخر تُكشف؛ لكن التوقيع لا يسمّي المحلل (لا شهادة هوية خلف المفتاح)
 
 </details>
 
@@ -191,7 +191,7 @@ engine=\\?\D:\…\target\debug\engine sha256=ae5e5a63…1344e
 
 ## البدء السريع
 
-**تريد فقط تشغيله؟** حمّل `VEXORA_2.0.9_x64-setup.exe` من
+**تريد فقط تشغيله؟** حمّل `VEXORA_2.1.0_x64-setup.exe` من
 [latest release](https://github.com/adce626/VEXORA-FORENSIC/releases/latest) — تثبيت NSIS per-user،
 المحرك مضمّن، و`SHA256SUMS.txt` beside it. للبناء من المصدر:
 
@@ -223,13 +223,14 @@ is the default, not an option.**
 
 ```bash
 npm run build                                    # tsc --noEmit + vite build
-cd src-tauri && cargo test --locked              # 61 library + 3 engine + 1 package test
+cd src-tauri && cargo test --locked              # 114 library + 3 engine + 2 package tests
 cargo test --manifest-path ../verify/Cargo.toml  # the independent verifier, 5 tests
 npm run verify:build                             # builds verify/target/release/vexora-verify.exe
 ```
 
-CI runs the frontend build, `cargo fmt --check` and `cargo test --locked` on a clean Windows runner
-with a freshly fetched engine. A second, explicitly gated job scans a **real memory image** when the
+CI runs the frontend build, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
+(blocking), the Vitest suite and `cargo test --locked` on a clean Windows runner with a freshly
+fetched engine. A second, explicitly gated job scans a **real memory image** when the
 repository variables `FS_TEST_IMAGE_URL` and `FS_TEST_IMAGE_SHA256` are set — until then it shows as
 *skipped*, never as green.
 
@@ -249,10 +250,11 @@ verify/target/release/vexora-verify.exe <package.zip> --json
 
 ```text
 ✔ الحزمة: 7 ملفاً
-✔ البيان: VEXORA 2.0.9 — FORENSIC INTELLIGENCE STUDIO
+✔ البيان: VEXORA 2.1.0 — FORENSIC INTELLIGENCE STUDIO
 ✔ بصمات الملفات: 6 ملفاً مدرجاً
 ✔ لا أجزاء غير مدرجة: كل ملف داخل الحزمة مذكور ببصمته.
 ✔ سلسلة التدقيق: 3 رابطاً
+✔ التوقيع: سليم بمفتاح 41d0…7be2
 ✔ الختم: الختم 2026-12-03T13:18:44Z
 ✔ الصورة: مُستشهد بها ببصمتها: 0f00815b…e9f1
 ```

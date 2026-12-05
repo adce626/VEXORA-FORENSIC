@@ -45,14 +45,14 @@ fn run(bin: &Path, package: &Path) -> (Option<i32>, String) {
     )
 }
 
-#[test]
-fn the_independent_verifier_accepts_a_real_package_and_catches_edits() {
-    let Some(bin) = verifier() else {
-        eprintln!("skipped: build verify/ first (cargo build --release --manifest-path verify/Cargo.toml)");
-        return;
-    };
+struct Fixture {
+    package: PathBuf,
+    case_id: String,
+}
 
-    let dir = std::env::temp_dir().join("fs-package-verify");
+/// Builds a sealed case with one exported report and packages it.
+fn build_package(tag: &str) -> Fixture {
+    let dir = std::env::temp_dir().join(format!("fs-package-{tag}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("case").join("reports")).unwrap();
     let conn = db::open(&dir.join("case.db")).unwrap();
@@ -91,7 +91,22 @@ fn the_independent_verifier_accepts_a_real_package_and_catches_edits() {
     let package = seal::package(&conn, &record.id).unwrap();
     assert!(package.sealed);
 
-    let (code, text) = run(&bin, Path::new(&package.path));
+    Fixture {
+        package: PathBuf::from(package.path),
+        case_id: record.id,
+    }
+}
+
+#[test]
+fn the_independent_verifier_accepts_a_real_package_and_catches_edits() {
+    let Some(bin) = verifier() else {
+        eprintln!("skipped: build verify/ first (cargo build --release --manifest-path verify/Cargo.toml)");
+        return;
+    };
+
+    let fixture = build_package("verify");
+
+    let (code, text) = run(&bin, &fixture.package);
     assert_eq!(code, Some(0), "verifier rejected a real package:\n{text}");
     assert!(text.contains("سليمة"), "unexpected output:\n{text}");
     assert!(
@@ -101,19 +116,47 @@ fn the_independent_verifier_accepts_a_real_package_and_catches_edits() {
 
     // Editing the report inside the package must be refused: the CRC first,
     // then the manifest hash.
-    let mut bytes = std::fs::read(&package.path).unwrap();
+    let mut bytes = std::fs::read(&fixture.package).unwrap();
     let needle = b"%PDF-1.4";
     let at = bytes
         .windows(needle.len())
         .position(|w| w == needle)
         .expect("report content is stored verbatim");
     bytes[at + 5] = b'9';
-    std::fs::write(&package.path, &bytes).unwrap();
+    std::fs::write(&fixture.package, &bytes).unwrap();
 
-    let (code, text) = run(&bin, Path::new(&package.path));
+    let (code, text) = run(&bin, &fixture.package);
     assert_eq!(code, Some(1), "tampered package passed:\n{text}");
     assert!(
         text.contains("CRC") || text.contains("بصمته"),
         "the failure must name what broke:\n{text}"
+    );
+}
+
+/// A package is the handover format, so restoring it has to reproduce the
+/// case as it was sealed: same id, same report hashes, same seal and signature.
+#[test]
+fn a_package_restores_into_a_fresh_workspace_with_its_seal() {
+    let fixture = build_package("restore");
+    let fresh = std::env::temp_dir().join("fs-restore-fresh");
+    let _ = std::fs::remove_dir_all(&fresh);
+    std::fs::create_dir_all(&fresh).unwrap();
+    let conn = db::open(&fresh.join("case.db")).unwrap();
+
+    let restored = seal::restore_package(&conn, fixture.package.to_str().unwrap(), &fresh).unwrap();
+    assert!(restored.verified);
+    assert_eq!(restored.case_id, fixture.case_id, "no id collision: kept");
+
+    let state = seal::state(&conn, &restored.case_id).unwrap();
+    assert!(state.sealed, "a restored sealed case must read as sealed");
+    assert_eq!(state.reports_match, Some(true), "reports came back intact");
+    assert_eq!(state.seal_hash_matches, Some(true), "seal still recomputes");
+    assert!(
+        state.signature.is_some() && state.public_key.is_some(),
+        "the signature travels with the package"
+    );
+    assert!(
+        db::ensure_open(&conn, &restored.case_id).is_err(),
+        "the restored case is still frozen until reopened"
     );
 }
