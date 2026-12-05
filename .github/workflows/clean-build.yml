@@ -96,21 +96,36 @@ jobs:
           Get-FileHash installer.exe -Algorithm SHA256
 
       - name: Silent install (per-user, no elevation)
+        shell: pwsh
         run: |
-          Start-Process -FilePath .\installer.exe -ArgumentList "/S" -Wait
-          $p = "$env:LOCALAPPDATA\VEXORA\VEXORA.exe"
-          if (-not (Test-Path $p)) { throw "installed binary missing: $p" }
-          Write-Host "installed: $p"
+          $proc = Start-Process -FilePath (Join-Path (Get-Location) 'installer.exe') -ArgumentList '/S' -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "installer exited with $($proc.ExitCode)" }
+          $base = Join-Path $env:LOCALAPPDATA 'VEXORA'
+          # The NSIS bundle keeps the cargo binary name; it does not rename the
+          # executable to the product name, so accept either file name.
+          $exe = @('VEXORA.exe', 'forensic-studio.exe') |
+            ForEach-Object { Join-Path $base $_ } |
+            Where-Object { Test-Path $_ } |
+            Select-Object -First 1
+          if (-not $exe) { throw "installed binary missing under $base" }
+          Write-Host "installed: $exe"
 
       - name: Engine smoke test
+        shell: pwsh
         run: |
-          $engine = "$env:LOCALAPPDATA\VEXORA\resources\engine\python\python.exe"
-          if (Test-Path $engine) {
-            & $engine -c "import volatility3; print('volatility', volatility3.__version__)"
-          } else {
-            Write-Host "engine python not at expected path; listing resources"
-            Get-ChildItem "$env:LOCALAPPDATA\VEXORA" -Recurse -Filter python.exe | Select-Object -First 5
+          $base = Join-Path $env:LOCALAPPDATA 'VEXORA'
+          # NSIS copies the bundled resources to the install root; the MSI keeps
+          # them under resources/. Accept both layouts.
+          $engine = @('engine/python/python.exe', 'resources/engine/python/python.exe') |
+            ForEach-Object { Join-Path $base $_ } |
+            Where-Object { Test-Path $_ } |
+            Select-Object -First 1
+          if (-not $engine) {
+            Get-ChildItem $base -Recurse -Filter python.exe | Select-Object -First 5
+            throw "bundled engine python missing under $base"
           }
+          & $engine -c "import volatility3; print('volatility', volatility3.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw "volatility3 import failed with $LASTEXITCODE" }
 
       # Evidence must survive the uninstaller: it removes the application only.
       - name: Uninstall keeps case data
@@ -123,7 +138,9 @@ jobs:
           $uninstaller = Join-Path $env:LOCALAPPDATA "VEXORA\uninstall.exe"
           if (-not (Test-Path $uninstaller)) { throw "uninstaller missing: $uninstaller" }
           Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait
-          if (Test-Path "$env:LOCALAPPDATA\VEXORA\VEXORA.exe") { throw "uninstall left the binary behind" }
+          foreach ($name in @('VEXORA.exe', 'forensic-studio.exe')) {
+            if (Test-Path (Join-Path $env:LOCALAPPDATA 'VEXORA' $name)) { throw "uninstall left $name behind" }
+          }
           if (-not (Test-Path $marker)) { throw "uninstall removed case data" }
           Write-Host "uninstall removed the app and kept $marker"
 
