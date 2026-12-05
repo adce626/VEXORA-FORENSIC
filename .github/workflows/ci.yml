@@ -16,7 +16,7 @@ jobs:
   windows:
     name: Build and test (Windows)
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 75
 
     env:
       CARGO_TERM_COLOR: always
@@ -27,12 +27,12 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy, llvm-tools-preview
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -76,6 +76,43 @@ jobs:
       - name: cargo test --locked
         working-directory: src-tauri
         run: cargo test --locked
+
+      # Non-blocking at first: a new lint should be visible, not stop releases.
+      # Remove `continue-on-error` once the current warnings are cleared.
+      - name: cargo clippy (non-blocking)
+        working-directory: src-tauri
+        continue-on-error: true
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      # i18n and the IPC bridge; no Tauri runtime needed.
+      - name: Frontend tests (Vitest)
+        run: npm test
+
+      # The token is exposed to this step only, and only when the repository
+      # variable BROWSERLESS_ENABLED is "true".
+      - name: Browserless smoke (optional)
+        if: vars.BROWSERLESS_ENABLED == 'true'
+        continue-on-error: true
+        env:
+          BROWSERLESS_TOKEN: ${{ secrets.BROWSERLESS_TOKEN }}
+        run: npm run smoke:browserless
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
+
+      - name: Rust coverage (non-blocking)
+        continue-on-error: true
+        working-directory: src-tauri
+        run: cargo llvm-cov --lcov --output-path lcov.info
+
+      - name: Upload coverage
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-coverage
+          path: src-tauri/lcov.info
+          if-no-files-found: ignore
 
   # A run that scans a real memory image, not just the unit tests. It needs an
   # image this repository must not carry: set two repository variables

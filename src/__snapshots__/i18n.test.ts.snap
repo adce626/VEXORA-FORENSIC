@@ -1,0 +1,11 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`i18n > message catalogue snapshot 1`] = `
+{
+  "keys": 500,
+  "languages": [
+    "ar",
+    "en",
+  ],
+}
+`;

@@ -267,6 +267,35 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/backup.ps1
 
 <br/>
 
+## Installers and portable build
+
+Windows ships two installer formats (choose one) plus a no-installer folder:
+
+| Build | Scope | Silent install | Notes |
+|---|---|---|---|
+| NSIS (`*-setup.exe`) | per-user, no elevation | `setup.exe /S` | Arabic + English UI, installs to `%LOCALAPPDATA%\VEXORA` |
+| MSI (`*.msi`) | machine-wide, all users | `msiexec /i VEXORA_<version>_x64_en-US.msi /qn` | needs an elevated shell, installs to `%ProgramFiles%\VEXORA`; for forensic labs and managed fleets |
+| Portable (`.zip`) | none | n/a | one folder, runs from anywhere, including read-only media |
+
+```powershell
+npm run tauri build              # both NSIS and MSI under src-tauri\target\release\bundle\
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make-portable.ps1
+```
+
+`make-portable.ps1` runs `tauri build --no-bundle`, stages `VEXORA.exe` with the bundled
+`engine\` and `legal\` next to it, and zips the folder into `dist\`. Cases and the case
+database live in `%LOCALAPPDATA%\studio.forensic.app\`, never beside the executable, so
+the portable folder can sit on read-only media.
+
+**Uninstalling never touches evidence.** Both installers remove application files only.
+The case database (`forensic-studio.db`) and every case folder under
+`%LOCALAPPDATA%\studio.forensic.app\cases\` are left intact; deleting them is a separate,
+explicit action. The `installer-smoke` and `msi-smoke` CI jobs assert this by writing a
+marker into `cases\` and checking it still exists after the uninstaller runs.
+
+VEXORA does not register an autostart entry and does not associate `.mem`/`.raw` files:
+opening an image is always an explicit choice inside the app (privacy).
+
 ## Code signing & release
 
 The NSIS installer is signed with Authenticode when the `WINDOWS_CERTIFICATE` and
