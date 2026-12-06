@@ -10,7 +10,7 @@ Hashed intake. A verified engine. An audit trail chained by hash. Reports a thir
 <br/>
 
 [![CI](https://img.shields.io/github/actions/workflow/status/adce626/VEXORA-FORENSIC/ci.yml?style=flat-square&label=CI&labelColor=0b0f1a)](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-2.1.0-8b5cf6?style=flat-square&labelColor=0b0f1a)
+![Version](https://img.shields.io/badge/version-2.1.1-8b5cf6?style=flat-square&labelColor=0b0f1a)
 ![Tests](https://img.shields.io/badge/tests-119%20passing-3ef0c0?style=flat-square&labelColor=0b0f1a)
 ![Engine](https://img.shields.io/badge/Volatility-3.2.28.2-5d6890?style=flat-square&labelColor=0b0f1a)
 ![Network](https://img.shields.io/badge/network-offline%20by%20default-5d6890?style=flat-square&labelColor=0b0f1a)
