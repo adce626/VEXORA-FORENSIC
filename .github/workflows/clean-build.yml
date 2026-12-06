@@ -124,8 +124,8 @@ jobs:
             Get-ChildItem $base -Recurse -Filter python.exe | Select-Object -First 5
             throw "bundled engine python missing under $base"
           }
-          & $engine -c "import volatility3; print('volatility', volatility3.__version__)"
-          if ($LASTEXITCODE -ne 0) { throw "volatility3 import failed with $LASTEXITCODE" }
+          & $engine -c "import sys, volatility3; print('engine python', sys.version.split()[0]); print('volatility3 at', volatility3.__file__)"
+          if ($LASTEXITCODE -ne 0) { throw "the bundled engine could not import volatility3 (exit $LASTEXITCODE)" }
 
       # Evidence must survive the uninstaller: it removes the application only.
       - name: Uninstall keeps case data
