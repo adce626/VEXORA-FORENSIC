@@ -2,9 +2,16 @@ name: clean-build (Windows)
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to smoke-test (empty = latest release)"
+        required: false
+        default: ""
   push:
     branches: [main]
   pull_request:
+  release:
+    types: [published]
 
 jobs:
   build-and-test:
@@ -86,13 +93,35 @@ jobs:
     name: Install the released installer on a clean runner
     runs-on: windows-latest
     needs: build-and-test
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'release'
     timeout-minutes: 20
     steps:
+      - name: Resolve released installer URL
+        id: resolve
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "release") {
+            $tag = "${{ github.event.release.tag_name }}"
+          } elseif ("${{ github.event.inputs.tag }}" -ne "") {
+            $tag = "${{ github.event.inputs.tag }}"
+          } else {
+            $tag = ""
+          }
+          if ($tag -ne "") {
+            $api = "https://api.github.com/repos/${{ github.repository }}/releases/tags/$tag"
+          } else {
+            $api = "https://api.github.com/repos/${{ github.repository }}/releases/latest"
+          }
+          $rel = Invoke-RestMethod -Uri $api -Headers @{ "User-Agent" = "vexora-ci"; "Authorization" = "Bearer ${{ github.token }}" }
+          $asset = $rel.assets | Where-Object { $_.name -like "*-setup.exe" } | Select-Object -First 1
+          if (-not $asset) { throw "no *-setup.exe asset found in release $($rel.tag_name)" }
+          "url=$($asset.browser_download_url)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$($rel.tag_name)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "resolved: $($rel.tag_name) -> $($asset.name)"
+
       - name: Download released installer
         run: |
-          $url = "https://github.com/${{ github.repository }}/releases/latest/download/VEXORA_2.1.0_x64-setup.exe"
-          Invoke-WebRequest -Uri $url -OutFile installer.exe
+          Invoke-WebRequest -Uri "${{ steps.resolve.outputs.url }}" -OutFile installer.exe
           Get-FileHash installer.exe -Algorithm SHA256
 
       - name: Silent install (per-user, no elevation)
@@ -101,21 +130,14 @@ jobs:
           $proc = Start-Process -FilePath (Join-Path (Get-Location) 'installer.exe') -ArgumentList '/S' -Wait -PassThru
           if ($proc.ExitCode -ne 0) { throw "installer exited with $($proc.ExitCode)" }
           $base = Join-Path $env:LOCALAPPDATA 'VEXORA'
-          # The NSIS bundle keeps the cargo binary name; it does not rename the
-          # executable to the product name, so accept either file name.
-          $exe = @('VEXORA.exe', 'forensic-studio.exe') |
-            ForEach-Object { Join-Path $base $_ } |
-            Where-Object { Test-Path $_ } |
-            Select-Object -First 1
-          if (-not $exe) { throw "installed binary missing under $base" }
+          $exe = Join-Path $base 'VEXORA.exe'
+          if (-not (Test-Path $exe)) { throw "installed binary missing under $base" }
           Write-Host "installed: $exe"
 
       - name: Engine smoke test
         shell: pwsh
         run: |
           $base = Join-Path $env:LOCALAPPDATA 'VEXORA'
-          # NSIS copies the bundled resources to the install root; the MSI keeps
-          # them under resources/. Accept both layouts.
           $engine = @('engine/python/python.exe', 'resources/engine/python/python.exe') |
             ForEach-Object { Join-Path $base $_ } |
             Where-Object { Test-Path $_ } |
@@ -138,9 +160,7 @@ jobs:
           $uninstaller = Join-Path $env:LOCALAPPDATA "VEXORA\uninstall.exe"
           if (-not (Test-Path $uninstaller)) { throw "uninstaller missing: $uninstaller" }
           Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait
-          foreach ($name in @('VEXORA.exe', 'forensic-studio.exe')) {
-            if (Test-Path (Join-Path $env:LOCALAPPDATA 'VEXORA' $name)) { throw "uninstall left $name behind" }
-          }
+          if (Test-Path (Join-Path $env:LOCALAPPDATA 'VEXORA' 'VEXORA.exe')) { throw "uninstall left VEXORA.exe behind" }
           if (-not (Test-Path $marker)) { throw "uninstall removed case data" }
           Write-Host "uninstall removed the app and kept $marker"
 
@@ -169,13 +189,9 @@ jobs:
 
           Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /qn /norestart" -Wait
 
-          # The WiX bundle keeps the cargo binary name; NSIS renames it to VEXORA.exe.
           $dir = Join-Path $env:ProgramFiles "VEXORA"
-          $exe = @("VEXORA.exe", "forensic-studio.exe") |
-            ForEach-Object { Join-Path $dir $_ } |
-            Where-Object { Test-Path $_ } |
-            Select-Object -First 1
-          if (-not $exe) { throw "MSI did not install the application under $dir" }
+          $exe = Join-Path $dir 'VEXORA.exe'
+          if (-not (Test-Path $exe)) { throw "MSI did not install the application under $dir" }
           Write-Host "installed: $exe"
 
           Start-Process msiexec.exe -ArgumentList "/x `"$($msi.FullName)`" /qn /norestart" -Wait

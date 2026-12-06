@@ -32,7 +32,7 @@ if (-not $SkipBuild) {
 }
 
 $release = "src-tauri/target/release"
-$exe = Join-Path $release "forensic-studio.exe"
+$exe = Join-Path $release "VEXORA.exe"
 if (-not (Test-Path $exe)) {
     throw "release binary not found: $exe (build without -SkipBuild first)."
 }
