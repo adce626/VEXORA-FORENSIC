@@ -54,6 +54,22 @@ if (Test-Path "LICENSE") { Copy-Item -Path "LICENSE" -Destination $stage -Force 
 
 if (-not (Test-Path (Join-Path $stage "VEXORA.exe"))) {
     throw "VEXORA.exe was not staged."
+n# Optional Authenticode signing of the portable exe (mirrors sign-release.ps1).
+$signtool = Get-Command signtool.exe -ErrorAction SilentlyContinue
+if (-not $signtool) {
+    $sdk = Get-ChildItem "C:Program Files (x86)Windows Kits10bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+    if ($sdk) { $signtool = $sdk.FullName }
+}
+if ($env:WINDOWS_CERTIFICATE -and $signtool) {
+    $certPath = Join-Path $env:TEMP "vexora-portable.pfx"
+    [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+    $ts = if ($env:TIMESTAMP_URL) { $env:TIMESTAMP_URL } else { "http://timestamp.digicert.com" }
+    & $signtool sign /f $certPath /p $env:WINDOWS_CERTIFICATE_PASSWORD /tr $ts /td sha256 /fd sha256 (Join-Path $stage "VEXORA.exe")
+    Remove-Item $certPath -Force -ErrorAction SilentlyContinue
+    Write-Host "Signed portable VEXORA.exe"
+} elseif ($env:WINDOWS_CERTIFICATE) {
+    Write-Warning "signtool.exe not found; portable left unsigned."
+}
 }
 if (-not (Test-Path (Join-Path $stage "engine/python/python.exe"))) {
     throw "the bundled engine was not staged (engine/python/python.exe missing)."
