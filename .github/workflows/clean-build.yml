@@ -67,9 +67,6 @@ jobs:
       # (machine-wide). The Tauri CLI fetches WiX for the MSI on demand.
       - name: tauri build (NSIS + MSI installers)
         run: npm run tauri build
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       - name: Sign installers (if certificate secret is present)
         shell: pwsh
@@ -77,6 +74,29 @@ jobs:
         env:
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+
+      # The updater signature must cover the final bytes. Authenticode changes
+      # the installer, so sign the updater artifact only after that step.
+      - name: Sign the final installer for the updater
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
+            Write-Warning "TAURI_SIGNING_PRIVATE_KEY is not set; updater signature skipped"
+            exit 0
+          }
+          $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $installer) { throw "no NSIS installer to sign" }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
+            npx tauri signer sign -k "$env:TAURI_SIGNING_PRIVATE_KEY" -p "$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD" --app-version $version $installer.FullName
+          } else {
+            npx tauri signer sign -k "$env:TAURI_SIGNING_PRIVATE_KEY" --app-version $version $installer.FullName
+          }
+          if ($LASTEXITCODE -ne 0) { throw "updater signing failed" }
+          Get-ChildItem "$($installer.FullName).sig" | Select-Object FullName, Length
 
       - name: Generate updater manifest (latest.json)
         shell: pwsh

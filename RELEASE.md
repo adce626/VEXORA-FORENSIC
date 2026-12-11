@@ -9,8 +9,12 @@
 The `.tauri/` folder (private key) is gitignored. Back it up securely; losing it breaks updates.
 
 ## Build (CI)
-`clean-build.yml` runs on push/PR/release. It builds NSIS+MSI, signs installers (if cert present),
-signs the updater bundle (if `TAURI_SIGNING_PRIVATE_KEY` present) and generates `latest.json`.
+`clean-build.yml` runs on push/PR/release. It builds NSIS+MSI, Authenticode-signs the installers
+(if the certificate secrets are present), then signs the **final** installer for the updater (if
+`TAURI_SIGNING_PRIVATE_KEY` is present) and generates `latest.json`.
+
+The order matters: Authenticode changes the installer bytes, so the updater signature must be made
+after it, never during `tauri build`.
 
 ## Publishing a release
 1. Bump version: `npm run bump` (updates package.json, Cargo.toml, tauri.conf.json).
