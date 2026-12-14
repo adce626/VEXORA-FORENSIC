@@ -13,8 +13,8 @@
 التحقق منها دون تطبيقك.
 
 [![CI](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml/badge.svg)](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml)
-![version](https://img.shields.io/badge/version-2.1.0-6f2a8f)
-![tests](https://img.shields.io/badge/tests-119%20passing-3EF0C0)
+![version](https://img.shields.io/badge/version-2.1.1-6f2a8f)
+![tests](https://img.shields.io/badge/tests-174%20passing-3EF0C0)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0a7ea4)
 ![engine](https://img.shields.io/badge/engine-Volatility%203.2.28.2-111111)
 ![offline](https://img.shields.io/badge/network-offline%20by%20default-1a2443)
@@ -53,8 +53,8 @@ VEXORA يحفظ الأربعة أشياء التي يُسأل عنها المح�
 |---|---|
 | 🧾 **الأثر** | كل أمر يُسجَّل في `audit.log` بوسائطه الحقيقية ورمزه الزمني ونتيجته — **بما في ذلك أوامر الرفض**. |
 | 🔒 **التكامل** | بصمة SHA-256 للصورة عند الاستلام، وبوابة ترفض تشغيل المحرك إذا تغيّر بايت واحد من ملفاته (1,408 ملفاً). |
-| 🧪 **التحليل** | 19 إضافة من Volatility 3، فحص YARA للذاكرة كاملة، أسئلة تحقيق تجيبها القضية، ومختبر حقن، وربط سجلات EVTX بعمليات الصورة. |
-| 📦 **التسليم** | تقارير تنفيذي/تقني/سلسلة حفظ بصيغ DOCX وPDF وJSON، ثم **ختم** يجمّد القضية، و**حزمة** يفحصها الطرف الآخر بأداة مستقلة. |
+| 🧪 **التحليل** | 34 إضافة من Volatility 3، فحص YARA للذاكرة كاملة، أسئلة تحقيق تجيبها القضية، ومختبر حقن، وربط سجلات EVTX بعمليات الصورة. |
+| 📦 **التسليم** | تقارير تنفيذي/تقني/سلسلة حفظ بصيغ DOCX وPDF وJSON وSTIX 2.1 وMISP، ثم **ختم** يجمّد القضية، و**حزمة** يفحصها الطرف الآخر بأداة مستقلة. |
 
 ---
 
@@ -71,7 +71,7 @@ VEXORA يحفظ الأربعة أشياء التي يُسأل عنها المح�
 
 **🔍 التحليل**
 
-- 19 إضافة مسموحة من Volatility 3 (عمليات، شبكة، خدمات، سجل، وحدات، …)
+- 34 إضافة مسموحة من Volatility 3 (عمليات، شبكة، خدمات، سجل، وحدات، …)
 - تشغيل متوازي أو تسلسلي، مهلة لكل إضافة، إيقاف قسري لشجرة العمليات
 - YARA على كامل فضاء العنوان (`VadYaraScan`) أو مقاطع خام (`Yarascan`)، محدودة و**مُعلَّمة** بدل التقطيع الصامت
 - تفريغ عمليات مع تجزئة تلقائية
@@ -90,7 +90,7 @@ VEXORA يحفظ الأربعة أشياء التي يُسأل عنها المح�
 **📄 التقرير والتسليم**
 
 - ثلاثة قوالب: تنفيذي، تقني، سلسلة حيازة
-- DOCX وPDF تُولَّد محلياً (Edge headless لجودة الطباعة)، بالإضافة إلى JSON قابل للقراءة آلياً
+- DOCX وPDF تُولَّد محلياً (Edge headless لجودة الطباعة)، بالإضافة إلى JSON قابل للقراءة آلياً، وصيغتي تبادل المؤشرات STIX 2.1 وMISP
 - سجل تدقيق مُسلسل بـ SHA-256، ختم يجمّد قضية مُصدَّرة، حزمة تحمل السلسلة والختم والتقارير
 - كل تقرير يبدأ بصفحة غلاف تذكر رأس السلسلة، ويُغلق بصفحة «كيف تعيد الحساب» لطرف ثالث: صيغتي التجزئة الدقيقتين، أمر المُتحقق، رموز خروجه، وما **لا** يثبته الختم
 - مُتحقق مستقل (`vexora-verify`) يعيد حساب كل شيء — بدون قاعدة بيانات ولا محرك ولا شبكة
@@ -122,7 +122,7 @@ flowchart LR
     F --> G[findings +<br/>MITRE]
     F --> H[audit.log<br/>chained]
     F --> I[EVTX link]
-    G --> J[report<br/>docx · pdf · json]
+    G --> J[report<br/>docx · pdf · json · stix · misp]
     H --> J
     I --> J
     J --> K[seal]
@@ -166,11 +166,11 @@ engine=\\?\D:\…\target\debug\engine sha256=ae5e5a63…1344e
 
 | المسار | نتيجة حقيقية |
 |---|---|
-| البناء والاختبارات | **119** اختبار (114 مكتبة · 3 محرك · 2 حزمة)، صفر تحذيرات |
+| البناء والاختبارات | **174** اختبار (129 مكتبة · 3 محرك · 2 حزمة · 3 قياس · 31 واجهة · 6 مدقق)، صفر تحذيرات |
 | الفحص الأساسي | info / netscan / pstree / cmdline كلها ناجحة على الصورة |
-| YARA (kernel) | 1,311 تطابق في ~12–104 ث |
-| YARA (VAD per process) | 15,694 تطابقاً في 6 د 12 ث |
-| استخراج ملفات | 376,832 بايت، SHA-256 محسوب، 40 ث |
+| YARA (kernel) | 1,311 تطابق في 33 ث |
+| YARA (VAD per process) | 15,694 تطابقاً في 4 د 5 ث |
+| استخراج ملفات | 376,832 بايت، SHA-256 محسوب، 52 ث |
 | الرموز دون اتصال | 58 ث تنزيل، ثم فحص كامل دون اتصال |
 | تكامل المحرك | مُتحقق (1,408 ملفاً) بعد كل تشغيل |
 | ربط EVTX | 200 حدث من سجل `Application` حقيقي (21 MB)، لا حقل مفقود |
@@ -191,7 +191,7 @@ engine=\\?\D:\…\target\debug\engine sha256=ae5e5a63…1344e
 
 ## البدء السريع
 
-**تريد فقط تشغيله؟** حمّل `VEXORA_2.1.0_x64-setup.exe` من
+**تريد فقط تشغيله؟** حمّل `VEXORA_2.1.1_x64-setup.exe` من
 [latest release](https://github.com/adce626/VEXORA-FORENSIC/releases/latest) — تثبيت NSIS per-user،
 المحرك مضمّن، و`SHA256SUMS.txt` beside it. للبناء من المصدر:
 
@@ -201,7 +201,7 @@ cd VEXORA-FORENSIC
 
 npm install
 
-# المحرك ليس في Git: wheels مثبتة، hashes مُتحقق منها، ~250 MB.
+# المحرك ليس في Git: wheels مثبتة، hashes مُتحقق منها، ~96 MB.
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-engine.ps1
 ```
 
@@ -211,7 +211,7 @@ npm run tauri dev      # full desktop app with hot reload
 npm run tauri build    # release bundle in src-tauri/target/release/bundle
 ```
 
-**المتطلبات:** Windows 10/11 x64 · Node.js 20+ · Rust stable (MSVC) للبناء · ~250 MB للمحرك
+**المتطلبات:** Windows 10/11 x64 · Node.js 22+ · Rust stable (MSVC) للبناء · ~96 MB للمحرك
 بالإضافة إلى صورتك · Microsoft Edge لتصدير PDF (جزء من Windows).
 
 جهّز الرموز مرة واحدة (Analysis → *Prepare symbols*)، ثم افحص مع سلك مفصول. **Don't connect
@@ -223,8 +223,8 @@ is the default, not an option.**
 
 ```bash
 npm run build                                    # tsc --noEmit + vite build
-cd src-tauri && cargo test --locked              # 114 library + 3 engine + 2 package tests
-cargo test --manifest-path ../verify/Cargo.toml  # the independent verifier, 5 tests
+cd src-tauri && cargo test --locked              # 129 library + 3 engine + 2 package + 3 benchmark
+cargo test --manifest-path ../verify/Cargo.toml  # the independent verifier, 6 tests
 npm run verify:build                             # builds verify/target/release/vexora-verify.exe
 ```
 
@@ -250,7 +250,7 @@ verify/target/release/vexora-verify.exe <package.zip> --json
 
 ```text
 ✔ الحزمة: 7 ملفاً
-✔ البيان: VEXORA 2.1.0 — FORENSIC INTELLIGENCE STUDIO
+✔ البيان: VEXORA 2.1.1 — FORENSIC INTELLIGENCE STUDIO
 ✔ بصمات الملفات: 6 ملفاً مدرجاً
 ✔ لا أجزاء غير مدرجة: كل ملف داخل الحزمة مذكور ببصمته.
 ✔ سلسلة التدقيق: 3 رابطاً
@@ -339,6 +339,6 @@ publication.
 
 <div align="center">
 
-**VEXORA — FORENSIC INTELLIGENCE STUDIO** · v2.1.0 · Windows 10/11 x64
+**VEXORA — FORENSIC INTELLIGENCE STUDIO** · v2.1.1 · Windows 10/11 x64
 
 </div>

@@ -114,7 +114,7 @@ export function ArchivePage({ cases, onOpen }: { cases: CaseSummary[]; onOpen: (
           { key: "metric-sus", n: count("sus"), bg: "#211A0D", border: "#705421", color: "var(--amber-2)" },
           { key: "metric-clean", n: count("clean"), bg: "#0E2323", border: "#225E52", color: "var(--accent-text)" },
         ].map((s) => (
-          <div key={s.key} style={{ padding: 16, borderRadius: 18, background: s.bg, border: `1px solid ${s.border}` }}>
+          <div key={s.key} style={{ padding: 16, borderRadius: "var(--r-xl)", background: s.bg, border: `1px solid ${s.border}` }}>
             <div style={{ color: "var(--ink-3)", fontSize: 13 }}>{t(lang, s.key)}</div>
             <div className="stat-value" style={{ color: s.color }}>
               {s.n}
@@ -134,7 +134,7 @@ export function ArchivePage({ cases, onOpen }: { cases: CaseSummary[]; onOpen: (
             flex: "1 1 260px",
             minHeight: 48,
             padding: "0 16px",
-            borderRadius: 14,
+            borderRadius: "var(--r-xl)",
             border: "1px solid var(--line-3)",
             background: "var(--card)",
             color: "var(--ink)",
@@ -165,7 +165,17 @@ export function ArchivePage({ cases, onOpen }: { cases: CaseSummary[]; onOpen: (
       </div>
 
       {shown.length === 0 ? (
-        <EmptyState title={cases.length ? (t(lang, "no-cases-match-the-search")) : t(lang, "no-cases-yet")} icon={<FolderIcon />}>
+        <EmptyState
+          title={cases.length ? (t(lang, "no-cases-match-the-search")) : t(lang, "no-cases-yet")}
+          icon={<FolderIcon />}
+          action={
+            cases.length ? null : (
+              <button type="button" className="btn primary" onClick={() => go("main")}>
+                {t(lang, "new-case")}
+              </button>
+            )
+          }
+        >
           {cases.length
             ? t(lang, "try-another-filter-or-clear-the-search")
             : t(lang, "start-from-new-case-choose-a-memory-image-then-r")}

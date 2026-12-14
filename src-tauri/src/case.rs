@@ -18,6 +18,10 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 pub struct AppState {
+    // One connection behind a mutex: simple and safe, but it serialises every
+    // database operation. WAL mode (see db::open) lets readers proceed while a
+    // write is in flight only when a separate connection is used; a connection
+    // pool is the real fix for large images and is deliberately deferred.
     pub conn: Mutex<rusqlite::Connection>,
 
     pub scan: vol::ScanControl,

@@ -168,7 +168,7 @@ export function PluginsPage() {
               className="card"
               style={{
                 padding: 16,
-                borderRadius: 18,
+                borderRadius: "var(--r-xl)",
                 borderColor: on ? "#2F4A63" : "var(--line-2)",
                 display: "flex",
                 flexDirection: "column",
@@ -196,16 +196,16 @@ export function PluginsPage() {
                   ) : null}
                   {missing ? (
                     <span
-                      title="not listed by the configured engine"
+                      title={t(lang, "missing-not-listed")}
                       style={{ fontSize: 12, padding: "3px 10px", borderRadius: 99, background: "#2A1218", color: "#FF9DA8" }}
                     >
-                      missing
+                      {t(lang, "missing")}
                     </span>
                   ) : null}
                 </span>
                 <span style={{ width: 9, height: 9, borderRadius: "50%", background: meta.tint, animation: "blink 2.4s infinite" }} />
               </div>
-              <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 13, fontWeight: 600, textAlign: "right", overflowWrap: "anywhere" }}>
+              <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 13, fontWeight: 600, textAlign: lang === "ar" ? "right" : "left", overflowWrap: "anywhere" }}>
                 {p.id}
               </div>
               <div style={{ fontSize: 14, color: "#BDC8E5", flexGrow: 1 }}>{t(lang, p.key)}</div>

@@ -483,11 +483,24 @@ CREATE TABLE IF NOT EXISTS enrichment_cache (
   fetched_utc TEXT NOT NULL,
   PRIMARY KEY (provider, hash)
 );
+CREATE TABLE IF NOT EXISTS flag_hits (
+  case_id     TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  seq         INTEGER NOT NULL,
+  source      TEXT NOT NULL,
+  path        TEXT NOT NULL,
+  offset      INTEGER NOT NULL,
+  encoding    TEXT NOT NULL,
+  value       TEXT NOT NULL,
+  context     TEXT NOT NULL,
+  scanned_utc TEXT NOT NULL,
+  PRIMARY KEY (case_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_flag_hits_case ON flag_hits(case_id);
 "#;
 
 /// Schema version stored in `PRAGMA user_version`. Add a step to [`migrate`]
 /// and raise this together, never on its own.
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 
 /// The chain starts from a fixed, all-zero link so the first row is verifiable
 /// without a special case in the walker.
@@ -708,6 +721,26 @@ fn migrate(conn: &mut Connection) -> Result<(), String> {
                 )
                 .map_err(|e| format!("تعذر إنشاء جدول خطة الفحص: {e}"))?;
             }
+            11 => {
+                // Flag/keyword results are stored with the case, so reopening it
+                // shows the last scan without reading the image again.
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS flag_hits (
+                       case_id     TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+                       seq         INTEGER NOT NULL,
+                       source      TEXT NOT NULL,
+                       path        TEXT NOT NULL,
+                       offset      INTEGER NOT NULL,
+                       encoding    TEXT NOT NULL,
+                       value       TEXT NOT NULL,
+                       context     TEXT NOT NULL,
+                       scanned_utc TEXT NOT NULL,
+                       PRIMARY KEY (case_id, seq)
+                     );
+                     CREATE INDEX IF NOT EXISTS idx_flag_hits_case ON flag_hits(case_id);",
+                )
+                .map_err(|e| format!("تعذر إنشاء جدول نتائج الأعلام: {e}"))?;
+            }
             other => return Err(format!("ترحيل غير معروف: {other}")),
         }
         tx.pragma_update(None, "user_version", step)
@@ -848,6 +881,81 @@ pub fn get_case(conn: &Connection, id: &str) -> Result<Option<CaseRecord>, Strin
     )
     .optional()
     .map_err(|e| format!("تعذر قراءة القضية: {e}"))
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct FlagHitRow {
+    pub source: String,
+    pub path: String,
+    pub offset: i64,
+    pub encoding: String,
+    pub value: String,
+    pub context: String,
+    pub scanned_utc: String,
+}
+
+/// Replaces the case's stored flag results with the latest scan, so the case
+/// always shows one reproducible set instead of duplicates from every run.
+pub fn replace_flag_hits(
+    conn: &mut Connection,
+    case_id: &str,
+    hits: &[FlagHitRow],
+) -> Result<(), String> {
+    let tx = conn
+        .transaction()
+        .map_err(|e| format!("تعذر بدء حفظ نتائج الأعلام: {e}"))?;
+    tx.execute("DELETE FROM flag_hits WHERE case_id = ?1", params![case_id])
+        .map_err(|e| format!("تعذر مسح نتائج الأعلام السابقة: {e}"))?;
+    {
+        let mut stmt = tx
+            .prepare(
+                "INSERT INTO flag_hits
+                   (case_id, seq, source, path, offset, encoding, value, context, scanned_utc)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            )
+            .map_err(|e| format!("تعذر تحضير حفظ نتائج الأعلام: {e}"))?;
+        for (seq, hit) in hits.iter().enumerate() {
+            stmt.execute(params![
+                case_id,
+                seq as i64,
+                hit.source,
+                hit.path,
+                hit.offset,
+                hit.encoding,
+                hit.value,
+                hit.context,
+                hit.scanned_utc
+            ])
+            .map_err(|e| format!("تعذر حفظ نتيجة علم: {e}"))?;
+        }
+    }
+    tx.commit()
+        .map_err(|e| format!("تعذر إنهاء حفظ نتائج الأعلام: {e}"))
+}
+
+pub fn flag_hits(conn: &Connection, case_id: &str) -> Result<Vec<FlagHitRow>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT source, path, offset, encoding, value, context, scanned_utc
+             FROM flag_hits WHERE case_id = ?1 ORDER BY seq",
+        )
+        .map_err(|e| format!("تعذر قراءة نتائج الأعلام: {e}"))?;
+    let rows = stmt
+        .query_map(params![case_id], |row| {
+            Ok(FlagHitRow {
+                source: row.get(0)?,
+                path: row.get(1)?,
+                offset: row.get(2)?,
+                encoding: row.get(3)?,
+                value: row.get(4)?,
+                context: row.get(5)?,
+                scanned_utc: row.get(6)?,
+            })
+        })
+        .map_err(|e| format!("تعذر قراءة نتائج الأعلام: {e}"))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("تعذر قراءة نتائج الأعلام: {e}"))
 }
 
 pub fn list_cases(conn: &Connection) -> Result<Vec<CaseListItem>, String> {
@@ -2563,6 +2671,30 @@ mod tests {
             image_format: None,
             sealed_utc: None,
         }
+    }
+
+    #[test]
+    fn flag_hits_are_replaced_per_case() {
+        let (mut conn, _dir) = tmp_db("flag-hits");
+        insert_case(&conn, &sample("FS-F")).unwrap();
+        let hit = FlagHitRow {
+            source: "image".into(),
+            path: "C:\\dump.mem".into(),
+            offset: 12,
+            encoding: "ascii".into(),
+            value: "flag{a}".into(),
+            context: "flag{a}".into(),
+            scanned_utc: "2026-01-01T00:00:00Z".into(),
+        };
+        replace_flag_hits(&mut conn, "FS-F", std::slice::from_ref(&hit)).unwrap();
+        assert_eq!(flag_hits(&conn, "FS-F").unwrap().len(), 1);
+
+        let mut other = hit.clone();
+        other.value = "flag{b}".into();
+        replace_flag_hits(&mut conn, "FS-F", &[hit, other]).unwrap();
+        let rows = flag_hits(&conn, "FS-F").unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].value, "flag{b}");
     }
 
     #[test]

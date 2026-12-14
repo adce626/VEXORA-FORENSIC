@@ -43,17 +43,41 @@ fn load(app: &AppHandle) -> BTreeMap<String, String> {
     let Ok(p) = path(app) else {
         return BTreeMap::new();
     };
-    let Ok(text) = fs::read_to_string(&p) else {
+    let Ok(bytes) = fs::read(&p) else {
         return BTreeMap::new();
     };
-    serde_json::from_str(&text).unwrap_or_default()
+    if bytes.is_empty() {
+        return BTreeMap::new();
+    }
+    // Legacy plaintext JSON: migrate to the encrypted form on Windows.
+    if bytes.first() == Some(&b'{') {
+        if let Ok(map) = serde_json::from_slice::<BTreeMap<String, String>>(&bytes) {
+            let _ = save(app, &map);
+            return map;
+        }
+        return BTreeMap::new();
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(dec) = crate::dpapi::unprotect(&bytes) {
+            if let Ok(map) = serde_json::from_slice::<BTreeMap<String, String>>(&dec) {
+                return map;
+            }
+        }
+    }
+    BTreeMap::new()
 }
 
 fn save(app: &AppHandle, values: &BTreeMap<String, String>) -> Result<(), String> {
     let p = path(app)?;
     let text = serde_json::to_string_pretty(values).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let out =
+        crate::dpapi::protect(text.as_bytes()).map_err(|e| format!("تعذر تشفير الأسرار: {e}"))?;
+    #[cfg(not(windows))]
+    let out = text.into_bytes();
     let tmp = p.with_extension("json.tmp");
-    fs::write(&tmp, text.as_bytes()).map_err(|e| format!("تعذر حفظ الأسرار: {e}"))?;
+    fs::write(&tmp, &out).map_err(|e| format!("تعذر حفظ الأسرار: {e}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

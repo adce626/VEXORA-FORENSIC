@@ -181,7 +181,7 @@ export function SettingsPage() {
     timer.current = window.setTimeout(() => setSaved(false), 2200);
   };
 
-  const card = { padding: 20, borderRadius: 20, background: "var(--card)", border: "1px solid #263256", display: "flex", flexDirection: "column", gap: 10 } as const;
+  const card = { padding: 20, borderRadius: "var(--r-xl)", background: "var(--card)", border: "1px solid #263256", display: "flex", flexDirection: "column", gap: 10 } as const;
 
   return (
     <div className="fs-page">
@@ -221,11 +221,15 @@ export function SettingsPage() {
           />
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <button type="button" className="btn soft" disabled={opsBusy} onClick={() => void checkCache()}>
-              Check symbols cache
+              {t(lang, "check-symbols-cache")}
             </button>
             {cache ? (
-              <span dir="ltr" style={{ fontSize: 11, color: "var(--ink-4)" }}>
-                {cache.files} ISF · {(cache.bytes / 1048576).toFixed(1)} MB · {cache.kernels.length} kernel(s)
+              <span style={{ fontSize: 11, color: "var(--ink-4)" }}>
+                {t(lang, "symbols-cache-summary", {
+                  files: cache.files,
+                  mb: (cache.bytes / 1048576).toFixed(1),
+                  kernels: cache.kernels.length,
+                })}
               </span>
             ) : null}
           </div>
@@ -235,7 +239,7 @@ export function SettingsPage() {
               {t(lang, "check-engine")}
             </button>
             <button type="button" className="btn soft" disabled={opsBusy} onClick={() => void checkPlugins()}>
-              Discover plugins
+              {t(lang, "discover-plugins")}
             </button>
             {engine ? (
               <span dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 13, color: "var(--accent-text)" }}>
@@ -249,9 +253,11 @@ export function SettingsPage() {
             </div>
           ) : null}
           {discovery ? (
-            <div dir="ltr" style={{ fontSize: 11, color: "var(--ink-4)" }}>
-              plugins: {discovery.installed.length}/{discovery.installed.length + discovery.missing.length} allow-listed available ·{" "}
-              {discovery.unlisted.length} unlisted (not runnable)
+            <div style={{ fontSize: 11, color: "var(--ink-4)" }}>
+              {t(lang, "plugins")}: {discovery.installed.length}/
+              {discovery.installed.length + discovery.missing.length}{" "}
+              {t(lang, "allow-listed-available")} · {discovery.unlisted.length}{" "}
+              {t(lang, "unlisted-not-runnable")}
             </div>
           ) : null}
           {engine ? (
@@ -305,22 +311,16 @@ export function SettingsPage() {
               {t(lang, "volatility-license")}
             </a>
           </div>
-          <label htmlFor="par">
-            {t(lang, "parallelism")}
-            <span dir="ltr" style={{ fontFamily: "var(--mono)" }}>
-              (--parallelism)
-            </span>
-          </label>
+          <label htmlFor="par">{t(lang, "parallelism")}</label>
           <select
             id="par"
-            dir="ltr"
             className="field"
             value={settings.parallelism}
             onChange={(e) => update({ parallelism: e.currentTarget.value as typeof settings.parallelism })}
           >
-            <option value="off">off</option>
-            <option value="threads">threads</option>
-            <option value="processes">processes</option>
+            <option value="off">{t(lang, "parallelism-off")}</option>
+            <option value="threads">{t(lang, "parallelism-threads")}</option>
+            <option value="processes">{t(lang, "parallelism-processes")}</option>
           </select>
           <label htmlFor="timeout">{t(lang, "scan-timeout")}</label>
           <input
@@ -370,7 +370,7 @@ export function SettingsPage() {
                 alignItems: "center",
                 gap: 14,
                 padding: "12px 14px",
-                borderRadius: 14,
+                borderRadius: "var(--r-xl)",
                 background: "#0C1222",
               }}
             >
@@ -400,7 +400,7 @@ export function SettingsPage() {
                   style={{
                     width: 48,
                     height: 48,
-                    borderRadius: 14,
+                    borderRadius: "var(--r-xl)",
                     border: `3px solid ${on ? "#FFFFFF" : "var(--card)"}`,
                     background: c.hex,
                   }}
@@ -411,7 +411,7 @@ export function SettingsPage() {
           <div
             style={{
               padding: 14,
-              borderRadius: 14,
+              borderRadius: "var(--r-xl)",
               background: "#0C1222",
               border: `1px solid ${settings.accent ? "var(--accent)" : "var(--line-2)"}`,
             }}

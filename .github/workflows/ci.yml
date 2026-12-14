@@ -61,6 +61,12 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Frontend lint (ESLint)
+        run: npm run lint
+
+      - name: Frontend dependency audit (npm)
+        run: npm audit --audit-level=moderate
+
       # Tauri embeds dist/ at compile time, so this must run before cargo.
       - name: Frontend typecheck and build
         run: npm run build
@@ -82,9 +88,29 @@ jobs:
         working-directory: src-tauri
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      - name: Rust dependency audit (cargo)
+        uses: rustsec/audit-check@v2.0.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
       # i18n and the IPC bridge; no Tauri runtime needed.
       - name: Frontend tests (Vitest)
         run: npm test
+
+      - name: Generate SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: sbom.cdx.json
+
+      - name: Upload SBOM
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.cdx.json
+          if-no-files-found: ignore
 
       # The token is exposed to this step only, and only when the repository
       # variable BROWSERLESS_ENABLED is "true".

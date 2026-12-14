@@ -11,7 +11,7 @@ Hashed intake. A verified engine. An audit trail chained by hash. Reports a thir
 
 [![CI](https://img.shields.io/github/actions/workflow/status/adce626/VEXORA-FORENSIC/ci.yml?style=flat-square&label=CI&labelColor=0b0f1a)](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml)
 ![Version](https://img.shields.io/badge/version-2.1.1-8b5cf6?style=flat-square&labelColor=0b0f1a)
-![Tests](https://img.shields.io/badge/tests-119%20passing-3ef0c0?style=flat-square&labelColor=0b0f1a)
+![Tests](https://img.shields.io/badge/tests-174%20passing-3ef0c0?style=flat-square&labelColor=0b0f1a)
 ![Engine](https://img.shields.io/badge/Volatility-3.2.28.2-5d6890?style=flat-square&labelColor=0b0f1a)
 ![Network](https://img.shields.io/badge/network-offline%20by%20default-5d6890?style=flat-square&labelColor=0b0f1a)
 ![Licence](https://img.shields.io/badge/licence-VSL%201.0-5d6890?style=flat-square&labelColor=0b0f1a)
@@ -37,25 +37,25 @@ Captured from the running desktop app on a real case (`Win11Dump`, Windows 11). 
 
 ### 1. Intake
 
-<img src="screenshots/main.png" alt="Intake and scan profile" width="100%" />
+<img src="docs/screenshots/main-ar.png" alt="Intake and scan profile" width="100%" />
 
 SHA-256 is streamed and recorded before any analysis. The source file stays read-only. Choose one of four scan profiles: Quick, Malware, Network, Comprehensive. The engine card shows Volatility detection, offline mode and unloaded plugins.
 
 ### 2. Analysis
 
-<img src="screenshots/analysis.png" alt="Analysis dashboard" width="100%" />
+<img src="docs/screenshots/analysis-ar.png" alt="Analysis dashboard" width="100%" />
 
 Risk score with gauge, process, network and memory cards, the process tree with PID, PPID and state, and the MITRE ATT&CK map. A side panel shows the selected process's command line and evidence. Values keep their original form.
 
 ### 3. Plugins
 
-<img src="screenshots/plugins.png" alt="Plugin library" width="100%" />
+<img src="docs/screenshots/plugins-ar.png" alt="Plugin library" width="100%" />
 
-19 allow-listed Volatility 3 plugins grouped by category, locked or unlocked per scan profile. Plugin names are never typed by the user. Only exact allow-listed names reach the engine.
+The allow-listed Volatility 3 plugin library, grouped by category, locked or unlocked per scan profile. The 31/32 badge counts the library plugins that need kernel symbols. Plugin names are never typed by the user. Only exact allow-listed names reach the engine.
 
 ### 4. Reports
 
-<img src="screenshots/reports.png" alt="Reports" width="100%" />
+<img src="docs/screenshots/reports-ar.png" alt="Reports" width="100%" />
 
 Live preview before export, three templates (executive, technical, chain of custody), selectable sections, and export to DOCX, PDF or JSON. Every report opens with the chain head and closes with a "how to recompute" page for a third party.
 
@@ -76,9 +76,9 @@ Memory forensics is often a folder of shell history, screenshots and a hand-buil
 | | |
 |:--|:--|
 | **Acquire** | SHA-256 with progress, re-verified before export. One workspace folder per case. Symbols downloaded once, then fully offline. |
-| **Analyse** | 19 allow-listed plugins. Parallel or serial runs, per-plugin timeout, hard kill of the process tree. YARA over the whole address space or raw segments, capped and **flagged**, never silently truncated. |
+| **Analyse** | 34 allow-listed plugins. Parallel or serial runs, per-plugin timeout, hard kill of the process tree. YARA over the whole address space or raw segments, capped and **flagged**, never silently truncated. |
 | **Correlate** | Seven investigation questions answered from stored results. Injection lab (RWX, hidden and unlinked modules) in one scored list. `.evtx` linked to PIDs, with PID reuse marked *before-process*. MITRE ATT&CK mapping. IOC and full-text search, Arabic included. |
-| **Report** | Three templates, DOCX, PDF and JSON, generated locally. |
+| **Report** | Three templates, DOCX, PDF, JSON, STIX 2.1 and MISP, generated locally. |
 | **Hand over** | Audit trail chained by SHA-256, a seal that freezes the case, and a package with chain, seal and reports. `vexora-verify` recomputes everything with no database, engine or network. |
 
 <br/>
@@ -121,11 +121,11 @@ One function builds the argument vector, and both the runner and the audit log c
 
 | Path | Result |
 |:--|:--|
-| Build and tests | **119** tests (114 library, 3 engine, 2 package), zero warnings |
+| Build and tests | **174** tests (129 library, 3 engine, 2 package, 3 benchmark, 31 frontend, 6 verifier), zero warnings |
 | Basic scan | info, netscan, pstree, cmdline all succeeded |
-| YARA, kernel | 1,311 matches, 12 to 104 s |
-| YARA, VAD per process | 15,694 matches, 6 m 12 s |
-| File extraction | 376,832 bytes hashed, 40 s |
+| YARA, kernel | 1,311 matches, 33 s |
+| YARA, VAD per process | 15,694 matches, 4 m 5 s |
+| File extraction | 376,832 bytes hashed, 52 s |
 | Symbols | 58 s download, then a fully offline scan |
 | Engine integrity | verified (1,408 files) after every run |
 | EVTX linking | 200 events from a real 21 MB `Application` log, no field lost |
@@ -150,7 +150,7 @@ A claim without a test is not a result, so these are listed plainly.
 
 ## Quick start
 
-**Run it.** Download `VEXORA_2.1.0_x64-setup.exe` from the [latest release](https://github.com/adce626/VEXORA-FORENSIC/releases/latest). Per-user install, engine included, `SHA256SUMS.txt` alongside.
+**Run it.** Download `VEXORA_2.1.1_x64-setup.exe` from the [latest release](https://github.com/adce626/VEXORA-FORENSIC/releases/latest). Per-user install, engine included, `SHA256SUMS.txt` alongside.
 
 **Build it.**
 
@@ -159,14 +159,14 @@ git clone https://github.com/adce626/VEXORA-FORENSIC.git
 cd VEXORA-FORENSIC
 npm install
 
-# The engine is not in Git: pinned wheels, verified hashes, about 250 MB
+# The engine is not in Git: pinned wheels, verified hashes, about 96 MB
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-engine.ps1
 
 npm run tauri dev      # desktop app with hot reload
 npm run tauri build    # release bundle in src-tauri/target/release/bundle
 ```
 
-Requires Windows 10/11 x64, Node.js 20+, Rust stable (MSVC) and Microsoft Edge for PDF export.
+Requires Windows 10/11 x64, Node.js 22+, Rust stable (MSVC) and Microsoft Edge for PDF export.
 Prepare symbols once (Analysis, *Prepare symbols*), then scan with the cable unplugged. Offline is the default, not an option.
 
 <details>
@@ -200,7 +200,7 @@ vexora-verify.exe package.zip --json
 حزمة: package.zip
 بصمة الملف: 9f2c…18ab
 ✔ الحزمة: 7 ملفاً
-✔ البيان: VEXORA 2.1.0 — FORENSIC INTELLIGENCE STUDIO
+✔ البيان: VEXORA 2.1.1 — FORENSIC INTELLIGENCE STUDIO
 ✔ بصمات الملفات: 6 ملفاً مدرجاً
 ✔ لا أجزاء غير مدرجة: كل ملف داخل الحزمة مذكور ببصمته.
 ✔ سلسلة التدقيق: 3 رابطاً
@@ -209,7 +209,7 @@ vexora-verify.exe package.zip --json
 ✔ الصورة: مُستشهد بها ببصمتها: 0f00815b…e9f1
 ```
 
-The verifier prints Arabic; `--json` returns the same checks as data. In order: each entry's CRC, every SHA-256 and size against `manifest.json`, nothing missing from the manifest, the audit chain link by link (head matching the manifest), the seal hash rebuilt from its case id, timestamp, chain head and report list, and the Ed25519 seal signature over that preimage. A seal without a signature still verifies, but is labelled unsigned.
+The verifier prints Arabic; `--json` returns the same checks as data. In order: each entry's CRC, every SHA-256 and size against `manifest.json`, nothing missing from the manifest, the audit chain link by link (head matching the manifest), the case id in `case.json` matching the seal, the seal hash rebuilt from its case id, timestamp, chain head and report list, and the Ed25519 seal signature over that preimage. A seal without a signature still verifies, but is labelled unsigned.
 
 | Exit | Meaning |
 |:--:|:--|
@@ -243,7 +243,7 @@ src-tauri/src/
   evtx.rs            wevtutil import, System-field parser, PID linking
   seal.rs            seal, package, manifest
   yara.rs            scanning, CSV export with explicit cap
-  report.rs          DOCX / PDF / JSON rendering
+  report.rs          DOCX / PDF / JSON / STIX / MISP rendering
   symbols.rs         offline symbol preparation
 verify/              independent verifier (own crate, no Tauri)
 scripts/             fetch-engine, bump-version, backup, notices, readme-shots
@@ -324,7 +324,7 @@ Released under the **Volatility Software License 1.0** ([LICENSE](LICENSE)). Thi
 
 <div dir="rtl">
 
-استوديو جنائي لذاكرة Windows يعمل كاملاً على الجهاز. تجزئة SHA-256 عند الاستلام، ومحرك Volatility 3 يُتحقق منه ملفاً ملفاً (1,408 ملف) قبل كل تشغيل، وسلسلة تدقيق مترابطة بالتجزئة، وتقارير DOCX وPDF وJSON يستطيع أي طرف ثالث التحقق منها عبر `vexora-verify` دون قاعدة بيانات أو محرك أو شبكة.
+استوديو جنائي لذاكرة Windows يعمل كاملاً على الجهاز. تجزئة SHA-256 عند الاستلام، ومحرك Volatility 3 يُتحقق منه ملفاً ملفاً (1,408 ملف) قبل كل تشغيل، وسلسلة تدقيق مترابطة بالتجزئة، وتقارير DOCX وPDF وJSON وSTIX 2.1 وMISP يستطيع أي طرف ثالث التحقق منها عبر `vexora-verify` دون قاعدة بيانات أو محرك أو شبكة.
 
 الوضع بدون إنترنت هو الأساس وليس خياراً. الواجهة عربية أولاً (RTL) مع دعم الإنجليزية.
 

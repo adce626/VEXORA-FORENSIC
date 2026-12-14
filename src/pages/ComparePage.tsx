@@ -13,7 +13,7 @@ function DiffTable({ title, items, ar }: { title: string; items: DiffItem[]; ar:
   const label = (s: string) =>
     s === "added" ? (t(lang, "added")) : s === "removed" ? (t(lang, "removed")) : t(lang, "changed");
   return (
-    <section style={{ padding: 16, borderRadius: 18, background: "var(--card)", border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
+    <section style={{ padding: 16, borderRadius: "var(--r-xl)", background: "var(--card)", border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <h2 className="fs-h2">{title}</h2>
         <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
@@ -105,7 +105,7 @@ export function ComparePage() {
         </div>
       </header>
 
-      <section style={{ padding: 16, borderRadius: 18, background: "var(--card)", border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
+      <section style={{ padding: 16, borderRadius: "var(--r-xl)", background: "var(--card)", border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
           <label style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "baseline-before-reference")}</label>
           <select value={baseId} onChange={(e) => setBaseId(e.target.value)} style={selectStyle}>

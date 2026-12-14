@@ -115,6 +115,12 @@ pub fn seal_hash(
     )
 }
 
+/// The bytes the seal signature covers. Signing and checking must build the
+/// exact same string, so both go through here.
+fn seal_preimage(case_id: &str, sealed_utc: &str, chain_head: &str, reports: &str) -> String {
+    format!("{case_id}\n{sealed_utc}\n{chain_head}\n{reports}")
+}
+
 pub fn state(conn: &Connection, case_id: &str) -> Result<SealInfo, String> {
     let record =
         db::get_case(conn, case_id)?.ok_or_else(|| format!("القضية غير موجودة: {case_id}"))?;
@@ -216,7 +222,7 @@ pub fn seal(conn: &Connection, case_id: &str, key_dir: Option<&Path>) -> Result<
     let (signature, public_key) = match key_dir {
         Some(dir) => match crate::sign::sign(
             dir,
-            format!("{case_id}\n{sealed_utc}\n{head}\n{reports_json}").as_bytes(),
+            seal_preimage(case_id, &sealed_utc, &head, &reports_json).as_bytes(),
         ) {
             Ok((sig, pk)) => (Some(hex::encode(sig)), Some(hex::encode(pk))),
             Err(_) => (None, None),
@@ -451,15 +457,82 @@ pub struct PackageVerifyFile {
     pub actual_sha256: String,
 }
 
+/// One named check, so a refusal says which part of the package broke.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageCheck {
+    pub name: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct PackageVerifyResult {
     pub ok: bool,
     pub manifest_ok: bool,
+    pub chain_ok: bool,
+    pub seal_ok: bool,
+    pub signature_ok: bool,
     pub files: Vec<PackageVerifyFile>,
     pub missing: Vec<String>,
     pub extra: Vec<String>,
+    pub checks: Vec<PackageCheck>,
     pub message: String,
+}
+
+fn push_check(checks: &mut Vec<PackageCheck>, name: &str, ok: bool, detail: String) {
+    checks.push(PackageCheck {
+        name: name.to_string(),
+        ok,
+        detail,
+    });
+}
+
+fn flag(checks: &[PackageCheck], name: &str) -> bool {
+    checks
+        .iter()
+        .find(|c| c.name == name)
+        .map(|c| c.ok)
+        .unwrap_or(false)
+}
+
+fn build_result(
+    checks: Vec<PackageCheck>,
+    files: Vec<PackageVerifyFile>,
+    missing: Vec<String>,
+    extra: Vec<String>,
+) -> PackageVerifyResult {
+    let ok = checks.iter().all(|c| c.ok);
+    let failures: Vec<String> = checks
+        .iter()
+        .filter(|c| !c.ok)
+        .map(|c| format!("{}: {}", c.name, c.detail))
+        .collect();
+    let message = if ok {
+        format!(
+            "الأرشيف سليم: {} ملفات مطابقة؛ السلسلة والختم متطابقان.",
+            files.len()
+        )
+    } else {
+        format!(
+            "الأرشيف لا تصمد: {} ملاحظة — {}",
+            failures.len(),
+            failures.join(" · ")
+        )
+    };
+    PackageVerifyResult {
+        ok,
+        manifest_ok: flag(&checks, "البيان"),
+        chain_ok: flag(&checks, "سلسلة التدقيق"),
+        seal_ok: flag(&checks, "الختم"),
+        signature_ok: flag(&checks, "التوقيع"),
+        files,
+        missing,
+        extra,
+        checks,
+        message,
+    }
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -471,41 +544,301 @@ pub struct RestoreResult {
     pub verified: bool,
 }
 
-/// Verifies a case package (.zip) against its embedded manifest.json.
+/// Turns an entry name into a path under the case folder, or refuses it.
+///
+/// A package arrives from outside, so the name inside it is untrusted. An
+/// entry called `..\..\Startup\evil.dll`, `/etc/passwd` or `C:\Windows\x.dll`
+/// would write outside the fresh case folder, so only plain relative names
+/// get through.
+fn safe_relative_path(name: &str) -> Result<PathBuf, String> {
+    let bad = |why: &str| format!("اسم مدخل غير آمن في الحزمة ({why}): {name}");
+    if name.trim().is_empty() || name.contains('\0') {
+        return Err(bad("اسم فارغ"));
+    }
+    // Backslash separates folders on Windows, so read both as one.
+    let normalized = name.replace('\\', "/");
+    if normalized.starts_with('/') {
+        return Err(bad("مسار مطلق"));
+    }
+    // A drive letter or an alternate data stream: both point outside.
+    if normalized.contains(':') {
+        return Err(bad("مسار بمحرك أقراص"));
+    }
+    let mut out = PathBuf::new();
+    for part in normalized.split('/') {
+        // Windows drops trailing dots and spaces from a name, so `".. "`
+        // is `..` when the file is opened. Check what Windows will use.
+        let trimmed = part.trim_end_matches([' ', '.']);
+        if trimmed.is_empty() {
+            return Err(bad("مسار نسبي"));
+        }
+        if reserved_device(trimmed) {
+            return Err(bad("اسم جهاز محجوز"));
+        }
+        out.push(trimmed);
+    }
+    Ok(out)
+}
+
+/// Windows device names are not files: `NUL` swallows writes and the data is
+/// lost, so a package may not carry one.
+fn reserved_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    let upper = stem.to_ascii_uppercase();
+    if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return true;
+    }
+    (upper.starts_with("COM") || upper.starts_with("LPT"))
+        && upper.len() == 4
+        && matches!(upper.as_bytes()[3], b'1'..=b'9')
+}
+
+/// Walks the audit chain inside `audit.json` and compares it with the head the
+/// manifest declares. Returns `(ok, head, detail)`.
+fn verify_package_chain(
+    audit_bytes: Option<&[u8]>,
+    manifest: &serde_json::Value,
+) -> (bool, String, String) {
+    let chain = manifest
+        .get("auditChain")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let declared_head = chain
+        .get("head")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let declared_entries = chain.get("entries").and_then(|v| v.as_i64()).unwrap_or(-1);
+    let declared_ok = chain.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+    let Some(raw) = audit_bytes else {
+        return (false, String::new(), "audit.json غير موجود.".to_string());
+    };
+    let audit: serde_json::Value = match serde_json::from_slice(raw) {
+        Ok(value) => value,
+        Err(e) => return (false, String::new(), format!("audit.json غير مقروء: {e}")),
+    };
+    let rows = audit
+        .get("rows")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if rows.is_empty() {
+        return (false, String::new(), "لا صفوف تدقيق في الحزمة.".to_string());
+    }
+    let mut prev = db::CHAIN_SEED.to_string();
+    let mut ok = true;
+    let mut detail = format!("{} رابطاً", rows.len());
+    for row in &rows {
+        let text = |key: &str| {
+            row.get(key)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string()
+        };
+        let id = row.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let expected = db::audit_hash(
+            &prev,
+            id,
+            &text("utc"),
+            &text("caseId"),
+            &text("action"),
+            &text("detail"),
+        );
+        if text("prevHash") != prev || text("hash") != expected {
+            ok = false;
+            detail = format!("السطر {id} لا يطابق رابطه؛ السلسلة مكسورة.");
+            break;
+        }
+        prev = expected;
+    }
+    let head = prev;
+    if ok && head != declared_head {
+        ok = false;
+        detail = "رأس السلسلة في البيان لا يطابق السلسلة المحسوبة.".to_string();
+    }
+    if ok && declared_entries != rows.len() as i64 {
+        ok = false;
+        detail = "عدد الروابط في البيان لا يطابق السلسلة.".to_string();
+    }
+    if ok && !declared_ok {
+        ok = false;
+        detail = "البيان يعلن أن السلسلة كانت مكسورة عند التصدير.".to_string();
+    }
+    (ok, head, detail)
+}
+
+/// Re-derives the seal hash from its parts, ties it to the chain, and checks
+/// the Ed25519 signature when the package carries one.
+/// Returns `(seal_ok, signature_ok, seal_detail, signature_detail)`.
+fn verify_package_seal(
+    seal: &serde_json::Value,
+    manifest: &serde_json::Value,
+    chain_head: &str,
+) -> (bool, bool, String, String) {
+    let sealed = seal
+        .get("sealed")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if !sealed {
+        return (
+            true,
+            true,
+            "الحزمة غير مختومة؛ لا ختم يُفحص.".to_string(),
+            "التوقيع: غير موقّعة (حزمة غير مختومة).".to_string(),
+        );
+    }
+    let field = |key: &str| {
+        seal.get(key)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let case_id = field("caseId");
+    let sealed_utc = field("sealedUtc");
+    let seal_head = field("chainHead");
+    let reports_json = field("reportsJson");
+    let stored = field("sealHash");
+    let image_sha = manifest
+        .get("image")
+        .and_then(|i| i.get("sha256"))
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let expected = seal_hash(&case_id, &sealed_utc, &seal_head, &reports_json, image_sha);
+    let mut ok = !case_id.is_empty() && !sealed_utc.is_empty() && !stored.is_empty();
+    let mut detail = if ok {
+        format!("الختم {sealed_utc}")
+    } else {
+        "بيانات الختم ناقصة.".to_string()
+    };
+    if ok && expected != stored {
+        ok = false;
+        detail = "بصمة الختم لا تُحسب من مكوناتها؛ الختم مُعدَّل.".to_string();
+    }
+    if ok && seal_head != chain_head {
+        ok = false;
+        detail = "الختم يشير إلى رأس سلسلة غير هذه.".to_string();
+    }
+    if ok {
+        if let Some(declared) = manifest.get("sealHash").and_then(|v| v.as_str()) {
+            if declared != stored {
+                ok = false;
+                detail = "ختم البيان يختلف عن ختم الحزمة.".to_string();
+            }
+        }
+    }
+    // A seal may be unsigned (older packages). A signature that is present
+    // must verify over the exact preimage the application signed.
+    let signature = seal.get("signature").and_then(|v| v.as_str());
+    let public_key = seal.get("publicKey").and_then(|v| v.as_str());
+    let (signature_ok, signature_detail) = match (signature, public_key) {
+        (Some(sig_hex), Some(pk_hex)) => {
+            let preimage = seal_preimage(&case_id, &sealed_utc, &seal_head, &reports_json);
+            let sig = hex::decode(sig_hex).unwrap_or_default();
+            let pk = hex::decode(pk_hex).unwrap_or_default();
+            if crate::sign::verify(preimage.as_bytes(), &sig, &pk) {
+                (
+                    true,
+                    format!("التوقيع: سليم بمفتاح {}", crate::sign::fingerprint(&pk)),
+                )
+            } else {
+                (
+                    false,
+                    "التوقيع: لا يطابق (الختم مُعدَّل أو مفتاح خاطئ).".to_string(),
+                )
+            }
+        }
+        (None, None) => (
+            true,
+            "التوقيع: غير موقّعة (حزمة قديمة أو بلا مفتاح Analyst).".to_string(),
+        ),
+        _ => (false, "التوقيع: بيانات التوقيع ناقصة.".to_string()),
+    };
+    if !signature_ok {
+        ok = false;
+        detail = signature_detail.clone();
+    }
+    (ok, signature_ok, detail, signature_detail)
+}
+
+/// Verifies a case package (.zip) on disk.
 pub fn verify_package(path: &str) -> Result<PackageVerifyResult, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("تعذر قراءة الأرشيف: {e}"))?;
-    let entries = crate::report::zip_read(&bytes)?;
-    let mut map: std::collections::BTreeMap<String, Vec<u8>> = entries.into_iter().collect();
-    let manifest_bytes = map
-        .remove("manifest.json")
-        .ok_or_else(|| "الأرشيف لا يحتوي manifest.json.".to_string())?;
-    let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes)
-        .map_err(|e| format!("بيان الحزمة غير صالح: {e}"))?;
+    verify_package_bytes(&bytes)
+}
+
+/// Verifies a package that is already in memory: its entry names, the hashes
+/// in its manifest, its audit chain and its seal — the same checks
+/// `vexora-verify` runs.
+///
+/// The checks are written twice on purpose: `verify/` is a separate crate that
+/// must build without this one, so it cannot call these functions. Change both
+/// when a check changes.
+fn verify_package_bytes(bytes: &[u8]) -> Result<PackageVerifyResult, String> {
+    let entries = crate::report::zip_read(bytes)?;
+    let map: std::collections::BTreeMap<String, Vec<u8>> = entries.into_iter().collect();
+    let mut checks: Vec<PackageCheck> = Vec::new();
+
+    // 1. Entry names must stay inside the case folder.
+    let mut hostile: Vec<String> = map
+        .keys()
+        .filter(|name| safe_relative_path(name).is_err())
+        .cloned()
+        .collect();
+    hostile.sort();
+    push_check(
+        &mut checks,
+        "أسماء المداخل",
+        hostile.is_empty(),
+        if hostile.is_empty() {
+            "كل اسم مسار نسبي آمن.".to_string()
+        } else {
+            format!("أسماء تكتب خارج مجلد القضية: {}", hostile.join(", "))
+        },
+    );
+
+    // 2. The manifest is the package's own index; without it nothing is known.
+    let Some(manifest) = map
+        .get("manifest.json")
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(raw).ok())
+    else {
+        push_check(
+            &mut checks,
+            "البيان",
+            false,
+            "manifest.json غير موجود أو غير مقروء.".to_string(),
+        );
+        return Ok(build_result(checks, Vec::new(), Vec::new(), hostile));
+    };
+    let tool = manifest
+        .get("tool")
+        .and_then(|v| v.as_str())
+        .unwrap_or("غير معروف");
+    push_check(&mut checks, "البيان", true, tool.to_string());
+
+    // 3. Every listed file must be present, byte-for-byte as listed.
     let listed = manifest
         .get("files")
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
-
     let mut files = Vec::new();
     let mut missing = Vec::new();
-    let mut ok = true;
-    let mut listed_paths: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    for f in listed {
+    let mut hashes_ok = true;
+    let mut hash_detail = format!("{} ملفاً مدرجاً", listed.len());
+    for f in &listed {
         let p = f
             .get("path")
             .and_then(|v| v.as_str())
-            .unwrap_or("")
+            .unwrap_or_default()
             .to_string();
         if p.is_empty() {
             continue;
         }
-        listed_paths.insert(p.clone());
         let expected_size = f.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
         let expected_sha = f
             .get("sha256")
             .and_then(|v| v.as_str())
-            .unwrap_or("")
+            .unwrap_or_default()
             .to_string();
         match map.get(&p) {
             Some(data) => {
@@ -514,7 +847,8 @@ pub fn verify_package(path: &str) -> Result<PackageVerifyResult, String> {
                 let size_ok = actual_size == expected_size;
                 let hash_ok = actual_sha.eq_ignore_ascii_case(&expected_sha);
                 if !size_ok || !hash_ok {
-                    ok = false;
+                    hashes_ok = false;
+                    hash_detail = format!("الملف {p} لا يطابق بصمته في البيان.");
                 }
                 files.push(PackageVerifyFile {
                     path: p,
@@ -527,37 +861,109 @@ pub fn verify_package(path: &str) -> Result<PackageVerifyResult, String> {
                 });
             }
             None => {
-                ok = false;
+                hashes_ok = false;
+                hash_detail = format!("الملف {p} مذكور في البيان وغير موجود.");
                 missing.push(p);
             }
         }
     }
-    // Extra entries not listed in manifest.
-    let extra: Vec<String> = map.keys().cloned().collect();
-    if !extra.is_empty() {
-        // Only flag as not-ok if extras are not the manifest itself (already removed).
-        // Keep ok true for extras; they are informational.
+    if listed.is_empty() {
+        hashes_ok = false;
+        hash_detail = "البيان لا يذكر أي ملف.".to_string();
     }
-    let message = if ok && missing.is_empty() {
-        format!("الأرشيف سليم: {} ملفات مطابقة.", files.len())
-    } else {
-        format!(
-            "الأرشيف غير سليم: {} غير مطابقة, {} مفقودة.",
-            files.iter().filter(|f| !f.hash_ok || !f.size_ok).count(),
-            missing.len()
-        )
-    };
-    if !missing.is_empty() {
-        ok = false;
+    push_check(&mut checks, "بصمات الملفات", hashes_ok, hash_detail);
+
+    // 4. Nothing inside the archive may be left out of the manifest.
+    let listed_paths: std::collections::BTreeSet<&str> = listed
+        .iter()
+        .filter_map(|f| f.get("path").and_then(|v| v.as_str()))
+        .collect();
+    let mut extra: Vec<String> = map
+        .keys()
+        .filter(|name| name.as_str() != "manifest.json" && !listed_paths.contains(name.as_str()))
+        .cloned()
+        .collect();
+    extra.sort();
+    push_check(
+        &mut checks,
+        "لا أجزاء غير مدرجة",
+        extra.is_empty(),
+        if extra.is_empty() {
+            "كل ملف داخل الحزمة مذكور ببصمته.".to_string()
+        } else {
+            format!("ملفات بلا بصمة في البيان: {}", extra.join(", "))
+        },
+    );
+
+    // 5. Rebuild the audit chain link by link.
+    let (chain_ok, chain_head, chain_detail) =
+        verify_package_chain(map.get("audit.json").map(|v| v.as_slice()), &manifest);
+    push_check(&mut checks, "سلسلة التدقيق", chain_ok, chain_detail);
+
+    // 6. The seal must point at this chain and carry a valid signature.
+    let seal = map
+        .get("seal.json")
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(raw).ok())
+        .unwrap_or(serde_json::Value::Null);
+    let (seal_ok, signature_ok, seal_detail, signature_detail) =
+        verify_package_seal(&seal, &manifest, &chain_head);
+    push_check(&mut checks, "التوقيع", signature_ok, signature_detail);
+    push_check(&mut checks, "الختم", seal_ok, seal_detail);
+
+    // 7. The seal names the case it froze; case.json must be that case, or a
+    // package could swap the id and the analyst while the seal stays valid.
+    let sealed = seal
+        .get("sealed")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if sealed {
+        let case_json_id = map
+            .get("case.json")
+            .and_then(|raw| serde_json::from_slice::<serde_json::Value>(raw).ok())
+            .and_then(|v| v.get("id").and_then(|x| x.as_str()).map(|s| s.to_string()));
+        let seal_case_id = seal
+            .get("caseId")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let same = case_json_id.as_deref() == Some(seal_case_id);
+        push_check(
+            &mut checks,
+            "القضية",
+            same,
+            if same {
+                format!("معرّف القضية {seal_case_id}")
+            } else {
+                "معرّف case.json لا يطابق معرّف الختم.".to_string()
+            },
+        );
     }
-    Ok(PackageVerifyResult {
-        ok,
-        manifest_ok: true,
-        files,
-        missing,
-        extra,
-        message,
-    })
+
+    // 8. The image is cited, never copied.
+    let included = manifest
+        .get("image")
+        .and_then(|i| i.get("included"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let image_sha = manifest
+        .get("image")
+        .and_then(|i| i.get("sha256"))
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    push_check(
+        &mut checks,
+        "الصورة",
+        !included && image_sha.len() == 64,
+        if included {
+            "البيان يدّعي أن الصورة داخل الحزمة؛ الحزم لا تنسخ الصور.".to_string()
+        } else {
+            format!(
+                "مُستشهد بها ببصمتها: {}…",
+                &image_sha[..image_sha.len().min(16)]
+            )
+        },
+    );
+
+    Ok(build_result(checks, files, missing, extra))
 }
 
 /// Restores a case package into a fresh case directory and registers it in the DB.
@@ -566,12 +972,13 @@ pub fn restore_package(
     path: &str,
     app_data_dir: &Path,
 ) -> Result<RestoreResult, String> {
-    // Verify first.
-    let verify = verify_package(path)?;
+    // Read once and verify those same bytes, so the file cannot change
+    // between the check and the restore.
+    let bytes = std::fs::read(path).map_err(|e| format!("تعذر قراءة الأرشيف: {e}"))?;
+    let verify = verify_package_bytes(&bytes)?;
     if !verify.ok {
         return Err(format!("فشل التحقق من الأرشيف: {}", verify.message));
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("تعذر قراءة الأرشيف: {e}"))?;
     let entries = crate::report::zip_read(&bytes)?;
     let mut map: std::collections::BTreeMap<String, Vec<u8>> = entries.into_iter().collect();
 
@@ -597,18 +1004,25 @@ pub fn restore_package(
     let root = app_data_dir.join("cases");
     std::fs::create_dir_all(&root).map_err(|e| format!("تعذر إنشاء مجلد القضايا: {e}"))?;
     let case_dir = root.join(&new_id);
+    // Entry names come from the package, so check every one before a single
+    // byte is written. `..`, absolute paths and drive letters are refused:
+    // they would put files outside this case folder.
+    let mut targets: Vec<(String, PathBuf)> = Vec::with_capacity(map.len());
+    for name in map.keys() {
+        targets.push((name.clone(), case_dir.join(safe_relative_path(name)?)));
+    }
     if case_dir.exists() {
         let _ = std::fs::remove_dir_all(&case_dir);
     }
     std::fs::create_dir_all(&case_dir).map_err(|e| format!("تعذر إنشاء مجلد القضية: {e}"))?;
 
     // Write all extracted entries (reports/*, audit.log, audit.json, etc.).
-    for (name, data) in &map {
-        let target = case_dir.join(name);
+    for (name, target) in &targets {
+        let data = &map[name];
         if let Some(parent) = target.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        std::fs::write(&target, data).map_err(|e| format!("تعذر كتابة {}: {e}", name))?;
+        std::fs::write(target, data).map_err(|e| format!("تعذر كتابة {}: {e}", name))?;
     }
 
     // seal.json is what keeps a restored case chained to its original seal;
@@ -784,5 +1198,208 @@ mod tests {
             assert!(text.contains(part), "package is missing {part}");
         }
         assert!(text.contains("\"included\": false"));
+    }
+
+    /// Rewrites a package: the test changes one part, then the manifest is
+    /// refreshed so the only thing wrong is what the test broke.
+    fn repack(
+        package: &Path,
+        tag: &str,
+        edit: impl FnOnce(&mut std::collections::BTreeMap<String, Vec<u8>>),
+    ) -> PathBuf {
+        let bytes = std::fs::read(package).unwrap();
+        let mut map: std::collections::BTreeMap<String, Vec<u8>> = crate::report::zip_read(&bytes)
+            .unwrap()
+            .into_iter()
+            .collect();
+        edit(&mut map);
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(map.get("manifest.json").unwrap()).unwrap();
+        if let Some(files) = manifest.get_mut("files").and_then(|v| v.as_array_mut()) {
+            for file in files.iter_mut() {
+                let path = file
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                if let Some(data) = map.get(&path) {
+                    file["size"] = serde_json::json!(data.len());
+                    file["sha256"] = serde_json::json!(crate::hash::sha256_hex(data));
+                }
+            }
+        }
+        map.insert(
+            "manifest.json".to_string(),
+            serde_json::to_vec_pretty(&manifest).unwrap(),
+        );
+        let entries: Vec<(String, Vec<u8>)> = map.into_iter().collect();
+        let out = std::env::temp_dir().join(format!("fs-seal-{tag}-repack.zip"));
+        std::fs::write(&out, crate::report::zip_store(&entries)).unwrap();
+        out
+    }
+
+    fn hostile_package(package: &Path, tag: &str, name: &str) -> PathBuf {
+        let evil = name.to_string();
+        repack(package, tag, move |map| {
+            map.insert(evil.clone(), b"pwned".to_vec());
+            let mut manifest: serde_json::Value =
+                serde_json::from_slice(map.get("manifest.json").unwrap()).unwrap();
+            manifest["files"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({
+                    "path": evil,
+                    "size": 5,
+                    "sha256": crate::hash::sha256_hex(b"pwned"),
+                }));
+            map.insert(
+                "manifest.json".to_string(),
+                serde_json::to_vec_pretty(&manifest).unwrap(),
+            );
+        })
+    }
+
+    #[test]
+    fn a_package_entry_that_escapes_the_case_folder_is_refused() {
+        let (conn, record) = temp_case("escape");
+        write_report(&record, "FS-escape-tech-1.pdf", b"%PDF-1.4 test");
+        seal(&conn, &record.id, None).unwrap();
+        let package = package(&conn, &record.id).unwrap();
+
+        for (tag, name) in [
+            ("dotdot", "../fs-seal-escape-pwned.txt"),
+            ("absolute", "C:\\Windows\\fs-seal-escape-pwned.txt"),
+            // Windows reads a trailing space or dot as no character at all.
+            ("trailing", ".. /fs-seal-escape-pwned.txt"),
+            ("device", "NUL"),
+        ] {
+            let hostile = hostile_package(Path::new(&package.path), tag, name);
+            let check = verify_package(hostile.to_str().unwrap()).unwrap();
+            assert!(!check.ok, "a hostile name must fail the check: {name}");
+            assert!(
+                check.message.contains("خارج مجلد القضية"),
+                "unexpected message: {}",
+                check.message
+            );
+
+            let fresh = std::env::temp_dir().join(format!("fs-seal-escape-{tag}"));
+            let _ = std::fs::remove_dir_all(&fresh);
+            std::fs::create_dir_all(&fresh).unwrap();
+            let fresh_conn = db::open(&fresh.join("case.db")).unwrap();
+            let err = restore_package(&fresh_conn, hostile.to_str().unwrap(), &fresh).unwrap_err();
+            assert!(
+                err.contains("خارج مجلد القضية"),
+                "unexpected error for {name}: {err}"
+            );
+            let escaped = fresh.join("cases").join("fs-seal-escape-pwned.txt");
+            assert!(
+                !escaped.exists() && !fresh.join("Windows").exists(),
+                "no file may be written outside the case folder"
+            );
+            let case_dir = fresh.join("cases").join(&record.id);
+            assert!(!case_dir.exists(), "a refused package must not make a case");
+        }
+    }
+
+    #[test]
+    fn a_package_whose_case_id_was_swapped_is_refused() {
+        let (conn, record) = temp_case("idswap");
+        write_report(&record, "FS-idswap-tech-1.pdf", b"%PDF-1.4 test");
+        seal(&conn, &record.id, None).unwrap();
+        let package = package(&conn, &record.id).unwrap();
+        assert!(verify_package(&package.path).unwrap().ok);
+
+        let hostile = repack(Path::new(&package.path), "idswap", |map| {
+            let mut case: serde_json::Value =
+                serde_json::from_slice(map.get("case.json").unwrap()).unwrap();
+            case["id"] = serde_json::json!("FS-OTHER");
+            map.insert(
+                "case.json".to_string(),
+                serde_json::to_vec_pretty(&case).unwrap(),
+            );
+        });
+        let check = verify_package(hostile.to_str().unwrap()).unwrap();
+        assert!(!check.ok, "a swapped case id must fail the check");
+        assert!(
+            check.message.contains("لا يطابق معرّف الختم"),
+            "the failure must name the id: {}",
+            check.message
+        );
+
+        let fresh = std::env::temp_dir().join("fs-seal-idswap-fresh");
+        let _ = std::fs::remove_dir_all(&fresh);
+        std::fs::create_dir_all(&fresh).unwrap();
+        let fresh_conn = db::open(&fresh.join("case.db")).unwrap();
+        let err = restore_package(&fresh_conn, hostile.to_str().unwrap(), &fresh).unwrap_err();
+        assert!(err.contains("فشل التحقق"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn the_in_app_check_refuses_a_broken_audit_chain() {
+        let (conn, record) = temp_case("chaincheck");
+        write_report(&record, "FS-chaincheck-tech-1.pdf", b"%PDF-1.4 test");
+        seal(&conn, &record.id, None).unwrap();
+        let package = package(&conn, &record.id).unwrap();
+        let clean = verify_package(&package.path).unwrap();
+        assert!(clean.ok, "a real package must pass: {}", clean.message);
+        assert!(clean.chain_ok && clean.seal_ok, "{}", clean.message);
+
+        let hostile = repack(Path::new(&package.path), "chain", |map| {
+            let mut audit: serde_json::Value =
+                serde_json::from_slice(map.get("audit.json").unwrap()).unwrap();
+            let rows = audit.get_mut("rows").unwrap().as_array_mut().unwrap();
+            let row = rows.last_mut().unwrap();
+            row["detail"] = serde_json::json!("reports=99 edited");
+            map.insert(
+                "audit.json".to_string(),
+                serde_json::to_vec_pretty(&audit).unwrap(),
+            );
+        });
+        let check = verify_package(hostile.to_str().unwrap()).unwrap();
+        assert!(!check.ok, "an edited row must fail the check");
+        assert!(!check.chain_ok, "the chain must break: {}", check.message);
+        assert!(
+            check.message.contains("سلسلة التدقيق"),
+            "the failure must name the chain: {}",
+            check.message
+        );
+    }
+
+    #[test]
+    fn the_in_app_check_refuses_a_seal_with_a_bad_signature() {
+        let (conn, record) = temp_case("sigcheck");
+        write_report(&record, "FS-sigcheck-tech-1.pdf", b"%PDF-1.4 test");
+        let key_dir = std::env::temp_dir().join("fs-seal-sigcheck");
+        seal(&conn, &record.id, Some(&key_dir)).unwrap();
+        let package = package(&conn, &record.id).unwrap();
+        let clean = verify_package(&package.path).unwrap();
+        assert!(
+            clean.ok && clean.signature_ok,
+            "a signed package must pass: {}",
+            clean.message
+        );
+
+        let hostile = repack(Path::new(&package.path), "sig", |map| {
+            let mut seal_value: serde_json::Value =
+                serde_json::from_slice(map.get("seal.json").unwrap()).unwrap();
+            let sig = seal_value
+                .get("signature")
+                .and_then(|v| v.as_str())
+                .unwrap()
+                .to_string();
+            let flipped = format!(
+                "{}{}",
+                &sig[..sig.len() - 1],
+                if sig.ends_with('0') { '1' } else { '0' }
+            );
+            seal_value["signature"] = serde_json::json!(flipped);
+            map.insert(
+                "seal.json".to_string(),
+                serde_json::to_vec_pretty(&seal_value).unwrap(),
+            );
+        });
+        let check = verify_package(hostile.to_str().unwrap()).unwrap();
+        assert!(!check.ok, "a bad signature must fail the check");
+        assert!(!check.signature_ok, "{}", check.message);
     }
 }

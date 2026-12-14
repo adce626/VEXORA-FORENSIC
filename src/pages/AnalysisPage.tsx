@@ -1,15 +1,18 @@
-import { duration, t } from "../i18n";
-import { useEffect, useState } from "react";
+import { duration, t, type Lang } from "../i18n";
+import { useEffect, useMemo, useState } from "react";
+import { List, type RowComponentProps } from "react-window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useStore } from "../state/store";
 import { formatNumber } from "../lib/fmt";
-import { useCases } from "../state/caseStore";
+import { useCases, type ScanSegment } from "../state/caseStore";
 import { shortPluginName, PLUGINS } from "../data/plugins";
 import type { CaseData, ProcRow } from "../types";
 import type { CaseDetail } from "../lib/ipc";
 import * as ipc from "../lib/ipc";
 import { EmptyState } from "../components/Bits";
 import { RelationshipGraph } from "../components/RelationshipGraph";
+import { buildLeads, countAlerts } from "../lib/leads";
+import { buildLineage } from "../lib/lineage";
 
 /** The four windows.info keys worth showing on the dashboard. */
 const INFO_KEYS = ["NtBuildLab", "Is64Bit", "Kernel Base", "NtSystemRoot"];
@@ -24,12 +27,22 @@ const TONE: Record<string, string> = {
   review: "var(--amber-2)",
 };
 
-function RiskRing({ score }: { score: number | null }) {
+function RiskRing({ score, lang }: { score: number | null; lang: Lang }) {
   const has = score !== null;
   const tint = !has ? "#2B3A66" : score >= 70 ? "var(--danger)" : score >= 40 ? "var(--amber)" : "var(--accent)";
   const dash = has ? `${Math.round((score / 100) * 327)} 327` : "0 327";
   return (
-    <svg width={82} height={82} viewBox="0 0 120 120" role="img" aria-label={has ? `Risk score ${score} of 100` : "Risk score unavailable"}>
+    <svg
+      width={82}
+      height={82}
+      viewBox="0 0 120 120"
+      role="img"
+      aria-label={
+        has
+          ? t(lang, "risk-score-aria", { score: score ?? 0 })
+          : t(lang, "risk-score-unavailable")
+      }
+    >
       <circle cx="60" cy="60" r="52" fill="none" stroke="#3A1E2B" strokeWidth="12" />
       <circle
         cx="60"
@@ -50,64 +63,95 @@ function RiskRing({ score }: { score: number | null }) {
   );
 }
 
+/// Row metrics shared by the virtualized process list.
+const PROC_ROW_HEIGHT = 44;
+const PROC_ROW_GAP = 5;
+const PROC_ROW_STEP = PROC_ROW_HEIGHT + PROC_ROW_GAP;
+const PROC_VIEWPORT = 520;
+
+type ProcLineProps = {
+  procs: ProcRow[];
+  selected: number | null;
+  onSelect: (pid: number) => void;
+};
+
+/// One process row. Only the visible rows are mounted, so a 100k-row tree stays responsive.
+function ProcLine({ index, style, procs, selected, onSelect, ariaAttributes }: RowComponentProps<ProcLineProps>) {
+  const p = procs[index];
+  const on = selected === p.pid;
+  return (
+    <button
+      {...ariaAttributes}
+      type="button"
+      aria-pressed={on}
+      aria-label={`${p.name} (PID ${p.pid}, PPID ${p.ppid})`}
+      onClick={() => onSelect(p.pid)}
+      style={{
+        ...style,
+        height: PROC_ROW_HEIGHT,
+        display: "grid",
+        gridTemplateColumns: "1fr 64px 64px 92px",
+        alignItems: "center",
+        textAlign: "left",
+        padding: "0 10px",
+        borderRadius: 10,
+        border: `1px solid ${on ? "var(--accent)" : "transparent"}`,
+        background: on ? "#1D2748" : "#0C1222",
+        color: "var(--ink)",
+        fontFamily: "var(--mono)",
+        fontSize: 13,
+      }}
+    >
+      <span style={{ paddingInlineStart: p.depth * 18 }}>{p.depth ? "└" : "▸"} {p.name}</span>
+      <span>{p.pid}</span>
+      <span style={{ color: "var(--ink-4)" }}>{p.ppid}</span>
+      <span style={{ color: p.stateTone ? TONE[p.stateTone] : "var(--ink-4)" }}>
+        ● {p.state ?? "—"}
+      </span>
+    </button>
+  );
+}
+
 function ProcTree({
   procs,
   selected,
   onSelect,
   note,
+  lang,
 }: {
   procs: ProcRow[];
   selected: number | null;
   onSelect: (pid: number) => void;
   note?: string;
+  lang: Lang;
 }) {
   return (
     <div dir="ltr" style={{ overflowX: "auto" }}>
       <div style={{ minWidth: 480, display: "flex", flexDirection: "column", gap: 5, fontFamily: "var(--mono)", fontSize: 13 }}>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 64px 64px 92px", padding: "0 10px", color: "var(--ink-4)", fontSize: 11 }}>
+        {/* `stable` reserves the same scrollbar width the list loses, so the
+            header columns stay on top of the row cells at every scroll offset. */}
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 64px 64px 92px", padding: "0 10px", overflowY: "auto", scrollbarGutter: "stable", color: "var(--ink-4)", fontSize: 11 }}>
           <span>PROCESS</span>
           <span>PID</span>
           <span>PPID</span>
           <span>STATE</span>
         </div>
         {procs.length === 0 ? (
-          <div dir="rtl" style={{ color: "var(--ink-3)", fontFamily: "var(--sans)", fontSize: 13, padding: "10px 2px", lineHeight: 1.7 }}>
-            {note ?? "لا توجد عمليات لعرضها بعد."}
+          <div style={{ color: "var(--ink-3)", fontFamily: "var(--sans)", fontSize: 13, padding: "10px 2px", lineHeight: 1.7 }}>
+            {note ?? t(lang, "no-procs")}
           </div>
         ) : (
-          procs.map((p) => {
-            const on = selected === p.pid;
-            return (
-              <button
-                key={`${p.pid}-${p.name}`}
-                type="button"
-                aria-pressed={on}
-                aria-label={`${p.name} (PID ${p.pid}, PPID ${p.ppid})`}
-                onClick={() => onSelect(p.pid)}
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "1fr 64px 64px 92px",
-                  alignItems: "center",
-                  textAlign: "left",
-                  minHeight: 44,
-                  padding: "0 10px",
-                  borderRadius: 10,
-                  border: `1px solid ${on ? "var(--accent)" : "transparent"}`,
-                  background: on ? "#1D2748" : "#0C1222",
-                  color: "var(--ink)",
-                  fontFamily: "var(--mono)",
-                  fontSize: 13,
-                }}
-              >
-                <span style={{ paddingLeft: p.depth * 18 }}>{p.depth ? "└" : "▸"} {p.name}</span>
-                <span>{p.pid}</span>
-                <span style={{ color: "var(--ink-4)" }}>{p.ppid}</span>
-                <span style={{ color: p.stateTone ? TONE[p.stateTone] : "var(--ink-4)" }}>
-                  ● {p.state ?? "—"}
-                </span>
-              </button>
-            );
-          })
+          <List<ProcLineProps>
+            rowCount={procs.length}
+            rowHeight={PROC_ROW_STEP}
+            rowComponent={ProcLine}
+            rowProps={{ procs, selected, onSelect }}
+            defaultHeight={PROC_VIEWPORT}
+            style={{
+              height: Math.min(PROC_VIEWPORT, Math.max(PROC_ROW_STEP, procs.length * PROC_ROW_STEP)),
+              minWidth: 480,
+            }}
+          />
         )}
       </div>
     </div>
@@ -116,9 +160,11 @@ function ProcTree({
 
 export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: CaseDetail | null }) {
   const { lang, settings, update } = useStore();
-  const { scan, busy, stopScan, rerunFailed, resumeScan, verdict, verifying } = useCases();
+  const { scan, scanSegments, busy, stopScan, rerunFailed, resumeScan, verdict, verifying } = useCases();
   const ar = lang === "ar";
   const [selected, setSelected] = useState<number | null>(null);
+  const [allLeads, setAllLeads] = useState(false);
+  const [allLineage, setAllLineage] = useState(false);
   const [notes, setNotes] = useState<ipc.NoteRow[]>([]);
   const [noteText, setNoteText] = useState("");
   const [noteStatus, setNoteStatus] = useState<"confirmed" | "review" | "false_positive">("review");
@@ -236,6 +282,40 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
         .slice(0, 3)
     : [];
   const memHits = detail ? detail.findings.filter((f) => f.kind === "mem").length : 0;
+  const leads = buildLeads({
+    findings: detail?.findings ?? [],
+    procs: data?.procs ?? [],
+    net: data?.net ?? [],
+  });
+  const alerts = countAlerts(leads);
+  const observations = leads.length - alerts;
+  const shownLeads = allLeads ? leads : leads.slice(0, 5);
+  // Parents are checked against the table Windows starts each binary under;
+  // the corpus and the false-positive count live in docs/LINEAGE-BENCHMARK.md.
+  const lineage = buildLineage(data?.procs ?? []);
+  const shownLineage = allLineage ? lineage.rows : lineage.rows.slice(0, 5);
+
+  // Live segments while a scan runs; a finished case falls back to the stored
+  // runs, so the bar still shows which plugin failed and where.
+  const segments = useMemo<ScanSegment[]>(() => {
+    if (scanSegments.length) return scanSegments;
+    const byPlugin = new Map<string, ScanSegment>();
+    for (const run of detail?.runs ?? []) {
+      const error = (run.error ?? "").toLowerCase();
+      byPlugin.set(run.plugin, {
+        plugin: run.plugin,
+        state: run.ok ? "ok" : error.includes("timeout") ? "timeout" : "failed",
+      });
+    }
+    return [...byPlugin.values()];
+  }, [scanSegments, detail]);
+
+  // The weights and the corpus behind this panel are measured by the
+  // benchmark in docs/LEADS-BENCHMARK.md; keep the two in step.
+  const leadTone = (s: "critical" | "high" | "review") =>
+    s === "critical" ? "var(--danger-2)" : s === "high" ? "var(--amber-2)" : "var(--ink-3)";
+  const leadLabel = (s: "critical" | "high" | "review") =>
+    s === "review" ? t(lang, "lead-observations") : t(lang, "lead-alerts");
   const runSet = new Set(data?.pluginsRun ?? []);
   const failedSet = new Set(data?.pluginsFailed ?? []);
   const notRunPlugins = PLUGINS.map((p) => p.id).filter((id) => !runSet.has(id) && !failedSet.has(id));
@@ -309,7 +389,6 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
           {verdict || verifying ? (
             <span
-              dir="rtl"
               title={verdict?.detail}
               style={{
                 display: "inline-flex",
@@ -416,7 +495,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
         aria-label={t(lang, "scan-progress")}
         style={{
           padding: "12px 16px",
-          borderRadius: 14,
+          borderRadius: "var(--r-xl)",
           background: "var(--card)",
           border: "1px solid var(--line-2)",
           display: "flex",
@@ -429,7 +508,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
             {t(lang, "status")}
             <span dir="ltr" style={{ fontFamily: "var(--mono)", color: disabled ? "var(--ink-3)" : scanning ? "var(--amber-2)" : "var(--accent-text)" }}>
               {scanning && scan
-                ? `${shortPluginName(scan.plugin)} ${scan.done}/${scan.total}${scan.percent != null ? ` · ${scan.percent}%` : ""}${scan.skipped ? ` · ${scan.skipped} resumed` : ""}${scan.etaSeconds != null && scan.etaSeconds > 0 ? ` · ~${scan.etaSeconds}s` : ""}`
+                ? `${shortPluginName(scan.plugin)} ${scan.done}/${scan.total}${scan.percent != null ? ` · ${scan.percent}%` : ""}${scan.skipped ? ` · ${scan.skipped} ${t(lang, "resumed")}` : ""}${scan.etaSeconds != null && scan.etaSeconds > 0 ? ` · ~${duration(lang, scan.etaSeconds)}` : ""}`
                 : disabled
                   ? "—"
                   : data?.pluginsFailed.length
@@ -441,29 +520,29 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
             {data ? `${data.pluginsRun.length} ${t(lang, "plugins")} · ${data.pluginsFailed.length} ${t(lang, "failed")}` : t(lang, "no-scan-running")}
           </span>
         </div>
-        <div style={{ height: 8, borderRadius: 99, background: "#1D2748", overflow: "hidden" }}>
-          <div
-            style={{
-              width: `${
-                scan
-                  ? Math.max(
-                      3,
-                      ((scan.done + (scan.percent ?? 0) / 100) / Math.max(1, scan.total)) * 100,
-                    )
-                  : data
-                    ? 100
-                    : 0
-              }%`,
-              height: "100%",
-              borderRadius: 99,
-              background: "var(--accent)",
-              transformOrigin: "right",
-              animation: "grow 1.6s ease-out both, shimmer 2s infinite",
-            }}
-          />
+        <div
+          className="fs-segments"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={Math.max(1, segments.length)}
+          aria-valuenow={segments.filter((s) => s.state !== "pending" && s.state !== "running").length}
+          aria-label={t(lang, "scan-progress")}
+        >
+          {segments.length === 0 ? (
+            <span className="fs-seg" data-state="pending" />
+          ) : (
+            segments.map((s, i) => (
+              <span
+                key={`${i}-${s.plugin}`}
+                className="fs-seg"
+                data-state={s.state}
+                title={`${shortPluginName(s.plugin) || "—"} · ${s.state}`}
+              />
+            ))
+          )}
         </div>
         {infoChips.length ? (
-          <div dir="rtl" style={{ display: "flex", flexWrap: "wrap", gap: 8, fontFamily: "var(--mono)", fontSize: 11 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, fontFamily: "var(--mono)", fontSize: 11 }}>
             {infoChips.map(([k, v]) => (
               <span key={k} dir="ltr" style={{ padding: "4px 9px", borderRadius: 8, background: "#172140", color: "#C8D3EE" }}>
                 <span style={{ color: "var(--ink-4)" }}>{k}</span> {v.length > 60 ? `${v.slice(0, 60)}…` : v}
@@ -477,7 +556,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
         aria-label={t(lang, "symbols-for-offline-analysis")}
         style={{
           padding: "12px 16px",
-          borderRadius: 14,
+          borderRadius: "var(--r-xl)",
           background: "var(--card)",
           border: "1px solid var(--line-2)",
           display: "flex",
@@ -497,7 +576,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
             {symBusy ? t(lang, "downloading-symbols") : t(lang, "download-symbols")}
           </button>
         </div>
-        <div dir="rtl" style={{ fontSize: 12, color: "var(--ink-3)", lineHeight: 1.7 }}>
+        <div style={{ fontSize: 12, color: "var(--ink-3)", lineHeight: 1.7 }}>
           {t(lang, "symbols-hint")}
         </div>
         <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)", overflowWrap: "anywhere" }}>
@@ -506,7 +585,6 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
         {symMsg ? (
           <div
             role="status"
-            dir="rtl"
             style={{ fontSize: 12, lineHeight: 1.7, color: symMsg.ok ? "var(--accent-text)" : "#FF9DA8", overflowWrap: "anywhere" }}
           >
             {symMsg.text}
@@ -518,7 +596,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
         aria-label={t(lang, "coverage")}
         style={{
           padding: "12px 16px",
-          borderRadius: 14,
+          borderRadius: "var(--r-xl)",
           background: "var(--card)",
           border: "1px solid var(--line-2)",
           display: "flex",
@@ -620,26 +698,34 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
 
       <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12 }}>
         <div
+          className="fs-card"
+          data-tone={data?.score !== null && data ? "danger" : "ok"}
           style={{
-            display: "flex",
+            flexDirection: "row",
             alignItems: "center",
             gap: 14,
             padding: "14px 16px",
-            borderRadius: 18,
             background: data?.score !== null && data ? "#1D111C" : "var(--card)",
-            border: `1px solid ${data?.score !== null && data ? "#6B2C3E" : "var(--line-2)"}`,
+            borderColor: data?.score !== null && data ? "#6B2C3E" : "var(--line-2)",
             animation: "rise .5s both",
           }}
         >
-          <RiskRing score={data?.score ?? null} />
+          <RiskRing score={data?.score ?? null} lang={lang} />
           <div>
             <div style={{ fontSize: 13, color: data?.score !== null && data ? "#D7B9C4" : "var(--ink-3)" }}>
               {t(lang, "risk-score")}
             </div>
-            <div style={{ fontSize: 20, fontWeight: 700, color: data?.score !== null && data ? "var(--danger-2)" : "var(--ink-3)" }}>
+            <div className="num" style={{ fontSize: 20, fontWeight: 700, color: data?.score !== null && data ? "var(--danger-2)" : "var(--ink-3)" }}>
               {data?.scoreLevel ?? (t(lang, "dash-placeholder"))}
             </div>
             <div style={{ fontSize: 11, color: "var(--ink-4)" }}>{t(lang, "heuristic")}</div>
+            <button
+              type="button"
+              className="fs-why"
+              onClick={() => document.getElementById("top-leads")?.scrollIntoView({ block: "start", behavior: "smooth" })}
+            >
+              {t(lang, "risk-why")}
+            </button>
           </div>
         </div>
         {[
@@ -648,18 +734,21 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
             // A count is only shown when a listing plugin actually ran.
             value: ran(["windows.pstree.PsTree", "windows.pslist.PsList", "linux.pslist.PsList", "mac.pslist.PsList"]) ? data?.procs.length : undefined,
             tone: undefined,
+            sev: undefined,
             note: undefined,
           },
           {
             label: t(lang, "network-connections"),
             value: ran(["windows.netscan.NetScan", "windows.netstat.NetStat", "linux.sockstat.Sockstat", "mac.netstat.Netstat"]) ? data?.net.length : undefined,
             tone: "var(--blue)",
+            sev: undefined,
             note: undefined,
           },
           {
             label: t(lang, "suspicious-memory-regions"),
             value: memHits || (ran(["windows.malware.malfind.Malfind", "windows.malfind.Malfind", "linux.malware.malfind.Malfind", "mac.malfind.Malfind"]) ? 0 : undefined),
             tone: "var(--amber)",
+            sev: "warn",
             note: t(lang, "malfind-needs-validation"),
           },
           {
@@ -669,7 +758,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
             note: undefined,
           },
         ].map((s) => (
-          <article key={s.label} className="stat">
+          <article key={s.label} className="stat" data-tone={s.sev}>
             <div className="stat-label">{s.label}</div>
             <div className="stat-value" style={{ color: s.tone }}>
               {s.value ?? "—"}
@@ -681,20 +770,188 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
         ))}
       </section>
 
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "stretch" }}>
+      {data ? (
+        <section id="top-leads" className="fs-card" aria-label={t(lang, "top-leads")}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+            <h2 className="fs-h2" style={{ margin: 0 }}>
+              {t(lang, "top-leads")}
+            </h2>
+            <span style={{ display: "flex", gap: 8, fontSize: 12 }}>
+              <span style={{ padding: "3px 10px", borderRadius: 99, background: alerts ? "#2A1218" : "#172140", color: alerts ? "#FF9DA8" : "var(--ink-3)" }}>
+                {alerts} {t(lang, "lead-alerts")}
+              </span>
+              <span style={{ padding: "3px 10px", borderRadius: 99, background: "#172140", color: "var(--ink-3)" }}>
+                {observations} {t(lang, "lead-observations")}
+              </span>
+            </span>
+          </div>
+          <div style={{ fontSize: 12, color: "var(--ink-3)", lineHeight: 1.7 }}>{t(lang, "top-leads-hint")}</div>
+          {leads.length === 0 ? (
+            <div style={{ fontSize: 13, color: "var(--ink-3)", lineHeight: 1.7 }}>{t(lang, "leads-none")}</div>
+          ) : (
+            <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 8 }}>
+              {shownLeads.map((lead, index) => (
+                <li
+                  key={lead.key}
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "28px 1fr auto",
+                    gap: 10,
+                    alignItems: "start",
+                    padding: "10px 12px",
+                    borderRadius: 12,
+                    background: "#0C1222",
+                    border: `1px solid ${lead.severity === "review" ? "var(--line-2)" : "#4A2433"}`,
+                  }}
+                >
+                  <span
+                    aria-hidden
+                    style={{ fontFamily: "var(--display)", fontSize: 18, fontWeight: 700, color: leadTone(lead.severity), lineHeight: 1.2 }}
+                  >
+                    {index + 1}
+                  </span>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+                    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                      <b style={{ fontSize: 14 }}>{ar ? lead.titleAr : lead.titleEn}</b>
+                      <span style={{ fontSize: 11, color: leadTone(lead.severity) }}>
+                        ● {leadLabel(lead.severity)}
+                      </span>
+                      {lead.pid !== null ? (
+                        <span dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)" }}>
+                          PID {lead.pid}
+                        </span>
+                      ) : null}
+                      <span dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)" }}>
+                        {lead.ruleIds.join(" ")}
+                      </span>
+                    </div>
+                    <ul dir="ltr" style={{ margin: 0, paddingInlineStart: 16, fontFamily: "var(--mono)", fontSize: 12, color: "#C8D3EE", lineHeight: 1.7, overflowWrap: "anywhere" }}>
+                      {lead.evidence.map((line) => (
+                        <li key={line}>{line}</li>
+                      ))}
+                    </ul>
+                    <div style={{ fontSize: 12, color: "var(--ink-3)", lineHeight: 1.6 }}>
+                      <span style={{ color: "var(--ink-4)" }}>{t(lang, "lead-next")}: </span>
+                      {ar ? lead.nextAr : lead.nextEn}
+                    </div>
+                  </div>
+                  {lead.pid !== null ? (
+                    <button
+                      type="button"
+                      className="btn soft"
+                      onClick={() => setSelected(lead.pid)}
+                      aria-label={`${t(lang, "lead-open-process")} ${lead.name} (PID ${lead.pid})`}
+                    >
+                      {lead.pid}
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                </li>
+              ))}
+            </ol>
+          )}
+          {leads.length > 5 ? (
+            <button type="button" className="btn soft" onClick={() => setAllLeads(!allLeads)} style={{ alignSelf: "flex-start" }}>
+              {allLeads ? t(lang, "leads-show-less") : t(lang, "leads-show-all")}
+            </button>
+          ) : null}
+        </section>
+      ) : null}
+
+      {data ? (
         <section
+          aria-label={t(lang, "lineage-title")}
           style={{
-            flex: "3 1 520px",
-            minWidth: 0,
             padding: 16,
-            borderRadius: 18,
+            borderRadius: "var(--r-xl)",
             background: "var(--card)",
             border: "1px solid var(--line-2)",
             display: "flex",
             flexDirection: "column",
-            gap: 8,
+            gap: 10,
           }}
         >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+            <h2 className="fs-h2" style={{ margin: 0 }}>
+              {t(lang, "lineage-title")}
+            </h2>
+            <span style={{ display: "flex", flexWrap: "wrap", gap: 8, fontSize: 12 }}>
+              <span style={{ padding: "3px 10px", borderRadius: 99, background: lineage.alerts ? "#2A1218" : "#172140", color: lineage.alerts ? "#FF9DA8" : "var(--ink-3)" }}>
+                {lineage.alerts} {t(lang, "lead-alerts")}
+              </span>
+              <span style={{ padding: "3px 10px", borderRadius: 99, background: "#172140", color: "var(--ink-3)" }}>
+                {lineage.observations} {t(lang, "lead-observations")}
+              </span>
+              <span dir="ltr" style={{ padding: "3px 10px", borderRadius: 99, background: "#172140", color: "var(--ink-3)" }}>
+                {lineage.checked} {t(lang, "lineage-checked")} · {lineage.orphans} {t(lang, "lineage-orphans")}
+              </span>
+            </span>
+          </div>
+          <div style={{ fontSize: 12, color: "var(--ink-3)", lineHeight: 1.7 }}>{t(lang, "lineage-hint")}</div>
+          {lineage.rows.length === 0 ? (
+            <div style={{ fontSize: 13, color: "var(--ink-3)", lineHeight: 1.7 }}>{t(lang, "lineage-none")}</div>
+          ) : (
+            <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 8 }}>
+              {shownLineage.map((r) => (
+                <li
+                  key={r.key}
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr auto",
+                    gap: 10,
+                    alignItems: "start",
+                    padding: "10px 12px",
+                    borderRadius: 12,
+                    background: "#0C1222",
+                    border: `1px solid ${r.severity === "alert" ? "#4A2433" : "var(--line-2)"}`,
+                  }}
+                >
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+                    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                      <b style={{ fontSize: 14 }}>{r.name}</b>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          color: r.severity === "alert" ? "var(--danger-2)" : "var(--ink-3)",
+                        }}
+                      >
+                        ● {t(lang, `lineage-signal-${r.signal}`)}
+                      </span>
+                      <span dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)" }}>
+                        PID {r.pid} · PPID {r.ppid}
+                      </span>
+                    </div>
+                    <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 12, color: "#C8D3EE", lineHeight: 1.7, overflowWrap: "anywhere" }}>
+                      {r.evidence}
+                    </div>
+                    <div style={{ fontSize: 12, color: "var(--ink-3)", lineHeight: 1.6 }}>
+                      <span style={{ color: "var(--ink-4)" }}>{t(lang, "lead-next")}: </span>
+                      {ar ? r.nextAr : r.nextEn}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn soft"
+                    onClick={() => setSelected(r.pid)}
+                    aria-label={`${t(lang, "lead-open-process")} ${r.name} (PID ${r.pid})`}
+                  >
+                    {r.pid}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {lineage.rows.length > 5 ? (
+            <button type="button" className="btn soft" onClick={() => setAllLineage(!allLineage)} style={{ alignSelf: "flex-start" }}>
+              {allLineage ? t(lang, "leads-show-less") : t(lang, "leads-show-all")}
+            </button>
+          ) : null}
+        </section>
+      ) : null}
+
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "stretch" }}>
+        <section className="fs-card" style={{ flex: "3 1 520px", minWidth: 0, gap: 8 }}>
           <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
             <h2 className="fs-h2">{t(lang, "process-tree")}</h2>
             <span dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-3)" }}>
@@ -703,8 +960,9 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
           </div>
           <ProcTree
             procs={data?.procs ?? []}
-            selected={data?.selectedPid ?? null}
+            selected={selected ?? data?.selectedPid ?? null}
             onSelect={setSelected}
+            lang={lang}
             note={
               detail?.runs.some((r) => r.plugin.includes("pstree") || r.plugin.includes("pslist"))
                 ? t(lang, "the-listing-plugin-returned-zero-processes-check")
@@ -719,7 +977,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
             flex: "2 1 320px",
             minWidth: 0,
             padding: 16,
-            borderRadius: 18,
+            borderRadius: "var(--r-xl)",
             background: "var(--card-2)",
             border: "1px solid #35416C",
             display: "flex",
@@ -798,7 +1056,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
         </aside>
       </div>
 
-      <section style={{ padding: 16, borderRadius: 18, background: "var(--card)", border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
+      <section className="fs-card">
         <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
           <h2 className="fs-h2">{t(lang, "contradiction-review")}</h2>
           <span style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "review-items-not-proof-of-hiding")}</span>
@@ -823,7 +1081,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
         )}
       </section>
 
-      <section style={{ padding: 16, borderRadius: 18, background: "var(--card)", border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
+      <section className="fs-card">
         <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
           <h2 className="fs-h2">{t(lang, "analyst-notebook")}</h2>
           <span style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "notes-and-tags-on-evidence")}</span>
@@ -916,7 +1174,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
         )}
       </section>
 
-      <section style={{ padding: 16, borderRadius: 18, background: "var(--card)", border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
+      <section className="fs-card">
         <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
           <h2 className="fs-h2">{t(lang, "mitre-att-ck-map")}</h2>
           <span style={{ fontSize: 13, color: "var(--ink-3)" }}>{t(lang, "rule-based-mapping-needs-review")}</span>
@@ -928,7 +1186,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
                 key={a.id}
                 style={{
                   padding: 12,
-                  borderRadius: 14,
+                  borderRadius: "var(--r-xl)",
                   background: a.tone === "danger" ? "var(--danger-bg)" : a.tone === "warn" ? "var(--warn-bg)" : "var(--info-bg)",
                   border: `1px solid ${a.tone === "danger" ? "var(--danger-line)" : a.tone === "warn" ? "var(--warn-line)" : "var(--info-line)"}`,
                 }}
@@ -949,7 +1207,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
       <RelationshipGraph caseId={data?.id ?? ""} ar={ar} />
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 14 }}>
-        <section style={{ flex: "3 1 480px", minWidth: 0, padding: 16, borderRadius: 18, background: "var(--card)", border: "1px solid var(--line-2)" }}>
+        <section style={{ flex: "3 1 480px", minWidth: 0, padding: 16, borderRadius: "var(--r-xl)", background: "var(--card)", border: "1px solid var(--line-2)" }}>
           <h2 style={{ margin: "0 0 8px", fontSize: 17 }}>{t(lang, "network-connections")}</h2>
           <div className="table-wrap">
             <table dir="ltr" style={{ width: "100%", minWidth: 460, borderCollapse: "collapse", fontFamily: "var(--mono)", fontSize: 12, textAlign: "left" }}>
@@ -1001,7 +1259,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
             </table>
           </div>
         </section>
-        <section style={{ flex: "2 1 320px", minWidth: 0, padding: 16, borderRadius: 18, background: "var(--card)", border: "1px solid var(--line-2)" }}>
+        <section style={{ flex: "2 1 320px", minWidth: 0, padding: 16, borderRadius: "var(--r-xl)", background: "var(--card)", border: "1px solid var(--line-2)" }}>
           <h2 style={{ margin: "0 0 10px", fontSize: 17 }}>
             {t(lang, "timeline")} <span style={{ fontSize: 12, fontWeight: 400, color: "var(--ink-3)" }}>UTC</span>
           </h2>
@@ -1083,7 +1341,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
         </div>
       ) : null}
 
-      <section style={{ padding: 16, borderRadius: 18, background: "var(--card)", border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
+      <section className="fs-card">
         <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
           <h2 className="fs-h2">{t(lang, "persistence-analysis")}</h2>
           <span style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "persistence-sub")}</span>

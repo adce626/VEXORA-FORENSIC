@@ -13,6 +13,7 @@ const ITEMS: { route: Route; icon: IconName; key: string }[] = [
   { route: "archive", icon: "archive", key: "nav-archive" },
   { route: "compare", icon: "archive", key: "nav-compare" },
   { route: "ioc", icon: "archive", key: "nav-ioc" },
+  { route: "flags", icon: "analysis", key: "nav-flags" },
   { route: "plugins", icon: "plugins", key: "nav-plugins" },
   { route: "reports", icon: "reports", key: "nav-reports" },
   { route: "settings", icon: "settings", key: "nav-settings" },

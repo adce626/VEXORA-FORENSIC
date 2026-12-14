@@ -128,7 +128,7 @@ export function QuestionsPage() {
 
       {error ? <div style={{ color: "#FF9DA8", fontSize: 13 }}>{error}</div> : null}
       {!caseId || !ipc.isDesktop() ? (
-        <div style={{ padding: 16, borderRadius: 14, background: card, border: "1px solid var(--line-2)", color: "var(--ink-3)" }}>
+        <div style={{ padding: 16, borderRadius: "var(--r-xl)", background: card, border: "1px solid var(--line-2)", color: "var(--ink-3)" }}>
           {t(lang, "open-a-case-to-answer")}
         </div>
       ) : null}
@@ -137,7 +137,7 @@ export function QuestionsPage() {
         <>
           <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             {questions.map((q) => (
-              <article key={q.id} style={{ padding: "12px 16px", borderRadius: 14, background: card, border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 6 }}>
+              <article key={q.id} style={{ padding: "12px 16px", borderRadius: "var(--r-xl)", background: card, border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 6 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
                   <b style={{ fontSize: 14 }}>{q.prompt}</b>
                   <span style={{ fontSize: 11.5, padding: "2px 10px", borderRadius: 99, background: "#1A2443", color: STATUS_TINT[q.status] ?? "var(--ink-2)" }}>
@@ -160,7 +160,7 @@ export function QuestionsPage() {
             ))}
           </section>
 
-          <section style={{ padding: "14px 16px", borderRadius: 14, background: card, border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
+          <section style={{ padding: "14px 16px", borderRadius: "var(--r-xl)", background: card, border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
             <div>
               <h2 className="fs-h2" style={{ margin: 0 }}>{t(lang, "injection-lab")}</h2>
               <div style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "injection-lab-sub")}</div>
@@ -216,7 +216,7 @@ export function QuestionsPage() {
             {lab ? <div style={{ fontSize: 11, color: "var(--ink-4)" }}>{lab.note}</div> : null}
           </section>
 
-          <section style={{ padding: "14px 16px", borderRadius: 14, background: card, border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
+          <section style={{ padding: "14px 16px", borderRadius: "var(--r-xl)", background: card, border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
             <div>
               <h2 className="fs-h2" style={{ margin: 0 }}>{t(lang, "evtx-link")}</h2>
               <div style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "evtx-sub")}</div>

@@ -9,6 +9,9 @@
 //! The key is created once, on first seal, and stored in the app data folder
 //! (never in a case folder and never in the database). Losing it only means
 //! older seals verify as "unsigned" — nothing is destroyed.
+//!
+//! On Windows the private seed is encrypted at rest with DPAPI, so a copy of
+//! `analyst.key` cannot be read on another account or machine.
 
 use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
 
@@ -18,19 +21,54 @@ use std::path::{Path, PathBuf};
 const KEY_FILE: &str = "analyst.key";
 const PUB_FILE: &str = "analyst.pub";
 
+fn write_private_key(data_dir: &Path, seed: &[u8; 32]) -> Result<(), String> {
+    let key_path = data_dir.join(KEY_FILE);
+    #[cfg(windows)]
+    {
+        let enc = crate::dpapi::protect(seed).map_err(|e| format!("تعذر تشفير المفتاح: {e}"))?;
+        fs::write(&key_path, &enc).map_err(|e| format!("تعذر حفظ المفتاح الخاص: {e}"))?;
+    }
+    #[cfg(not(windows))]
+    {
+        fs::write(&key_path, seed).map_err(|e| format!("تعذر حفظ المفتاح الخاص: {e}"))?;
+    }
+    Ok(())
+}
+
 /// Loads the analyst keypair, creating it on first use. Returns the signing
 /// key and its verifying key.
 pub fn load_or_create(data_dir: &Path) -> Result<(SigningKey, VerifyingKey), String> {
     let key_path = data_dir.join(KEY_FILE);
     let pub_path = data_dir.join(PUB_FILE);
     if key_path.exists() && pub_path.exists() {
-        let seed = fs::read(&key_path).map_err(|e| format!("تعذر قراءة مفتاح Analyst: {e}"))?;
-        if seed.len() != 32 {
-            return Err("مفتاح Analyst تالف (طول خاطئ).".to_string());
-        }
-        let mut bytes = [0u8; 32];
-        bytes.copy_from_slice(&seed);
-        let signing = SigningKey::from_bytes(&bytes);
+        let raw = fs::read(&key_path).map_err(|e| format!("تعذر قراءة مفتاح Analyst: {e}"))?;
+        let seed_bytes: [u8; 32] = if raw.len() == 32 {
+            // Legacy plaintext seed: migrate to the encrypted form on Windows.
+            let mut s = [0u8; 32];
+            s.copy_from_slice(&raw);
+            #[cfg(windows)]
+            {
+                let _ = write_private_key(data_dir, &s);
+            }
+            s
+        } else {
+            #[cfg(windows)]
+            {
+                let dec = crate::dpapi::unprotect(&raw)
+                    .map_err(|e| format!("تعذر فك تشفير مفتاح Analyst: {e}"))?;
+                if dec.len() != 32 {
+                    return Err("مفتاح Analyst تالف (طول خاطئ).".to_string());
+                }
+                let mut s = [0u8; 32];
+                s.copy_from_slice(&dec);
+                s
+            }
+            #[cfg(not(windows))]
+            {
+                return Err("مفتاح Analyst تالف (طول خاطئ).".to_string());
+            }
+        };
+        let signing = SigningKey::from_bytes(&seed_bytes);
         let verifying = signing.verifying_key();
         // Keep the stored public key in sync (in case it was edited).
         let _ = fs::write(&pub_path, verifying.to_bytes());
@@ -41,7 +79,7 @@ pub fn load_or_create(data_dir: &Path) -> Result<(SigningKey, VerifyingKey), Str
     getrandom::getrandom(&mut seed).map_err(|e| format!("تعذر توليد مفتاح Analyst: {e}"))?;
     let signing = SigningKey::from_bytes(&seed);
     let verifying = signing.verifying_key();
-    fs::write(&key_path, signing.to_bytes()).map_err(|e| format!("تعذر حفظ المفتاح الخاص: {e}"))?;
+    write_private_key(data_dir, &seed)?;
     fs::write(&pub_path, verifying.to_bytes())
         .map_err(|e| format!("تعذر حفظ المفتاح العام: {e}"))?;
     Ok((signing, verifying))

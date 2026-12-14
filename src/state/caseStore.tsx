@@ -14,6 +14,12 @@ import * as ipc from "../lib/ipc";
 
 type Busy = null | "hash" | "case" | "info" | "scan";
 
+/** One bar segment: the plugin at this index and where it stands. */
+export type ScanSegment = {
+  plugin: string;
+  state: string;
+};
+
 type CaseStore = {
   image: ipc.ImageMeta | null;
   sha256: string | null;
@@ -25,6 +31,8 @@ type CaseStore = {
   engine: ipc.VolProbe | null;
   engineError: string | null;
   scan: ipc.ScanProgress | null;
+  /** One entry per planned plugin, filled as the scan reports each index. */
+  scanSegments: ScanSegment[];
   verdict: ipc.ImageVerdict | null;
   osDetection: ipc.OsDetection | null;
   verifying: boolean;
@@ -57,6 +65,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
   const [engine, setEngine] = useState<ipc.VolProbe | null>(null);
   const [engineError, setEngineError] = useState<string | null>(null);
   const [scan, setScan] = useState<ipc.ScanProgress | null>(null);
+  const [scanSegments, setScanSegments] = useState<ScanSegment[]>([]);
   const [verdict, setVerdict] = useState<ipc.ImageVerdict | null>(null);
   const [osDetection, setOsDetection] = useState<ipc.OsDetection | null>(null);
   const [verifying, setVerifying] = useState(false);
@@ -86,6 +95,15 @@ export function CaseProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     ipc
       .onScanProgress((p) => {
+        // Keep one segment per plugin index, so the bar shows where the scan
+        // stopped instead of one anonymous fill.
+        setScanSegments((old) => {
+          const next = Array.from({ length: Math.max(p.total, old.length) }, (_, i) =>
+            old[i] ?? { plugin: "", state: "pending" },
+          );
+          next[p.index] = { plugin: p.plugin, state: p.state };
+          return next;
+        });
         const finished = p.state !== "running" && p.done >= p.total;
         setScan(finished ? null : p);
       })
@@ -217,6 +235,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
         return;
       }
       setError(null);
+      setScanSegments([]);
       try {
         setVerdict(null);
         setBusy("case");
@@ -267,6 +286,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
   const resumeScan = useCallback(async () => {
     if (!detail || !ipc.isDesktop()) return;
     setError(null);
+    setScanSegments([]);
     setBusy("scan");
     try {
       const updated = await ipc.runScan({
@@ -304,6 +324,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
     const failed = detail.runs.filter((run) => !run.ok).map((run) => run.plugin);
     if (failed.length === 0) return;
     setError(null);
+    setScanSegments([]);
     setBusy("scan");
     try {
       const updated = await ipc.runScan({
@@ -379,6 +400,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
       engine,
       engineError,
       scan,
+      scanSegments,
       verdict,
     osDetection,
       verifying,
@@ -405,6 +427,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
       engine,
       engineError,
       scan,
+      scanSegments,
       verdict,
       verifying,
       chooseImage,

@@ -1,0 +1,2119 @@
+{
+ "source": "Win11Dump.mem (Windows 11, build 22000, 2022-07-18)",
+ "sha256": "0f00815b8f78f30a63d742c73152474b2a3c35183dbb1d92c8fc6a81fa3de9f1",
+ "plugins": [
+  "windows.pstree.PsTree",
+  "windows.pslist.PsList",
+  "windows.cmdline.CmdLine",
+  "windows.netscan.NetScan",
+  "windows.malware.malfind.Malfind"
+ ],
+ "procs": [
+  {
+   "pid": 4,
+   "ppid": 0,
+   "name": "System",
+   "path": null,
+   "cmd": null,
+   "createdUtc": "2022-07-18T23:09:54+00:00",
+   "depth": 0
+  },
+  {
+   "pid": 124,
+   "ppid": 4,
+   "name": "Registry",
+   "path": null,
+   "cmd": null,
+   "createdUtc": "2022-07-18T23:09:53+00:00",
+   "depth": 1
+  },
+  {
+   "pid": 376,
+   "ppid": 4,
+   "name": "smss.exe",
+   "path": "\\SystemRoot\\System32\\smss.exe",
+   "cmd": "\\SystemRoot\\System32\\smss.exe",
+   "createdUtc": "2022-07-18T23:09:54+00:00",
+   "depth": 1
+  },
+  {
+   "pid": 464,
+   "ppid": 5532,
+   "name": "SearchProtocol",
+   "path": "C:\\Windows\\System32\\SearchProtocolHost.exe",
+   "cmd": "\"C:\\Windows\\System32\\SearchProtocolHost.exe\" Global\\UsGthrFltPipeMssGthrPipe3_ Global\\UsGthrCtrlFltPipeMssGthrPipe3 1 -2147483646 \"Software\\Microsoft\\Windows Search\" \"Mozilla/4.0 (compatible; MSIE 6.0; Windows NT; MS Search 4.0 Robot)\" \"C:\\ProgramData\\Microsoft\\Search\\Data\\Temp\\usgthrsvc\" \"DownLevelDaemon\" ",
+   "createdUtc": "2022-07-18T23:26:01+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 484,
+   "ppid": 668,
+   "name": "LogonUI.exe",
+   "path": null,
+   "cmd": null,
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 1
+  },
+  {
+   "pid": 488,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\System32\\svchost.exe",
+   "cmd": "C:\\Windows\\System32\\svchost.exe -k LocalServiceNetworkRestricted -p",
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 496,
+   "ppid": 484,
+   "name": "csrss.exe",
+   "path": "C:\\Windows\\system32\\csrss.exe",
+   "cmd": "%SystemRoot%\\system32\\csrss.exe ObjectDirectory=\\Windows SharedSection=1024,20480,768 Windows=On SubSystemType=Windows ServerDll=basesrv,1 ServerDll=winsrv:UserServerDllInitialization,3 ServerDll=sxssrv,4 ProfileControl=Off MaxRequestThreads=16",
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 2
+  },
+  {
+   "pid": 516,
+   "ppid": 760,
+   "name": "MoUsoCoreWorke",
+   "path": "C:\\Windows\\uus\\AMD64\\MoUsoCoreWorker.exe",
+   "cmd": "C:\\Windows\\uus\\AMD64\\MoUsoCoreWorker.exe",
+   "createdUtc": "2022-07-18T23:23:56+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 564,
+   "ppid": 668,
+   "name": "dwm.exe",
+   "path": "C:\\Windows\\system32\\dwm.exe",
+   "cmd": "\"dwm.exe\"",
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 1
+  },
+  {
+   "pid": 568,
+   "ppid": 484,
+   "name": "wininit.exe",
+   "path": "C:\\Windows\\system32\\wininit.exe",
+   "cmd": "wininit.exe",
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 2
+  },
+  {
+   "pid": 588,
+   "ppid": 560,
+   "name": "csrss.exe",
+   "path": "C:\\Windows\\system32\\csrss.exe",
+   "cmd": "%SystemRoot%\\system32\\csrss.exe ObjectDirectory=\\Windows SharedSection=1024,20480,768 Windows=On SubSystemType=Windows ServerDll=basesrv,1 ServerDll=winsrv:UserServerDllInitialization,3 ServerDll=sxssrv,4 ProfileControl=Off MaxRequestThreads=16",
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 0
+  },
+  {
+   "pid": 668,
+   "ppid": 560,
+   "name": "winlogon.exe",
+   "path": "C:\\Windows\\system32\\winlogon.exe",
+   "cmd": "winlogon.exe",
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 0
+  },
+  {
+   "pid": 712,
+   "ppid": 568,
+   "name": "services.exe",
+   "path": "C:\\Windows\\system32\\services.exe",
+   "cmd": "C:\\Windows\\system32\\services.exe",
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 3
+  },
+  {
+   "pid": 732,
+   "ppid": 760,
+   "name": "taskhostw.exe",
+   "path": "C:\\Windows\\system32\\taskhostw.exe",
+   "cmd": "taskhostw.exe {222A245B-E637-4AE9-A93F-A59CA119A75E}",
+   "createdUtc": "2022-07-18T23:10:01+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 736,
+   "ppid": 568,
+   "name": "lsass.exe",
+   "path": "C:\\Windows\\system32\\lsass.exe",
+   "cmd": "C:\\Windows\\system32\\lsass.exe",
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 3
+  },
+  {
+   "pid": 760,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\system32\\svchost.exe",
+   "cmd": "C:\\Windows\\system32\\svchost.exe -k netsvcs -p",
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 816,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\system32\\svchost.exe",
+   "cmd": "C:\\Windows\\system32\\svchost.exe -k UnistackSvcGroup",
+   "createdUtc": "2022-07-18T23:10:01+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 856,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\system32\\svchost.exe",
+   "cmd": "C:\\Windows\\system32\\svchost.exe -k DcomLaunch -p",
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 884,
+   "ppid": 568,
+   "name": "fontdrvhost.ex",
+   "path": "C:\\Windows\\system32\\fontdrvhost.exe",
+   "cmd": "\"fontdrvhost.exe\"",
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 3
+  },
+  {
+   "pid": 892,
+   "ppid": 668,
+   "name": "fontdrvhost.ex",
+   "path": "C:\\Windows\\system32\\fontdrvhost.exe",
+   "cmd": "\"fontdrvhost.exe\"",
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 1
+  },
+  {
+   "pid": 988,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\system32\\svchost.exe",
+   "cmd": "C:\\Windows\\system32\\svchost.exe -k RPCSS -p",
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 1120,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\system32\\svchost.exe",
+   "cmd": "C:\\Windows\\system32\\svchost.exe -k LocalServiceNoNetwork -p",
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 1156,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\system32\\svchost.exe",
+   "cmd": "C:\\Windows\\system32\\svchost.exe -k LocalServiceNoNetworkFirewall -p",
+   "createdUtc": "2022-07-18T23:10:00+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 1180,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\System32\\svchost.exe",
+   "cmd": "C:\\Windows\\System32\\svchost.exe -k LocalSystemNetworkRestricted -p",
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 1292,
+   "ppid": 856,
+   "name": "RuntimeBroker.",
+   "path": "C:\\Windows\\System32\\RuntimeBroker.exe",
+   "cmd": "C:\\Windows\\System32\\RuntimeBroker.exe -Embedding",
+   "createdUtc": "2022-07-18T23:25:33+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 1300,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\system32\\svchost.exe",
+   "cmd": "C:\\Windows\\system32\\svchost.exe -k LocalService -p",
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 1360,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\System32\\svchost.exe",
+   "cmd": "C:\\Windows\\System32\\svchost.exe -k netprofm -p",
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 1468,
+   "ppid": 6216,
+   "name": "msedgewebview2",
+   "path": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe",
+   "cmd": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe\" --type=gpu-process --noerrdialogs --user-data-dir=\"C:\\Users\\passb\\AppData\\Local\\Packages\\MicrosoftWindows.Client.WebExperience_cw5n1h2txyewy\\LocalState\\EBWebView\" --webview-exe-name=Widgets.exe --webview-exe-version=421.20070.375.0 --embedded-browser-webview=1 --embedded-browser-webview-dpi-awareness=2 --gpu-preferences=UAAAAAAAAADgAAAYAAAAAAAAAAAAAAAAAABgAAAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEgAAAAAAAAASAAAAAAAAAAYAAAAAgAAABAAAAAAAAAAGAAAAAAAAAAQAAAAAAAAAAAAAAAOAAAAEAAAAAAAAAABAAAADgAAAAgAAAAAAAAACAAAAAAAAAA= --mojo-platform-channel-handle=1964 --field-trial-handle=1956,i,12059258851688907467,14812799489481897731,131072 --enable-features=msWebView2TreatAppSuspendAsDeviceSuspend /prefetch:2",
+   "createdUtc": "2022-07-18T23:25:04+00:00",
+   "depth": 7
+  },
+  {
+   "pid": 1500,
+   "ppid": 6216,
+   "name": "msedgewebview2",
+   "path": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe",
+   "cmd": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe\" --type=crashpad-handler --user-data-dir=C:\\Users\\passb\\AppData\\Local\\Packages\\MicrosoftWindows.Client.WebExperience_cw5n1h2txyewy\\LocalState\\EBWebView /prefetch:7 --monitor-self-annotation=ptype=crashpad-handler --database=C:\\Users\\passb\\AppData\\Local\\Packages\\MicrosoftWindows.Client.WebExperience_cw5n1h2txyewy\\LocalState\\EBWebView\\Crashpad --annotation=IsOfficialBuild=1 --annotation=channel= --annotation=chromium-version=103.0.5060.114 \"--annotation=exe=C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe\" --annotation=plat=Win64 \"--annotation=prod=Edge WebView2\" --annotation=ver=103.0.1264.62 --initial-client-data=0x104,0x108,0x10c,0xe0,0x114,0x7ffb2f59a0b8,0x7ffb2f59a0c8,0x7ffb2f59a0d8",
+   "createdUtc": "2022-07-18T23:25:03+00:00",
+   "depth": 7
+  },
+  {
+   "pid": 1596,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\system32\\svchost.exe",
+   "cmd": "C:\\Windows\\system32\\svchost.exe -k NetworkService -p",
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 1604,
+   "ppid": 4,
+   "name": "MemCompression",
+   "path": null,
+   "cmd": null,
+   "createdUtc": "2022-07-18T23:09:59+00:00",
+   "depth": 1
+  },
+  {
+   "pid": 1736,
+   "ppid": 6524,
+   "name": "msedge.exe",
+   "path": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+   "cmd": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=renderer --disable-client-side-phishing-detection --instant-process --display-capture-permissions-policy-allowed --js-flags=--ms-user-locale= --lang=en-US --device-scale-factor=1 --num-raster-threads=2 --enable-main-frame-before-activation --renderer-client-id=9 --launch-time-ticks=950156344 --mojo-platform-channel-handle=3276 --field-trial-handle=2036,i,1821482466220351189,13151075718075801326,131072 /prefetch:1",
+   "createdUtc": "2022-07-18T23:25:43+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 1744,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\System32\\svchost.exe",
+   "cmd": "C:\\Windows\\System32\\svchost.exe -k LocalServiceNetworkRestricted -p",
+   "createdUtc": "2022-07-18T23:10:00+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 1752,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\System32\\svchost.exe",
+   "cmd": "C:\\Windows\\System32\\svchost.exe -k NetworkService -p",
+   "createdUtc": "2022-07-18T23:10:00+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 1760,
+   "ppid": 712,
+   "name": "SgrmBroker.exe",
+   "path": "C:\\Windows\\system32\\SgrmBroker.exe",
+   "cmd": "C:\\Windows\\system32\\SgrmBroker.exe",
+   "createdUtc": "2022-07-18T23:12:00+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 1812,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\system32\\svchost.exe",
+   "cmd": "C:\\Windows\\system32\\svchost.exe -k LocalServiceNetworkRestricted -p",
+   "createdUtc": "2022-07-18T23:10:00+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 1828,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\System32\\svchost.exe",
+   "cmd": "C:\\Windows\\System32\\svchost.exe -k LocalServiceNetworkRestricted -p",
+   "createdUtc": "2022-07-18T23:10:00+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 1928,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\system32\\svchost.exe",
+   "cmd": "C:\\Windows\\system32\\svchost.exe -k appmodel -p",
+   "createdUtc": "2022-07-18T23:10:00+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 1948,
+   "ppid": 4788,
+   "name": "Microsoft.Shar",
+   "path": null,
+   "cmd": null,
+   "createdUtc": "2022-07-18T23:10:16+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 2004,
+   "ppid": 712,
+   "name": "spoolsv.exe",
+   "path": "C:\\Windows\\System32\\spoolsv.exe",
+   "cmd": "C:\\Windows\\System32\\spoolsv.exe",
+   "createdUtc": "2022-07-18T23:10:00+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 2180,
+   "ppid": 856,
+   "name": "Calculator.exe",
+   "path": "C:\\Program Files\\WindowsApps\\Microsoft.WindowsCalculator_10.2012.21.0_x64__8wekyb3d8bbwe\\Calculator.exe",
+   "cmd": "\"C:\\Program Files\\WindowsApps\\Microsoft.WindowsCalculator_10.2012.21.0_x64__8wekyb3d8bbwe\\Calculator.exe\" -ServerName:App.AppXsm3pg4n7er43kdh1qp4e79f1j7am68r8.mca",
+   "createdUtc": "2022-07-18T23:25:33+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 2228,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\system32\\svchost.exe",
+   "cmd": "C:\\Windows\\system32\\svchost.exe -k NetworkService -p",
+   "createdUtc": "2022-07-18T23:10:00+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 2240,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\System32\\svchost.exe",
+   "cmd": "C:\\Windows\\System32\\svchost.exe -k utcsvc -p",
+   "createdUtc": "2022-07-18T23:10:00+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 2260,
+   "ppid": 6524,
+   "name": "msedge.exe",
+   "path": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+   "cmd": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=crashpad-handler \"--user-data-dir=C:\\Users\\passb\\AppData\\Local\\Microsoft\\Edge\\User Data\" /prefetch:7 --monitor-self-annotation=ptype=crashpad-handler \"--database=C:\\Users\\passb\\AppData\\Local\\Microsoft\\Edge\\User Data\\Crashpad\" --annotation=IsOfficialBuild=1 --annotation=channel= --annotation=chromium-version=103.0.5060.114 \"--annotation=exe=C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --annotation=plat=Win64 \"--annotation=prod=Microsoft Edge\" --annotation=ver=103.0.1264.62 --initial-client-data=0x100,0x104,0x108,0xdc,0x19c,0x7ffb2f59a0b8,0x7ffb2f59a0c8,0x7ffb2f59a0d8",
+   "createdUtc": "2022-07-18T23:14:58+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 2316,
+   "ppid": 712,
+   "name": "MsMpEng.exe",
+   "path": "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.2205.7-0\\MsMpEng.exe",
+   "cmd": "\"C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.2205.7-0\\MsMpEng.exe\"",
+   "createdUtc": "2022-07-18T23:10:00+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 2500,
+   "ppid": 856,
+   "name": "UserOOBEBroker",
+   "path": "C:\\Windows\\System32\\oobe\\UserOOBEBroker.exe",
+   "cmd": "C:\\Windows\\System32\\oobe\\UserOOBEBroker.exe -Embedding",
+   "createdUtc": "2022-07-18T23:25:47+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 2560,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\System32\\svchost.exe",
+   "cmd": "C:\\Windows\\System32\\svchost.exe -k LocalServiceNetworkRestricted -p",
+   "createdUtc": "2022-07-18T23:12:01+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 2688,
+   "ppid": 2240,
+   "name": "AggregatorHost",
+   "path": "C:\\Windows\\System32\\AggregatorHost.exe",
+   "cmd": "AggregatorHost.exe",
+   "createdUtc": "2022-07-18T23:10:00+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 2708,
+   "ppid": 856,
+   "name": "dllhost.exe",
+   "path": "C:\\Windows\\system32\\DllHost.exe",
+   "cmd": "C:\\Windows\\system32\\DllHost.exe /Processid:{3AD05575-8857-4850-9277-11B85BDB8E09}",
+   "createdUtc": "2022-07-18T23:16:28+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 2720,
+   "ppid": 6524,
+   "name": "msedge.exe",
+   "path": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+   "cmd": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=utility --utility-sub-type=asset_store.mojom.AssetStoreService --lang=en-US --service-sandbox-type=entity_extraction --mojo-platform-channel-handle=5144 --field-trial-handle=2036,i,1821482466220351189,13151075718075801326,131072 /prefetch:8",
+   "createdUtc": "2022-07-18T23:25:43+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 2740,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\system32\\svchost.exe",
+   "cmd": "C:\\Windows\\system32\\svchost.exe -k wsappx -p",
+   "createdUtc": "2022-07-18T23:10:01+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 2792,
+   "ppid": 856,
+   "name": "WmiPrvSE.exe",
+   "path": "C:\\Windows\\system32\\wbem\\wmiprvse.exe",
+   "cmd": "C:\\Windows\\system32\\wbem\\wmiprvse.exe",
+   "createdUtc": "2022-07-18T23:25:00+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 2924,
+   "ppid": 760,
+   "name": "sihost.exe",
+   "path": "C:\\Windows\\system32\\sihost.exe",
+   "cmd": "sihost.exe",
+   "createdUtc": "2022-07-18T23:10:01+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 3180,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\system32\\svchost.exe",
+   "cmd": "C:\\Windows\\system32\\svchost.exe -k defragsvc",
+   "createdUtc": "2022-07-18T23:23:59+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 3208,
+   "ppid": 668,
+   "name": "userinit.exe",
+   "path": null,
+   "cmd": null,
+   "createdUtc": "2022-07-18T23:10:01+00:00",
+   "depth": 1
+  },
+  {
+   "pid": 3244,
+   "ppid": 3208,
+   "name": "explorer.exe",
+   "path": "C:\\Windows\\Explorer.EXE",
+   "cmd": "C:\\Windows\\Explorer.EXE",
+   "createdUtc": "2022-07-18T23:10:01+00:00",
+   "depth": 2
+  },
+  {
+   "pid": 3376,
+   "ppid": 856,
+   "name": "SearchHost.exe",
+   "path": "C:\\Windows\\SystemApps\\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\\SearchHost.exe",
+   "cmd": "\"C:\\Windows\\SystemApps\\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\\SearchHost.exe\" -ServerName:CortanaUI.AppXstmwaab17q5s3y22tp6apqz7a45vwv65.mca",
+   "createdUtc": "2022-07-18T23:10:02+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 3404,
+   "ppid": 1180,
+   "name": "ctfmon.exe",
+   "path": "C:\\Windows\\system32\\ctfmon.exe",
+   "cmd": "\"ctfmon.exe\"",
+   "createdUtc": "2022-07-18T23:10:01+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 3420,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\System32\\svchost.exe",
+   "cmd": "C:\\Windows\\System32\\svchost.exe -k LocalServiceNetworkRestricted",
+   "createdUtc": "2022-07-18T23:10:01+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 3456,
+   "ppid": 856,
+   "name": "smartscreen.ex",
+   "path": "C:\\Windows\\System32\\smartscreen.exe",
+   "cmd": "C:\\Windows\\System32\\smartscreen.exe -Embedding",
+   "createdUtc": "2022-07-18T23:25:43+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 3708,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\system32\\svchost.exe",
+   "cmd": "C:\\Windows\\system32\\svchost.exe -k ClipboardSvcGroup -p",
+   "createdUtc": "2022-07-18T23:10:01+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 3732,
+   "ppid": 856,
+   "name": "StartMenuExper",
+   "path": "C:\\Windows\\SystemApps\\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\\StartMenuExperienceHost.exe",
+   "cmd": "\"C:\\Windows\\SystemApps\\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\\StartMenuExperienceHost.exe\" -ServerName:App.AppXywbrabmsek0gm3tkwpr5kwzbs55tkqay.mca",
+   "createdUtc": "2022-07-18T23:10:02+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 4172,
+   "ppid": 856,
+   "name": "RuntimeBroker.",
+   "path": "C:\\Windows\\System32\\RuntimeBroker.exe",
+   "cmd": "C:\\Windows\\System32\\RuntimeBroker.exe -Embedding",
+   "createdUtc": "2022-07-18T23:10:02+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 4248,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\system32\\svchost.exe",
+   "cmd": "C:\\Windows\\system32\\svchost.exe -k UdkSvcGroup",
+   "createdUtc": "2022-07-18T23:10:02+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 4256,
+   "ppid": 856,
+   "name": "RuntimeBroker.",
+   "path": "C:\\Windows\\System32\\RuntimeBroker.exe",
+   "cmd": "C:\\Windows\\System32\\RuntimeBroker.exe -Embedding",
+   "createdUtc": "2022-07-18T23:10:02+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 4312,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\system32\\svchost.exe",
+   "cmd": "C:\\Windows\\system32\\svchost.exe -k osprivacy -p",
+   "createdUtc": "2022-07-18T23:10:02+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 4556,
+   "ppid": 856,
+   "name": "dllhost.exe",
+   "path": "C:\\Windows\\system32\\DllHost.exe",
+   "cmd": "C:\\Windows\\system32\\DllHost.exe /Processid:{973D20D7-562D-44B9-B70B-5A0F49CCDF3F}",
+   "createdUtc": "2022-07-18T23:10:02+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 4788,
+   "ppid": 3244,
+   "name": "OneDrive.exe",
+   "path": "C:\\Users\\passb\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe",
+   "cmd": "\"C:\\Users\\passb\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe\" /background",
+   "createdUtc": "2022-07-18T23:10:14+00:00",
+   "depth": 3
+  },
+  {
+   "pid": 5104,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\system32\\svchost.exe",
+   "cmd": "C:\\Windows\\system32\\svchost.exe -k LocalServiceAndNoImpersonation -p",
+   "createdUtc": "2022-07-18T23:11:14+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 5280,
+   "ppid": 996,
+   "name": "osf64.exe",
+   "path": "C:\\Program Files\\OSForensics\\osf64.exe",
+   "cmd": "\"C:\\Program Files\\OSForensics\\osf64.exe\" ",
+   "createdUtc": "2022-07-18T23:16:46+00:00",
+   "depth": 0
+  },
+  {
+   "pid": 5316,
+   "ppid": 856,
+   "name": "LockApp.exe",
+   "path": "C:\\Windows\\SystemApps\\Microsoft.LockApp_cw5n1h2txyewy\\LockApp.exe",
+   "cmd": "\"C:\\Windows\\SystemApps\\Microsoft.LockApp_cw5n1h2txyewy\\LockApp.exe\" -ServerName:WindowsDefaultLockScreen.AppX7y4nbzq37zn4ks9k7amqjywdat7d3j2z.mca",
+   "createdUtc": "2022-07-18T23:10:03+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 5392,
+   "ppid": 856,
+   "name": "RuntimeBroker.",
+   "path": "C:\\Windows\\System32\\RuntimeBroker.exe",
+   "cmd": "C:\\Windows\\System32\\RuntimeBroker.exe -Embedding",
+   "createdUtc": "2022-07-18T23:10:03+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 5532,
+   "ppid": 712,
+   "name": "SearchIndexer.",
+   "path": "C:\\Windows\\system32\\SearchIndexer.exe",
+   "cmd": "C:\\Windows\\system32\\SearchIndexer.exe /Embedding",
+   "createdUtc": "2022-07-18T23:10:03+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 5548,
+   "ppid": 712,
+   "name": "svchost.exe",
+   "path": "C:\\Windows\\system32\\svchost.exe",
+   "cmd": "C:\\Windows\\system32\\svchost.exe -k LocalService -p",
+   "createdUtc": "2022-07-18T23:10:03+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 5832,
+   "ppid": 712,
+   "name": "NisSrv.exe",
+   "path": "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.2205.7-0\\NisSrv.exe",
+   "cmd": "\"C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.2205.7-0\\NisSrv.exe\"",
+   "createdUtc": "2022-07-18T23:10:04+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 5840,
+   "ppid": 856,
+   "name": "SystemSettings",
+   "path": "C:\\Windows\\ImmersiveControlPanel\\SystemSettings.exe",
+   "cmd": "\"C:\\Windows\\ImmersiveControlPanel\\SystemSettings.exe\" -ServerName:microsoft.windows.immersivecontrolpanel",
+   "createdUtc": "2022-07-18T23:25:47+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 6032,
+   "ppid": 3244,
+   "name": "SecurityHealth",
+   "path": "C:\\Windows\\System32\\SecurityHealthSystray.exe",
+   "cmd": "\"C:\\Windows\\System32\\SecurityHealthSystray.exe\" ",
+   "createdUtc": "2022-07-18T23:10:13+00:00",
+   "depth": 3
+  },
+  {
+   "pid": 6056,
+   "ppid": 712,
+   "name": "SecurityHealth",
+   "path": "C:\\Windows\\system32\\SecurityHealthService.exe",
+   "cmd": "C:\\Windows\\system32\\SecurityHealthService.exe",
+   "createdUtc": "2022-07-18T23:10:13+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 6088,
+   "ppid": 712,
+   "name": "msiexec.exe",
+   "path": "C:\\Windows\\system32\\msiexec.exe",
+   "cmd": "C:\\Windows\\system32\\msiexec.exe /V",
+   "createdUtc": "2022-07-18T23:23:59+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 6104,
+   "ppid": 3244,
+   "name": "msedge.exe",
+   "path": null,
+   "cmd": null,
+   "createdUtc": "2022-07-18T23:10:13+00:00",
+   "depth": 3
+  },
+  {
+   "pid": 6216,
+   "ppid": 7548,
+   "name": "msedgewebview2",
+   "path": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe",
+   "cmd": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe\" --embedded-browser-webview=1 --webview-exe-name=Widgets.exe --webview-exe-version=421.20070.375.0 --user-data-dir=\"C:\\Users\\passb\\AppData\\Local\\Packages\\MicrosoftWindows.Client.WebExperience_cw5n1h2txyewy\\LocalState\\EBWebView\" --noerrdialogs --embedded-browser-webview-dpi-awareness=2 --disk-cache-size=52428800 --edge-webview-is-background --enable-features=msWebView2TreatAppSuspendAsDeviceSuspend --lang=en-US --mojo-named-platform-channel-pipe=7548.6132.2548106006903448495",
+   "createdUtc": "2022-07-18T23:25:03+00:00",
+   "depth": 6
+  },
+  {
+   "pid": 6248,
+   "ppid": 2924,
+   "name": "msteams.exe",
+   "path": "C:\\Program Files\\WindowsApps\\MicrosoftTeams_22168.200.1405.7434_x64__8wekyb3d8bbwe\\msteams.exe",
+   "cmd": "\"C:\\Program Files\\WindowsApps\\MicrosoftTeams_22168.200.1405.7434_x64__8wekyb3d8bbwe\\msteams.exe\" ms-teams:system-initiated",
+   "createdUtc": "2022-07-18T23:10:16+00:00",
+   "depth": 6
+  },
+  {
+   "pid": 6356,
+   "ppid": 856,
+   "name": "RuntimeBroker.",
+   "path": "C:\\Windows\\System32\\RuntimeBroker.exe",
+   "cmd": "C:\\Windows\\System32\\RuntimeBroker.exe -Embedding",
+   "createdUtc": "2022-07-18T23:10:17+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 6428,
+   "ppid": 6248,
+   "name": "msedgewebview2",
+   "path": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe",
+   "cmd": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe\" --embedded-browser-webview=1 --webview-exe-name=msteams.exe --webview-exe-version=22168.200.1405.7434 --user-data-dir=\"C:\\Users\\passb\\AppData\\Local\\Packages\\MicrosoftTeams_8wekyb3d8bbwe\\LocalCache\\Microsoft\\MSTeams\\EBWebView\" --noerrdialogs --embedded-browser-webview-dpi-awareness=2 --enable-features=msSingleSignOnOSForPrimaryAccountIsShared,msWebView2CodeCache --mojo-named-platform-channel-pipe=6248.6424.13719312169643691909",
+   "createdUtc": "2022-07-18T23:10:17+00:00",
+   "depth": 7
+  },
+  {
+   "pid": 6452,
+   "ppid": 6428,
+   "name": "msedgewebview2",
+   "path": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe",
+   "cmd": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe\" --type=crashpad-handler --user-data-dir=C:\\Users\\passb\\AppData\\Local\\Packages\\MicrosoftTeams_8wekyb3d8bbwe\\LocalCache\\Microsoft\\MSTeams\\EBWebView /prefetch:7 --monitor-self-annotation=ptype=crashpad-handler --database=C:\\Users\\passb\\AppData\\Local\\Packages\\MicrosoftTeams_8wekyb3d8bbwe\\LocalCache\\Microsoft\\MSTeams\\EBWebView\\Crashpad --annotation=IsOfficialBuild=1 --annotation=channel= --annotation=chromium-version=103.0.5060.114 \"--annotation=exe=C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe\" --annotation=plat=Win64 \"--annotation=prod=Edge WebView2\" --annotation=ver=103.0.1264.62 --initial-client-data=0x108,0x10c,0x110,0xe4,0x118,0x7ffb2f59a0b8,0x7ffb2f59a0c8,0x7ffb2f59a0d8",
+   "createdUtc": "2022-07-18T23:10:17+00:00",
+   "depth": 8
+  },
+  {
+   "pid": 6524,
+   "ppid": 6104,
+   "name": "msedge.exe",
+   "path": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+   "cmd": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --no-startup-window /prefetch:5",
+   "createdUtc": "2022-07-18T23:14:58+00:00",
+   "depth": 4
+  },
+  {
+   "pid": 6664,
+   "ppid": 6524,
+   "name": "msedge.exe",
+   "path": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+   "cmd": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=utility --utility-sub-type=network.mojom.NetworkService --lang=en-US --service-sandbox-type=none --mojo-platform-channel-handle=2136 --field-trial-handle=2036,i,1821482466220351189,13151075718075801326,131072 /prefetch:3",
+   "createdUtc": "2022-07-18T23:14:58+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 6684,
+   "ppid": 6428,
+   "name": "msedgewebview2",
+   "path": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe",
+   "cmd": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe\" --type=gpu-process --noerrdialogs --user-data-dir=\"C:\\Users\\passb\\AppData\\Local\\Packages\\MicrosoftTeams_8wekyb3d8bbwe\\LocalCache\\Microsoft\\MSTeams\\EBWebView\" --webview-exe-name=msteams.exe --webview-exe-version=22168.200.1405.7434 --embedded-browser-webview=1 --embedded-browser-webview-dpi-awareness=2 --gpu-preferences=UAAAAAAAAADgAAAYAAAAAAAAAAAAAAAAAABgAAAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEgAAAAAAAAASAAAAAAAAAAYAAAAAgAAABAAAAAAAAAAGAAAAAAAAAAQAAAAAAAAAAAAAAAOAAAAEAAAAAAAAAABAAAADgAAAAgAAAAAAAAACAAAAAAAAAA= --mojo-platform-channel-handle=1876 --field-trial-handle=1900,i,10228619211906316781,6471977101385116072,131072 --enable-features=msSingleSignOnOSForPrimaryAccountIsShared,msWebView2CodeCache /prefetch:2",
+   "createdUtc": "2022-07-18T23:10:17+00:00",
+   "depth": 8
+  },
+  {
+   "pid": 6700,
+   "ppid": 6428,
+   "name": "msedgewebview2",
+   "path": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe",
+   "cmd": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe\" --type=utility --utility-sub-type=network.mojom.NetworkService --lang=en-US --service-sandbox-type=none --noerrdialogs --user-data-dir=\"C:\\Users\\passb\\AppData\\Local\\Packages\\MicrosoftTeams_8wekyb3d8bbwe\\LocalCache\\Microsoft\\MSTeams\\EBWebView\" --webview-exe-name=msteams.exe --webview-exe-version=22168.200.1405.7434 --embedded-browser-webview=1 --embedded-browser-webview-dpi-awareness=2 --mojo-platform-channel-handle=1992 --field-trial-handle=1900,i,10228619211906316781,6471977101385116072,131072 --enable-features=msSingleSignOnOSForPrimaryAccountIsShared,msWebView2CodeCache /prefetch:3",
+   "createdUtc": "2022-07-18T23:10:17+00:00",
+   "depth": 8
+  },
+  {
+   "pid": 6720,
+   "ppid": 6428,
+   "name": "msedgewebview2",
+   "path": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe",
+   "cmd": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe\" --type=utility --utility-sub-type=storage.mojom.StorageService --lang=en-US --service-sandbox-type=utility --noerrdialogs --user-data-dir=\"C:\\Users\\passb\\AppData\\Local\\Packages\\MicrosoftTeams_8wekyb3d8bbwe\\LocalCache\\Microsoft\\MSTeams\\EBWebView\" --webview-exe-name=msteams.exe --webview-exe-version=22168.200.1405.7434 --embedded-browser-webview=1 --embedded-browser-webview-dpi-awareness=2 --mojo-platform-channel-handle=2388 --field-trial-handle=1900,i,10228619211906316781,6471977101385116072,131072 --enable-features=msSingleSignOnOSForPrimaryAccountIsShared,msWebView2CodeCache /prefetch:8",
+   "createdUtc": "2022-07-18T23:10:17+00:00",
+   "depth": 8
+  },
+  {
+   "pid": 6788,
+   "ppid": 6216,
+   "name": "msedgewebview2",
+   "path": null,
+   "cmd": null,
+   "createdUtc": "2022-07-18T23:25:04+00:00",
+   "depth": 7
+  },
+  {
+   "pid": 6832,
+   "ppid": 6428,
+   "name": "msedgewebview2",
+   "path": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe",
+   "cmd": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe\" --type=renderer --noerrdialogs --user-data-dir=\"C:\\Users\\passb\\AppData\\Local\\Packages\\MicrosoftTeams_8wekyb3d8bbwe\\LocalCache\\Microsoft\\MSTeams\\EBWebView\" --webview-exe-name=msteams.exe --webview-exe-version=22168.200.1405.7434 --embedded-browser-webview=1 --embedded-browser-webview-dpi-awareness=2 --disable-client-side-phishing-detection --display-capture-permissions-policy-allowed --js-flags=--ms-user-locale= --js-flags=\"--harmony-weak-refs-with-cleanup-some --expose-gc\" --lang=en-US --device-scale-factor=1 --num-raster-threads=2 --enable-main-frame-before-activation --renderer-client-id=5 --launch-time-ticks=24063495 --mojo-platform-channel-handle=3180 --field-trial-handle=1900,i,10228619211906316781,6471977101385116072,131072 --enable-features=msSingleSignOnOSForPrimaryAccountIsShared,msWebView2CodeCache /prefetch:1",
+   "createdUtc": "2022-07-18T23:10:17+00:00",
+   "depth": 8
+  },
+  {
+   "pid": 7124,
+   "ppid": 6216,
+   "name": "msedgewebview2",
+   "path": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe",
+   "cmd": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe\" --type=utility --utility-sub-type=network.mojom.NetworkService --lang=en-US --service-sandbox-type=none --noerrdialogs --user-data-dir=\"C:\\Users\\passb\\AppData\\Local\\Packages\\MicrosoftWindows.Client.WebExperience_cw5n1h2txyewy\\LocalState\\EBWebView\" --webview-exe-name=Widgets.exe --webview-exe-version=421.20070.375.0 --embedded-browser-webview=1 --embedded-browser-webview-dpi-awareness=2 --mojo-platform-channel-handle=2024 --field-trial-handle=1956,i,12059258851688907467,14812799489481897731,131072 --enable-features=msWebView2TreatAppSuspendAsDeviceSuspend /prefetch:3",
+   "createdUtc": "2022-07-18T23:25:04+00:00",
+   "depth": 7
+  },
+  {
+   "pid": 7160,
+   "ppid": 6216,
+   "name": "msedgewebview2",
+   "path": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe",
+   "cmd": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\103.0.1264.62\\msedgewebview2.exe\" --type=utility --utility-sub-type=storage.mojom.StorageService --lang=en-US --service-sandbox-type=utility --noerrdialogs --user-data-dir=\"C:\\Users\\passb\\AppData\\Local\\Packages\\MicrosoftWindows.Client.WebExperience_cw5n1h2txyewy\\LocalState\\EBWebView\" --webview-exe-name=Widgets.exe --webview-exe-version=421.20070.375.0 --embedded-browser-webview=1 --embedded-browser-webview-dpi-awareness=2 --mojo-platform-channel-handle=2380 --field-trial-handle=1956,i,12059258851688907467,14812799489481897731,131072 --enable-features=msWebView2TreatAppSuspendAsDeviceSuspend /prefetch:8",
+   "createdUtc": "2022-07-18T23:25:04+00:00",
+   "depth": 7
+  },
+  {
+   "pid": 7272,
+   "ppid": 856,
+   "name": "ShellExperienc",
+   "path": null,
+   "cmd": null,
+   "createdUtc": "2022-07-18T23:10:18+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 7412,
+   "ppid": 856,
+   "name": "RuntimeBroker.",
+   "path": "C:\\Windows\\System32\\RuntimeBroker.exe",
+   "cmd": "C:\\Windows\\System32\\RuntimeBroker.exe -Embedding",
+   "createdUtc": "2022-07-18T23:10:18+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 7548,
+   "ppid": 856,
+   "name": "Widgets.exe",
+   "path": "C:\\Program Files\\WindowsApps\\MicrosoftWindows.Client.WebExperience_421.20070.545.0_x64__cw5n1h2txyewy\\Dashboard\\Widgets.exe",
+   "cmd": "\"C:\\Program Files\\WindowsApps\\MicrosoftWindows.Client.WebExperience_421.20070.545.0_x64__cw5n1h2txyewy\\Dashboard\\Widgets.exe\" -ServerName:Microsoft.Windows.DashboardServer",
+   "createdUtc": "2022-07-18T23:25:03+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 7764,
+   "ppid": 6524,
+   "name": "msedge.exe",
+   "path": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+   "cmd": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=gpu-process --gpu-preferences=UAAAAAAAAADgAAAYAAAAAAAAAAAAAAAAAABgAAAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEgAAAAAAAAASAAAAAAAAAAYAAAAAgAAABAAAAAAAAAAGAAAAAAAAAAQAAAAAAAAAAAAAAAOAAAAEAAAAAAAAAABAAAADgAAAAgAAAAAAAAACAAAAAAAAAA= --mojo-platform-channel-handle=2076 --field-trial-handle=2036,i,1821482466220351189,13151075718075801326,131072 /prefetch:2",
+   "createdUtc": "2022-07-18T23:14:58+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 7788,
+   "ppid": 6524,
+   "name": "msedge.exe",
+   "path": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+   "cmd": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=renderer --disable-client-side-phishing-detection --display-capture-permissions-policy-allowed --js-flags=--ms-user-locale= --lang=en-US --device-scale-factor=1 --num-raster-threads=2 --enable-main-frame-before-activation --renderer-client-id=10 --launch-time-ticks=950183923 --mojo-platform-channel-handle=4728 --field-trial-handle=2036,i,1821482466220351189,13151075718075801326,131072 /prefetch:1",
+   "createdUtc": "2022-07-18T23:25:43+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 7796,
+   "ppid": 856,
+   "name": "ApplicationFra",
+   "path": "C:\\Windows\\system32\\ApplicationFrameHost.exe",
+   "cmd": "C:\\Windows\\system32\\ApplicationFrameHost.exe -Embedding",
+   "createdUtc": "2022-07-18T23:10:50+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 7904,
+   "ppid": 856,
+   "name": "FileCoAuth.exe",
+   "path": "C:\\Users\\passb\\AppData\\Local\\Microsoft\\OneDrive\\22.131.0619.0001\\FileCoAuth.exe",
+   "cmd": "\"C:\\Users\\passb\\AppData\\Local\\Microsoft\\OneDrive\\22.131.0619.0001\\FileCoAuth.exe\" -Embedding",
+   "createdUtc": "2022-07-18T23:11:59+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 8076,
+   "ppid": 6524,
+   "name": "msedge.exe",
+   "path": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+   "cmd": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" --type=utility --utility-sub-type=storage.mojom.StorageService --lang=en-US --service-sandbox-type=utility --mojo-platform-channel-handle=2612 --field-trial-handle=2036,i,1821482466220351189,13151075718075801326,131072 /prefetch:8",
+   "createdUtc": "2022-07-18T23:14:58+00:00",
+   "depth": 5
+  },
+  {
+   "pid": 128017663995251,
+   "ppid": 73862031895649,
+   "name": "Milliseconds,MS",
+   "path": null,
+   "cmd": null,
+   "createdUtc": null,
+   "depth": 0
+  }
+ ],
+ "net": [
+  {
+   "owner": "svchost.exe",
+   "pid": 5104,
+   "proto": "UDPv6",
+   "localAddr": "::1",
+   "localPort": 1900,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:11:14+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 5104,
+   "proto": "UDPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 1900,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:11:14+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 5104,
+   "proto": "UDPv4",
+   "localAddr": "127.0.0.1",
+   "localPort": 1900,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:11:14+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 488,
+   "proto": "TCPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 49667,
+   "foreignAddr": "0.0.0.0",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:09:59+00:00"
+  },
+  {
+   "owner": "System",
+   "pid": 4,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 139,
+   "foreignAddr": "0.0.0.0",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "spoolsv.exe",
+   "pid": 2004,
+   "proto": "TCPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 49668,
+   "foreignAddr": "0.0.0.0",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "spoolsv.exe",
+   "pid": 2004,
+   "proto": "TCPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 49668,
+   "foreignAddr": "0.0.0.0",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "spoolsv.exe",
+   "pid": 2004,
+   "proto": "TCPv6",
+   "localAddr": "::",
+   "localPort": 49668,
+   "foreignAddr": "::",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49876,
+   "foreignAddr": "13.35.138.22",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:43+00:00"
+  },
+  {
+   "owner": "StartMenuExper",
+   "pid": 3732,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49857,
+   "foreignAddr": "52.109.112.161",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:32+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49880,
+   "foreignAddr": "131.253.33.203",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:44+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49879,
+   "foreignAddr": "13.89.179.10",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:44+00:00"
+  },
+  {
+   "owner": "SystemSettings",
+   "pid": 5840,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49894,
+   "foreignAddr": "52.139.176.199",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:48+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49872,
+   "foreignAddr": "23.202.230.90",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:43+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 5104,
+   "proto": "UDPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 63816,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:11:14+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 5104,
+   "proto": "UDPv4",
+   "localAddr": "127.0.0.1",
+   "localPort": 63817,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:11:14+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 5104,
+   "proto": "UDPv6",
+   "localAddr": "fe80::8125:d913:58e3:86d6",
+   "localPort": 1900,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:11:14+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 5104,
+   "proto": "UDPv6",
+   "localAddr": "::1",
+   "localPort": 63815,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:11:14+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 5104,
+   "proto": "UDPv6",
+   "localAddr": "fe80::8125:d913:58e3:86d6",
+   "localPort": 63814,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:11:14+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 5104,
+   "proto": "UDPv6",
+   "localAddr": "::1",
+   "localPort": 1900,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:11:14+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 5104,
+   "proto": "UDPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 1900,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:11:14+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 5104,
+   "proto": "UDPv4",
+   "localAddr": "127.0.0.1",
+   "localPort": 1900,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:11:14+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49870,
+   "foreignAddr": "131.253.33.203",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:43+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49868,
+   "foreignAddr": "204.79.197.200",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:43+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49869,
+   "foreignAddr": "204.79.197.219",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:43+00:00"
+  },
+  {
+   "owner": "SearchHost.exe",
+   "pid": 3376,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49859,
+   "foreignAddr": "52.98.5.226",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:32+00:00"
+  },
+  {
+   "owner": "SearchHost.exe",
+   "pid": 3376,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49889,
+   "foreignAddr": "13.107.4.254",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:47+00:00"
+  },
+  {
+   "owner": "OneDrive.exe",
+   "pid": 4788,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49856,
+   "foreignAddr": "13.107.43.12",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:27+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 1300,
+   "proto": "TCPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 5040,
+   "foreignAddr": "0.0.0.0",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:10:02+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 760,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49671,
+   "foreignAddr": "20.198.119.84",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:10:02+00:00"
+  },
+  {
+   "owner": "lsass.exe",
+   "pid": 736,
+   "proto": "TCPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 49664,
+   "foreignAddr": "0.0.0.0",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:09:59+00:00"
+  },
+  {
+   "owner": "lsass.exe",
+   "pid": 736,
+   "proto": "TCPv6",
+   "localAddr": "::",
+   "localPort": 49664,
+   "foreignAddr": "::",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:09:59+00:00"
+  },
+  {
+   "owner": "wininit.exe",
+   "pid": 568,
+   "proto": "TCPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 49665,
+   "foreignAddr": "0.0.0.0",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:09:59+00:00"
+  },
+  {
+   "owner": "wininit.exe",
+   "pid": 568,
+   "proto": "TCPv6",
+   "localAddr": "::",
+   "localPort": 49665,
+   "foreignAddr": "::",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:09:59+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 488,
+   "proto": "TCPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 49667,
+   "foreignAddr": "0.0.0.0",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:09:59+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 488,
+   "proto": "TCPv6",
+   "localAddr": "::",
+   "localPort": 49667,
+   "foreignAddr": "::",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:09:59+00:00"
+  },
+  {
+   "owner": "services.exe",
+   "pid": 712,
+   "proto": "TCPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 49669,
+   "foreignAddr": "0.0.0.0",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "services.exe",
+   "pid": 712,
+   "proto": "TCPv6",
+   "localAddr": "::",
+   "localPort": 49669,
+   "foreignAddr": "::",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 988,
+   "proto": "TCPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 135,
+   "foreignAddr": "0.0.0.0",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:09:59+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 988,
+   "proto": "TCPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 135,
+   "foreignAddr": "0.0.0.0",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:09:59+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 988,
+   "proto": "TCPv6",
+   "localAddr": "::",
+   "localPort": 135,
+   "foreignAddr": "::",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:09:59+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 760,
+   "proto": "TCPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 49666,
+   "foreignAddr": "0.0.0.0",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:09:59+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 760,
+   "proto": "TCPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 49666,
+   "foreignAddr": "0.0.0.0",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:09:59+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 760,
+   "proto": "TCPv6",
+   "localAddr": "::",
+   "localPort": 49666,
+   "foreignAddr": "::",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:09:59+00:00"
+  },
+  {
+   "owner": "System",
+   "pid": 4,
+   "proto": "TCPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 445,
+   "foreignAddr": "0.0.0.0",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "System",
+   "pid": 4,
+   "proto": "TCPv6",
+   "localAddr": "::",
+   "localPort": 445,
+   "foreignAddr": "::",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "wininit.exe",
+   "pid": 568,
+   "proto": "TCPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 49665,
+   "foreignAddr": "0.0.0.0",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:09:59+00:00"
+  },
+  {
+   "owner": "services.exe",
+   "pid": 712,
+   "proto": "TCPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 49669,
+   "foreignAddr": "0.0.0.0",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "lsass.exe",
+   "pid": 736,
+   "proto": "TCPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 49664,
+   "foreignAddr": "0.0.0.0",
+   "foreignPort": 0,
+   "state": "LISTENING",
+   "createdUtc": "2022-07-18T23:09:59+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49874,
+   "foreignAddr": "52.231.207.240",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:43+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49881,
+   "foreignAddr": "204.79.197.219",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:45+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 1596,
+   "proto": "UDPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 5355,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49890,
+   "foreignAddr": "23.212.98.64",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:47+00:00"
+  },
+  {
+   "owner": "System",
+   "pid": 4,
+   "proto": "UDPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 138,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 1596,
+   "proto": "UDPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 0,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 1596,
+   "proto": "UDPv6",
+   "localAddr": "::",
+   "localPort": 0,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 1596,
+   "proto": "UDPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 5353,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "System",
+   "pid": 4,
+   "proto": "UDPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 137,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 1596,
+   "proto": "UDPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 5353,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 1596,
+   "proto": "UDPv6",
+   "localAddr": "::",
+   "localPort": 5353,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 1596,
+   "proto": "UDPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 5355,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 1596,
+   "proto": "UDPv6",
+   "localAddr": "::",
+   "localPort": 5355,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 760,
+   "proto": "UDPv4",
+   "localAddr": "127.0.0.1",
+   "localPort": 58477,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 1596,
+   "proto": "UDPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 50965,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 1596,
+   "proto": "UDPv6",
+   "localAddr": "::",
+   "localPort": 50965,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:10:00+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 760,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49731,
+   "foreignAddr": "20.198.119.84",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:11:02+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 1596,
+   "proto": "UDPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 57553,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:10:02+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 1596,
+   "proto": "UDPv6",
+   "localAddr": "::",
+   "localPort": 57553,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:10:02+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 1596,
+   "proto": "UDPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 65326,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:25:43+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 1596,
+   "proto": "UDPv6",
+   "localAddr": "::",
+   "localPort": 65326,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:25:43+00:00"
+  },
+  {
+   "owner": "OneDrive.exe",
+   "pid": 4788,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49888,
+   "foreignAddr": "13.78.111.198",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:47+00:00"
+  },
+  {
+   "owner": "svchost.exe",
+   "pid": 1300,
+   "proto": "UDPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 5050,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:10:02+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49866,
+   "foreignAddr": "13.107.42.16",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:43+00:00"
+  },
+  {
+   "owner": "Widgets.exe",
+   "pid": 7548,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49831,
+   "foreignAddr": "131.253.33.203",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:03+00:00"
+  },
+  {
+   "owner": "msedgewebview2",
+   "pid": 6700,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49718,
+   "foreignAddr": "13.70.25.56",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:10:19+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49887,
+   "foreignAddr": "204.79.197.200",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:46+00:00"
+  },
+  {
+   "owner": "SearchHost.exe",
+   "pid": 3376,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49861,
+   "foreignAddr": "117.18.232.200",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:38+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49878,
+   "foreignAddr": "13.89.179.10",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:44+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49883,
+   "foreignAddr": "204.79.197.200",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:45+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49873,
+   "foreignAddr": "203.213.73.18",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:43+00:00"
+  },
+  {
+   "owner": "SystemSettings",
+   "pid": 5840,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49893,
+   "foreignAddr": "52.139.176.199",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:48+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49865,
+   "foreignAddr": "20.37.241.241",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:43+00:00"
+  },
+  {
+   "owner": "SearchHost.exe",
+   "pid": 3376,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49862,
+   "foreignAddr": "152.199.43.62",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:38+00:00"
+  },
+  {
+   "owner": "SearchHost.exe",
+   "pid": 3376,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49858,
+   "foreignAddr": "131.253.33.200",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:32+00:00"
+  },
+  {
+   "owner": "SearchHost.exe",
+   "pid": 3376,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49886,
+   "foreignAddr": "20.111.38.59",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:46+00:00"
+  },
+  {
+   "owner": "SearchHost.exe",
+   "pid": 3376,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49885,
+   "foreignAddr": "13.107.6.254",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:45+00:00"
+  },
+  {
+   "owner": "SearchHost.exe",
+   "pid": 3376,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49863,
+   "foreignAddr": "204.79.197.222",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:38+00:00"
+  },
+  {
+   "owner": "msedgewebview2",
+   "pid": 6700,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49720,
+   "foreignAddr": "13.76.45.26",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:10:19+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49882,
+   "foreignAddr": "204.79.197.219",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:45+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49884,
+   "foreignAddr": "204.79.197.200",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:45+00:00"
+  },
+  {
+   "owner": "OneDrive.exe",
+   "pid": 4788,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49711,
+   "foreignAddr": "20.198.118.190",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:10:18+00:00"
+  },
+  {
+   "owner": "SearchHost.exe",
+   "pid": 3376,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49860,
+   "foreignAddr": "117.18.232.200",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:37+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49875,
+   "foreignAddr": "204.79.197.200",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:43+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49871,
+   "foreignAddr": "23.202.230.90",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:43+00:00"
+  },
+  {
+   "owner": "SystemSettings",
+   "pid": 5840,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49891,
+   "foreignAddr": "52.139.176.199",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:48+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49867,
+   "foreignAddr": "131.253.33.203",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:43+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6664,
+   "proto": "UDPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 53109,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:25:43+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6524,
+   "proto": "UDPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 5353,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:14:58+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6524,
+   "proto": "UDPv4",
+   "localAddr": "0.0.0.0",
+   "localPort": 5353,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:14:58+00:00"
+  },
+  {
+   "owner": "msedge.exe",
+   "pid": 6524,
+   "proto": "UDPv6",
+   "localAddr": "::",
+   "localPort": 5353,
+   "foreignAddr": "*",
+   "foreignPort": 0,
+   "state": "",
+   "createdUtc": "2022-07-18T23:14:58+00:00"
+  },
+  {
+   "owner": "SystemSettings",
+   "pid": 5840,
+   "proto": "TCPv4",
+   "localAddr": "10.0.2.15",
+   "localPort": 49892,
+   "foreignAddr": "52.139.176.199",
+   "foreignPort": 443,
+   "state": "ESTABLISHED",
+   "createdUtc": "2022-07-18T23:25:48+00:00"
+  }
+ ],
+ "mem": [
+  {
+   "pid": 2316,
+   "process": "MsMpEng.exe",
+   "protection": "PAGE_EXECUTE_READWRITE",
+   "startVpn": "1937495752704",
+   "endVpn": "1937496854527",
+   "hex": "0x1c31bbf0000-0x1c31bcfcfff"
+  },
+  {
+   "pid": 2316,
+   "process": "MsMpEng.exe",
+   "protection": "PAGE_EXECUTE_READWRITE",
+   "startVpn": "1937957257216",
+   "endVpn": "1937958359039",
+   "hex": "0x1c337410000-0x1c33751cfff"
+  },
+  {
+   "pid": 2316,
+   "process": "MsMpEng.exe",
+   "protection": "PAGE_EXECUTE_READWRITE",
+   "startVpn": "1938485870592",
+   "endVpn": "1938486919167",
+   "hex": "0x1c356c30000-0x1c356d2ffff"
+  },
+  {
+   "pid": 2316,
+   "process": "MsMpEng.exe",
+   "protection": "PAGE_EXECUTE_READWRITE",
+   "startVpn": "1938486919168",
+   "endVpn": "1938489016319",
+   "hex": "0x1c356d30000-0x1c356f2ffff"
+  },
+  {
+   "pid": 3376,
+   "process": "SearchHost.exe",
+   "protection": "PAGE_EXECUTE_READWRITE",
+   "startVpn": "1928267038720",
+   "endVpn": "1928267169791",
+   "hex": "0x1c0f5ac0000-0x1c0f5adffff"
+  },
+  {
+   "pid": 3376,
+   "process": "SearchHost.exe",
+   "protection": "PAGE_EXECUTE_READWRITE",
+   "startVpn": "1928308195328",
+   "endVpn": "1928308604927",
+   "hex": "0x1c0f8200000-0x1c0f8263fff"
+  },
+  {
+   "pid": 3456,
+   "process": "smartscreen.ex",
+   "protection": "PAGE_EXECUTE_READWRITE",
+   "startVpn": "1834272161792",
+   "endVpn": "1834272292863",
+   "hex": "0x1ab13240000-0x1ab1325ffff"
+  },
+  {
+   "pid": 4788,
+   "process": "OneDrive.exe",
+   "protection": "PAGE_EXECUTE_READWRITE",
+   "startVpn": "2671896297472",
+   "endVpn": "2671896363007",
+   "hex": "0x26e196e0000-0x26e196effff"
+  }
+ ]
+}

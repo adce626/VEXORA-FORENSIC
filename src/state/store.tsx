@@ -9,6 +9,7 @@ export type Route =
   | "archive"
   | "compare"
   | "ioc"
+  | "flags"
   | "plugins"
   | "reports"
   | "settings";
@@ -83,6 +84,7 @@ const ROUTES: Route[] = [
   "archive",
   "compare",
   "ioc",
+  "flags",
   "plugins",
   "reports",
   "settings",
@@ -102,8 +104,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const root = document.documentElement;
     root.dataset.accent = settings.accent;
     root.lang = settings.lang;
-    // Layout direction is fixed to RTL by design; language only changes text.
-    root.dir = "rtl";
+    // Direction follows the language: Arabic reads right to left, English
+    // left to right. A fixed RTL root put English sentences in a mirrored
+    // layout, which reads wrong.
+    root.dir = settings.lang === "ar" ? "rtl" : "ltr";
   }, [settings]);
 
   useEffect(() => {
@@ -122,8 +126,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setRoute(r);
       },
       lang: settings.lang,
-      // Direction is fixed to RTL by design; language changes text only.
-      dir: "rtl",
+      dir: settings.lang === "ar" ? "rtl" : "ltr",
     }),
     [settings, route],
   );

@@ -255,7 +255,7 @@ export const listCases = () => invoke<CaseListItem[]>("list_cases");
 export const getCase = (id: string) => invoke<CaseDetail>("get_case", { id });
 export const rulesInfo = () => invoke<RulesInfo>("rules_info");
 
-export type ExportFormat = "json" | "docx" | "pdf";
+export type ExportFormat = "json" | "docx" | "pdf" | "stix" | "misp";
 export type ExportResult = { path: string; bytes: number; sha256: string; format: string };
 
 export const exportReport = (input: {
@@ -322,12 +322,22 @@ export type PackageVerifyFile = {
   actualSha256: string;
 };
 
+export type PackageCheck = {
+  name: string;
+  ok: boolean;
+  detail: string;
+};
+
 export type PackageVerifyResult = {
   ok: boolean;
   manifestOk: boolean;
+  chainOk: boolean;
+  sealOk: boolean;
+  signatureOk: boolean;
   files: PackageVerifyFile[];
   missing: string[];
   extra: string[];
+  checks: PackageCheck[];
   message: string;
 };
 
@@ -456,6 +466,61 @@ export type IocSearchResult = {
 
 export const iocSearch = (caseIds: string[], iocsText: string) =>
   invoke<IocSearchResult>("ioc_search", { caseIds, iocsText });
+
+export type FlagHit = {
+  source: string;
+  path: string;
+  offset: number;
+  encoding: string;
+  value: string;
+  context: string;
+  scannedUtc?: string;
+};
+
+export type FlagScanResult = {
+  hits: FlagHit[];
+  scannedBytes: number;
+  scannedFiles: number;
+  truncated: boolean;
+  cancelled: boolean;
+  saved: number;
+  saveError: string | null;
+  note: string;
+};
+
+export type FlagProgress = {
+  stage: string;
+  path: string;
+  percent: number;
+  bytes: number;
+  total: number;
+  hits: number;
+};
+
+export type FlagScanInput = {
+  caseId: string;
+  keywords: string[];
+  includeDumps?: boolean;
+  includeUtf16?: boolean;
+  maxHits?: number | null;
+  minLen?: number | null;
+};
+
+export const flagScan = (input: FlagScanInput) =>
+  invoke<FlagScanResult>("flag_scan", { input });
+
+export const stopFlagScan = () => invoke<void>("stop_flag_scan");
+
+export const flagHits = (caseId: string) =>
+  invoke<FlagHit[]>("flag_hits", { caseId });
+
+export const flagExportCsv = (hits: FlagHit[], path: string) =>
+  invoke<number>("flag_export_csv", { hits, path });
+
+export function onFlagProgress(cb: (p: FlagProgress) => void): Promise<UnlistenFn> {
+  if (!isDesktop()) return Promise.resolve(() => {});
+  return listen<FlagProgress>("fs://flags", (event) => cb(event.payload));
+}
 
 export const iocExportCsv = (hits: IocHit[], path: string) =>
   invoke<number>("ioc_export_csv", { hits, path });

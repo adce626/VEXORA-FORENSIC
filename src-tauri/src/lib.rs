@@ -1,4 +1,5 @@
 pub mod db;
+pub mod dpapi;
 pub mod enrichment;
 pub mod evtx;
 pub mod hash;
@@ -15,6 +16,7 @@ pub mod vol;
 
 mod case;
 mod dump;
+mod flags;
 mod ioc;
 mod symbols;
 mod yara;
@@ -84,6 +86,10 @@ pub fn run() {
             case::read_raw_output,
             case::graph_data,
             case::compare_cases,
+            flags::flag_scan,
+            flags::stop_flag_scan,
+            flags::flag_hits,
+            flags::flag_export_csv,
             ioc::ioc_search,
             ioc::ioc_export_csv,
             ioc::read_text_file,

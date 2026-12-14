@@ -107,6 +107,11 @@ async function main() {
 
   for (const lang of ["ar", "en"]) {
     await setLang(lang);
+    // Intake and the plugin library need no open case, so they come first.
+    await go("main");
+    await shot(`main-${lang}`);
+    await go("plugins");
+    await shot(`plugins-${lang}`);
     await go("archive");
     // The newest case is the first card; opening it selects it for every page.
     const opened = await evaluate(`(() => {

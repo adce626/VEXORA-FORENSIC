@@ -131,7 +131,7 @@ export function IocPage() {
         </div>
       </header>
 
-      <section style={{ padding: 16, borderRadius: 18, background: "var(--card)", border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
+      <section style={{ padding: 16, borderRadius: "var(--r-xl)", background: "var(--card)", border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
           <label style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "scope")}</label>
           <select value={caseId} onChange={(e) => setCaseId(e.target.value)} style={selectStyle}>
@@ -156,7 +156,7 @@ export function IocPage() {
         {error ? <div style={{ color: "#FF9DA8", fontSize: 12 }}>{error}</div> : null}
       </section>
 
-      <section style={{ padding: 16, borderRadius: 18, background: "var(--card)", border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
+      <section style={{ padding: 16, borderRadius: "var(--r-xl)", background: "var(--card)", border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
         <div>
           <h2 className="fs-h2" style={{ margin: 0 }}>{t(lang, "extract-files-and-hash-them")}</h2>
           <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
@@ -206,7 +206,7 @@ export function IocPage() {
               {t(lang, "no-indicator-matched-the-stored-data")}
             </EmptyState>
           ) : (
-            <section style={{ padding: 16, borderRadius: 18, background: "var(--card)", border: "1px solid var(--line-2)" }}>
+            <section style={{ padding: 16, borderRadius: "var(--r-xl)", background: "var(--card)", border: "1px solid var(--line-2)" }}>
               <div className="table-wrap">
                 <table dir="ltr" style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--mono)", fontSize: 12, textAlign: "left" }}>
                   <thead>

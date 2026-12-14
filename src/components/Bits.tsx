@@ -5,17 +5,21 @@ export function EmptyState({
   children,
   icon,
   style,
+  action,
 }: {
   title: string;
   children?: ReactNode;
   icon?: ReactNode;
   style?: CSSProperties;
+  /** One action per empty state; the shared shape stays the same everywhere. */
+  action?: ReactNode;
 }) {
   return (
     <div className="empty" style={style}>
       {icon ? <span className="empty-ico">{icon}</span> : null}
       <strong>{title}</strong>
       {children ? <span style={{ maxWidth: 460, lineHeight: 1.6 }}>{children}</span> : null}
+      {action ? <div className="empty-action">{action}</div> : null}
     </div>
   );
 }

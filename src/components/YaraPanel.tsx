@@ -268,7 +268,7 @@ export function YaraPanel() {
     <section
       style={{
         padding: "16px 18px",
-        borderRadius: 18,
+        borderRadius: "var(--r-xl)",
         background: "var(--card)",
         border: "1px solid var(--line-2)",
         display: "flex",

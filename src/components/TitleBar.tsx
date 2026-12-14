@@ -57,33 +57,22 @@ export function TitleBar({ engine }: { engine: string }) {
   return (
     <header className="fs-titlebar" data-tauri-drag-region>
       <div className="fs-tb-brand">
-        <span className="fs-tb-logo" aria-hidden="true">
-          {/* 30px mark, as in the design header */}
-          <svg width={30} height={30} viewBox="0 0 32 32" focusable="false">
-            <rect width="32" height="32" rx="8" fill="#121A30" />
-            <g fill="#2B3A66">
-              <rect x="6" y="6" width="6" height="6" rx="1.5" />
-              <rect x="13" y="6" width="6" height="6" rx="1.5" />
-              <rect x="6" y="13" width="6" height="6" rx="1.5" />
-              <rect x="6" y="20" width="6" height="6" rx="1.5" />
+        <span className="fs-tb-logo" aria-hidden="true" style={{ color: "var(--ink-2)", display: "inline-flex" }}>
+          {/* Monochrome mark at 30px: same four cells and lens as the app icon. */}
+          <svg width={30} height={30} viewBox="0 0 1024 1024" fill="none" focusable="false">
+            <g fill="currentColor" fillOpacity={0.45}>
+              <rect x="150" y="150" width="210" height="210" rx="46" />
+              <rect x="150" y="390" width="210" height="210" rx="46" />
+              <rect x="390" y="390" width="210" height="210" rx="46" />
             </g>
-            <circle cx="19" cy="19" r="7" fill="none" stroke="var(--accent)" strokeWidth="2.5" />
-            <rect x="16.5" y="16.5" width="5" height="5" rx="1" fill="#FFB547" />
-            <path d="M24 24l4 4" stroke="var(--accent)" strokeWidth="3" strokeLinecap="round" />
+            <rect x="390" y="150" width="210" height="210" rx="46" fill="currentColor" />
+            <path d="M850 850L938 938" stroke="currentColor" strokeWidth={120} strokeLinecap="round" />
+            <circle cx="700" cy="700" r="170" stroke="currentColor" strokeWidth={110} />
           </svg>
         </span>
         <span className="fs-tb-name">{APP_NAME}</span>
         <span className="fs-tb-ver">{APP_VERSION}</span>
-        <span
-          dir="ltr"
-          style={{
-            marginInlineStart: 10,
-            fontFamily: "var(--mono)",
-            fontSize: 9,
-            letterSpacing: 1.6,
-            color: "var(--ink-4)",
-          }}
-        >
+        <span className="fs-tb-tagline" dir="ltr">
           {APP_TAGLINE}
         </span>
       </div>

@@ -7,6 +7,7 @@ import { AnalysisPage } from "./pages/AnalysisPage";
 import { QuestionsPage } from "./pages/QuestionsPage";
 import { ComparePage } from "./pages/ComparePage";
 import { IocPage } from "./pages/IocPage";
+import { FlagsPage } from "./pages/FlagsPage";
 import { ArchivePage } from "./pages/ArchivePage";
 import { PluginsPage } from "./pages/PluginsPage";
 import { ReportsPage } from "./pages/ReportsPage";
@@ -50,7 +51,7 @@ function Shell() {
         const update = await check();
         if (cancelled || !update) return;
         const ok = window.confirm(
-          `A new version () is available. Install now?`
+          t(lang, "update-available", { version: update.version })
         );
         if (!ok) return;
         await update.downloadAndInstall();
@@ -116,7 +117,7 @@ function Shell() {
         rulesCount: detail.assessment?.rulesCount ?? null,
         findingsCount: detail.findings.length,
         pluginsRun: detail.runs.filter((r) => r.ok).map((r) => r.plugin),
-        pluginsFailed: detail.runs.filter((r) => !r.ok).map((r) => r.plugin),
+        pluginsFailed: Array.from(new Set(detail.runs.filter((r) => !r.ok).map((r) => r.plugin))),
         procs: detail.procs.map((p) => ({
           pid: p.pid,
           ppid: p.ppid,
@@ -197,6 +198,7 @@ function Shell() {
           {route === "archive" ? <ArchivePage cases={summaries} onOpen={openCase} /> : null}
           {route === "compare" ? <ComparePage /> : null}
           {route === "ioc" ? <IocPage /> : null}
+          {route === "flags" ? <FlagsPage /> : null}
           {route === "plugins" ? <PluginsPage /> : null}
           {route === "reports" ? <ReportsPage data={data} /> : null}
           {route === "settings" ? <SettingsPage /> : null}

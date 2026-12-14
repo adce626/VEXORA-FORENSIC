@@ -374,6 +374,22 @@ fn verify(bytes: &[u8]) -> Report {
             ok = false;
             detail = sig_detail.clone();
         }
+        // The seal names the case it froze; case.json must be that case, or a
+        // package could swap the id and the analyst while the seal stays valid.
+        let case_json_id = by_name
+            .get("case.json")
+            .and_then(|raw| serde_json::from_slice::<Value>(raw).ok())
+            .and_then(|v| text(&v, "id"));
+        let identity_ok = case_json_id.as_deref() == Some(case_id.as_str());
+        report.record(
+            "القضية",
+            identity_ok,
+            if identity_ok {
+                format!("معرّف القضية {case_id}")
+            } else {
+                "معرّف case.json لا يطابق معرّف الختم.".to_string()
+            },
+        );
         // Record signature as its own check line.
         report.record("التوقيع", sig_ok, sig_detail);
         report.record("الختم", ok, detail);
@@ -567,6 +583,11 @@ mod tests {
     }
 
     fn build(sealed: bool, report: &[u8]) -> Vec<u8> {
+        build_with_case_id(sealed, report, "FS-TEST")
+    }
+
+    /// Same package, but `case.json` carries a different id than the seal.
+    fn build_with_case_id(sealed: bool, report: &[u8], case_id: &str) -> Vec<u8> {
         let chain = chain();
         let reports_json = r#"[{"name":"FS-TEST-tech-1.pdf","size":9,"sha256":"x"}]"#;
         let seal_hash_value = seal_hash(
@@ -590,7 +611,7 @@ mod tests {
             "reportsJson": reports_json,
         })
         .to_string();
-        let case = serde_json::json!({"id": "FS-TEST", "sealedUtc": null}).to_string();
+        let case = serde_json::json!({"id": case_id, "sealedUtc": null}).to_string();
         let mut entries: Vec<(String, Vec<u8>)> = vec![
             ("case.json".to_string(), case.into_bytes()),
             ("audit.json".to_string(), audit.into_bytes()),
@@ -627,7 +648,18 @@ mod tests {
         let bytes = build(true, b"%PDF-1.4");
         let report = verify(&bytes);
         assert!(report.ok(), "failures: {:?}", report.failures);
-        assert_eq!(report.checks.len(), 8);
+        assert_eq!(report.checks.len(), 9);
+    }
+
+    #[test]
+    fn a_swapped_case_id_is_caught() {
+        let report = verify(&build_with_case_id(true, b"%PDF-1.4", "FS-OTHER"));
+        assert!(!report.ok());
+        assert!(
+            report.failures.iter().any(|f| f.contains("معرّف case.json")),
+            "failures: {:?}",
+            report.failures
+        );
     }
 
     #[test]

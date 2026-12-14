@@ -18,7 +18,7 @@ with two versions.
 | Clean-runner install + engine import | done | `installer-smoke` green on the `release` run |
 | MSI install/uninstall keeps case data | done | `msi-smoke` green |
 | Database migration to schema 11 | done | `a_legacy_database_upgrades_and_keeps_its_rows` |
-| Signing order (Authenticode → updater `.sig`) | done | CI re-signs the final installer after Authenticode |
+| Signing order (Authenticode → updater `.sig`) | done | green in `clean-build` run `48826226368`; Authenticode step skipped (no certificate) |
 | Authenticode code signing | **blocked** | needs `WINDOWS_CERTIFICATE` + password |
 | SmartScreen on a fresh VM | **blocked** | needs the signed installer |
 | Update rehearsal from an older build | **pending** | needs a published `v2.1.2` |
@@ -49,10 +49,17 @@ with two versions.
 
 ## Phase 1 — launch material
 
-- One download page: installer, MSI, portable, `SHA256SUMS.txt`, verify command.
-- A 5-minute guide for CTF users and one for incident responders.
-- A legal training image and one example case package.
-- A short video: image → scan → report → third-party verify.
+| Item | State | Where |
+|---|---|---|
+| Download page (installer, MSI, portable, hashes, verify) | draft | `docs/index.html` |
+| 5-minute guide for CTF users | done | `docs/QUICKSTART-CTF.md` |
+| 5-minute guide for incident responders | done | `docs/QUICKSTART-DFIR.md` |
+| Legal training image | done | `scripts/make-training-image.mjs` |
+| Example case package | pending | needs a real case run |
+| Short video: image → scan → report → verify | pending | not recorded |
+| Publish the download page | pending | GitHub Pages is not enabled yet |
+
+The page uses `v2.1.1` asset names. Update the version and links with each release.
 
 ## Phase 2 — closed beta
 

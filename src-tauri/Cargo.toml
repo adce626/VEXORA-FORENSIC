@@ -29,6 +29,9 @@ getrandom = "0.2"
 sha2 = "0.10"
 rusqlite = { version = "0.32", features = ["bundled"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_Foundation"] }
+
 [profile.release]
 codegen-units = 1
 lto = true

@@ -247,7 +247,7 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
             style={{
               margin: 0,
               padding: 16,
-              borderRadius: 18,
+              borderRadius: "var(--r-xl)",
               background: "var(--card)",
               border: "1px solid var(--line-2)",
               display: "flex",
@@ -311,6 +311,29 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
                 {exporting === fmt.toLowerCase() ? `${fmt}…` : fmt}
               </button>
             ))}
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, borderTop: "1px solid var(--line-2)", paddingTop: 10 }}>
+            <div style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "interchange-formats")}</div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
+              {([
+                { fmt: "stix" as ExportFormat, label: t(lang, "stix-bundle") },
+                { fmt: "misp" as ExportFormat, label: t(lang, "misp-event") },
+              ]).map((f) => (
+                <button
+                  key={f.fmt}
+                  type="button"
+                  className="btn soft"
+                  disabled={!canExport || exporting !== null}
+                  onClick={() => void run(f.fmt)}
+                  title={canExport ? t(lang, "stix-misp-hint") : t(lang, "open-a-case-first-2")}
+                  style={{ opacity: canExport && exporting === null ? 1 : 0.45 }}
+                >
+                  {exporting === f.fmt ? `${f.label}…` : f.label}
+                </button>
+              ))}
+            </div>
+            <div style={{ fontSize: 11, color: "var(--ink-4)" }}>{t(lang, "stix-misp-hint")}</div>
           </div>
           {exporting && hashPercent !== null ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -391,15 +414,15 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
 
           <section style={{ fontSize: 13 }}>
             <h3 className="fs-h3">{t(lang, "evidence-integrity")}</h3>
-            <div dir="ltr" style={{ fontFamily: "var(--mono)", textAlign: "right" }}>
+            <div dir="ltr" style={{ fontFamily: "var(--mono)", textAlign: lang === "ar" ? "right" : "left" }}>
               SHA-256: {data?.sha256 ?? "—"}
             </div>
-            <div dir="ltr" style={{ fontFamily: "var(--mono)", textAlign: "right", marginTop: 4 }}>
+            <div dir="ltr" style={{ fontFamily: "var(--mono)", textAlign: lang === "ar" ? "right" : "left", marginTop: 4 }}>
             </div>
-            <div dir="ltr" style={{ fontFamily: "var(--mono)", textAlign: "right", marginTop: 4 }}>
+            <div dir="ltr" style={{ fontFamily: "var(--mono)", textAlign: lang === "ar" ? "right" : "left", marginTop: 4 }}>
               Volatility: {data?.engine ?? "—"}
             </div>
-            <div dir="ltr" style={{ fontFamily: "var(--mono)", textAlign: "right", marginTop: 4 }}>
+            <div dir="ltr" style={{ fontFamily: "var(--mono)", textAlign: lang === "ar" ? "right" : "left", marginTop: 4 }}>
               Rules: {data?.rulesCount ?? "—"} · Observations: {data?.findingsCount ?? "—"} · Scored: {data?.matched ?? "—"}
             </div>
           </section>
@@ -433,7 +456,7 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
                         {a.id}
                       </span>{" "}
                       {a.name} · {a.tactic}
-                      <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 12, color: "#4A5578", textAlign: "right" }}>
+                      <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 12, color: "#4A5578", textAlign: lang === "ar" ? "right" : "left" }}>
                         {a.evidence.join(" | ")}
                       </div>
                     </li>
@@ -450,7 +473,7 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
           {ioc ? (
             <section>
               <h3 className="fs-h3">{t(lang, "indicators")}</h3>
-              <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 13, textAlign: "right" }}>
+              <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 13, textAlign: lang === "ar" ? "right" : "left" }}>
                 {data?.net.filter((n) => n.suspicious).map((n) => `${n.foreign}:${n.foreignPort}`).join(" · ") || "—"}
               </div>
             </section>
@@ -583,8 +606,21 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
             {verifyRes ? (
               <div style={{ fontSize: 12, marginTop: 6, color: verifyRes.ok ? "var(--accent-text)" : "#FF9DA8" }}>
                 {verifyRes.message}
-                {verifyRes.missing.length ? ` · missing: ${verifyRes.missing.join(", ")}` : ""}
-                {verifyRes.extra.length ? ` · extra: ${verifyRes.extra.join(", ")}` : ""}
+                {verifyRes.missing.length
+                  ? ` · ${t(lang, "missing-files")}: ${verifyRes.missing.join(", ")}`
+                  : ""}
+                {verifyRes.extra.length
+                  ? ` · ${t(lang, "extra-files")}: ${verifyRes.extra.join(", ")}`
+                  : ""}
+                {verifyRes.checks.length ? (
+                  <div style={{ marginTop: 4, color: "var(--ink-3)", fontSize: 11 }}>
+                    {verifyRes.checks.map((c) => (
+                      <div key={c.name} style={{ color: c.ok ? "var(--ink-3)" : "#FF9DA8" }}>
+                        {c.ok ? "✔" : "✘"} {c.name}: {c.detail}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             ) : null}
             {restoreRes ? (
