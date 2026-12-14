@@ -14,7 +14,7 @@ pub mod sign;
 pub mod timefmt;
 pub mod vol;
 
-mod case;
+pub mod case;
 mod dump;
 mod flags;
 mod ioc;
