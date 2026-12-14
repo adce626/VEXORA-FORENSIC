@@ -88,10 +88,15 @@ jobs:
         working-directory: src-tauri
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      # The cargo-audit CLI, not the rustsec/audit-check wrapper: the wrapper
+      # fails with "Unexpected end of JSON input" on current runners, while the
+      # CLI reads the same RustSec database and prints a readable log.
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@cargo-audit
+
       - name: Rust dependency audit (cargo)
-        uses: rustsec/audit-check@v2.0.0
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+        working-directory: src-tauri
+        run: cargo audit --color never
 
       # i18n and the IPC bridge; no Tauri runtime needed.
       - name: Frontend tests (Vitest)
