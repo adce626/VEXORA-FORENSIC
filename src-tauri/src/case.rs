@@ -106,7 +106,7 @@ fn detail(conn: &rusqlite::Connection, id: &str) -> Result<CaseDetail, String> {
     })
 }
 
-fn rules_dir(app: &AppHandle) -> Result<PathBuf, String> {
+fn rules_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
     app.path()
         .app_config_dir()
         .map_err(|e| format!("تعذر تحديد مجلد الإعدادات: {e}"))
@@ -114,7 +114,7 @@ fn rules_dir(app: &AppHandle) -> Result<PathBuf, String> {
 
 /// Re-evaluates the JSON rules against what is stored for the case.
 /// Nothing is scored unless a plugin row supports it.
-fn assess(app: &AppHandle, conn: &mut rusqlite::Connection, case_id: &str) -> Result<(), String> {
+fn assess<R: tauri::Runtime>(app: &tauri::AppHandle<R>, conn: &mut rusqlite::Connection, case_id: &str) -> Result<(), String> {
     let rules = rules::load(&rules_dir(app)?)?;
 
     let procs = db::procs(conn, case_id)?;
@@ -1036,7 +1036,7 @@ pub async fn run_scan(app: AppHandle, input: ScanInput) -> Result<CaseDetail, St
         .map_err(|e| format!("فشل تشغيل الفحص: {e}"))?
 }
 
-fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, String> {
+pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: ScanInput) -> Result<CaseDetail, String> {
     let state = app.state::<AppState>();
 
     if input.plugins.is_empty() && !input.resume {
@@ -1481,6 +1481,43 @@ fn run_scan_blocking(app: AppHandle, input: ScanInput) -> Result<CaseDetail, Str
                         parse::annotate_mem_lines(&out.stdout, &mut regions);
 
                         db::replace_mem(&mut conn, &record.id, &mem_rows(&regions))?;
+                    }
+
+                    "windows.info.Info" => {
+                        // Derive the system info and the OS identity from the same
+                        // plugin output: no second engine run is needed.
+                        let pair_rows = info_pairs(&rows);
+
+                        if !pair_rows.is_empty() {
+                            db::insert_info_rows(&mut conn, &record.id, &pair_rows)?;
+                        }
+
+                        let find = |key: &str| {
+                            pair_rows
+                                .iter()
+                                .find(|(k, _)| k == key)
+                                .map(|(_, v)| v.clone())
+                        };
+
+                        let os_name = find("NtBuildLab")
+                            .or_else(|| find("NtBuildLabEx"))
+                            .or_else(|| match (find("NtMajorVersion"), find("NtMinorVersion")) {
+                                (Some(major), Some(minor)) => {
+                                    Some(format!("Windows NT {major}.{minor}"))
+                                }
+                                (Some(major), None) => Some(format!("Windows NT {major}")),
+                                _ => None,
+                            });
+
+                        if let Some(name) = os_name.as_deref() {
+                            db::set_case_os_name(&conn, &record.id, name)?;
+                        }
+
+                        // windows.info.Info only succeeds on a Windows image, and
+                        // os_family is derived from the stored info rows only.
+                        if !pair_rows.is_empty() {
+                            db::set_case_os_family(&conn, &record.id, "windows")?;
+                        }
                     }
 
                     _ => {}
