@@ -11,7 +11,7 @@ Hashed intake. A verified engine. An audit trail chained by hash. Reports a thir
 
 [![CI](https://img.shields.io/github/actions/workflow/status/adce626/VEXORA-FORENSIC/ci.yml?style=flat-square&label=CI&labelColor=0b0f1a)](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml)
 ![Version](https://img.shields.io/badge/version-2.1.1-8b5cf6?style=flat-square&labelColor=0b0f1a)
-![Tests](https://img.shields.io/badge/tests-174%20passing-3ef0c0?style=flat-square&labelColor=0b0f1a)
+![Tests](https://img.shields.io/badge/tests-230%20passing-3ef0c0?style=flat-square&labelColor=0b0f1a)
 ![Engine](https://img.shields.io/badge/Volatility-3.2.28.2-5d6890?style=flat-square&labelColor=0b0f1a)
 ![Network](https://img.shields.io/badge/network-offline%20by%20default-5d6890?style=flat-square&labelColor=0b0f1a)
 ![Licence](https://img.shields.io/badge/licence-VSL%201.0-5d6890?style=flat-square&labelColor=0b0f1a)
@@ -51,7 +51,7 @@ Risk score with gauge, process, network and memory cards, the process tree with 
 
 <img src="docs/screenshots/plugins-ar.png" alt="Plugin library" width="100%" />
 
-The allow-listed Volatility 3 plugin library, grouped by category, locked or unlocked per scan profile. The 31/32 badge counts the library plugins that need kernel symbols. Plugin names are never typed by the user. Only exact allow-listed names reach the engine.
+The allow-listed Volatility 3 plugin library, grouped by category, locked or unlocked per scan profile. The **needs symbols** badge marks the 31/32 library plugins that resolve kernel structures; the **raw only** badge counts the 19/32 library plugins whose output is stored under `raw/` but not parsed into typed rows. Plugin names are never typed by the user. Only exact allow-listed names reach the engine.
 
 ### 4. Reports
 
@@ -67,7 +67,7 @@ Memory forensics is often a folder of shell history, screenshots and a hand-buil
 
 | Provenance | Integrity | Repeatability | Delivery |
 |:--|:--|:--|:--|
-| Every run records the exact `argv`, engine path and hash, symbol folder, exit code and duration. | Image hashed at intake and re-hashable. Engine checked against a manifest of **1,408 files** before it may run. | Allow-list, fixed engine, pinned symbols, offline mode. The same case runs the same way next month. | Executive, technical and custody reports, then a sealed package anyone can verify. |
+| Every run records the exact `argv`, engine path and hash, symbol folder, exit code and duration. | Image hashed at intake and re-hashable. Engine checked against a signed manifest of **1,408 files** before every run, bound into run provenance by its aggregate hash. | Allow-list, fixed engine, pinned symbols, offline mode. The same case runs the same way next month. | Executive, technical and custody reports, then a sealed package anyone can verify. |
 
 <br/>
 
@@ -76,10 +76,10 @@ Memory forensics is often a folder of shell history, screenshots and a hand-buil
 | | |
 |:--|:--|
 | **Acquire** | SHA-256 with progress, re-verified before export. One workspace folder per case. Symbols downloaded once, then fully offline. |
-| **Analyse** | 34 allow-listed plugins. Parallel or serial runs, per-plugin timeout, hard kill of the process tree. YARA over the whole address space or raw segments, capped and **flagged**, never silently truncated. |
-| **Correlate** | Seven investigation questions answered from stored results. Injection lab (RWX, hidden and unlinked modules) in one scored list. `.evtx` linked to PIDs, with PID reuse marked *before-process*. MITRE ATT&CK mapping. IOC and full-text search, Arabic included. |
+| **Analyse** | 34 allow-listed plugin ids (32 library plugins plus 2 YARA scanners). 13 library plugins have typed row parsers; the rest are explicitly marked **raw only** (stored under `raw/`, not analyzed) and never read as a clean result. Parallel or serial runs, per-plugin timeout, hard kill of the process tree. YARA over the whole address space or raw segments, capped and **flagged**, never silently truncated. |
+| **Correlate** | Seven investigation questions answered from stored results, with `unknown`/not-analyzed when the plugin did not run or ran raw-only. Injection lab (RWX, hidden and unlinked modules) in one scored list. `.evtx` linked to PIDs, with PID reuse marked *before-process*. MITRE ATT&CK mapping. IOC and full-text search, Arabic included. |
 | **Report** | Three templates, DOCX, PDF, JSON, STIX 2.1 and MISP, generated locally. |
-| **Hand over** | Audit trail chained by SHA-256, a seal that freezes the case, and a package with chain, seal and reports. `vexora-verify` recomputes everything with no database, engine or network. |
+| **Hand over** | Audit trail chained by SHA-256, a seal that freezes the case and binds the report list, image hash and run provenance, and a package with chain, seal, runs and reports. `vexora-verify` recomputes everything with no database, engine or network. |
 
 <br/>
 
@@ -87,7 +87,7 @@ Memory forensics is often a folder of shell history, screenshots and a hand-buil
 
 <img src="docs/brand/flow.svg" width="100%" alt="Case flow from image to third-party verification" />
 
-The gate is enforced. If one byte of `engine/` changes, verification names the file and every run is refused until the engine is rebuilt. The refusal itself is written to the audit log, because a case file that only records successes is not evidence.
+The gate is enforced before every plugin run, not only once at startup. The engine manifest is signed with a release key pinned in the binary; an unsigned or rewritten manifest is refused before its file list is trusted. If one byte of `engine/` changes, verification names the file and every run is refused until the engine is rebuilt and signed with the release key.
 
 ```text
 Scan stopped: bundled engine files do not match the manifest (modified 1 · missing 0 · extra 0).
@@ -121,13 +121,13 @@ One function builds the argument vector, and both the runner and the audit log c
 
 | Path | Result |
 |:--|:--|
-| Build and tests | **174** tests (129 library, 3 engine, 2 package, 3 benchmark, 31 frontend, 6 verifier), zero warnings |
+| Build and tests | **230** tests (171 Rust library, 12 integration, 38 frontend, 9 verifier), zero warnings |
 | Basic scan | info, netscan, pstree, cmdline all succeeded |
 | YARA, kernel | 1,311 matches, 33 s |
 | YARA, VAD per process | 15,694 matches, 4 m 5 s |
 | File extraction | 376,832 bytes hashed, 52 s |
 | Symbols | 58 s download, then a fully offline scan |
-| Engine integrity | verified (1,408 files) after every run |
+| Engine integrity | signed manifest verified; metadata re-checked before every run, full hash on change or every 60 s |
 | EVTX linking | 200 events from a real 21 MB `Application` log, no field lost |
 | Package verifier | intact package exits 0, one edited byte exits 1 and names the file |
 
@@ -139,6 +139,7 @@ One function builds the argument vector, and both the runner and the audit log c
 A claim without a test is not a result, so these are listed plainly.
 
 - Linux and macOS images: parsers are unit-tested on captured rows, but no full scan of a real dump has been run
+- Typed parsers for raw-only plugins (psscan, svcscan, handles, psxview, ldrmodules, userassist, scheduled_tasks, filescan, timeliner, banners, and most Linux/macOS plugins); their raw output is stored now but not converted to typed rows
 - Installation on a clean VM (no WebView2, Rust or Node)
 - Browserless mode and case-archive restore
 - A real handover: sealing a live case and opening its package on another machine
@@ -159,7 +160,9 @@ git clone https://github.com/adce626/VEXORA-FORENSIC.git
 cd VEXORA-FORENSIC
 npm install
 
-# The engine is not in Git: pinned wheels, verified hashes, about 96 MB
+# The engine is not in Git: pinned wheels, verified hashes, about 96 MB.
+# Its manifest is signed with the key whose public half is pinned in the app.
+$env:VEXORA_ENGINE_SIGNING_KEY = "C:\path\to\engine-signing.key"  # 64 hex chars; keep private
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-engine.ps1
 
 npm run tauri dev      # desktop app with hot reload
@@ -167,7 +170,7 @@ npm run tauri build    # release bundle in src-tauri/target/release/bundle
 ```
 
 Requires Windows 10/11 x64, Node.js 22+, Rust stable (MSVC) and Microsoft Edge for PDF export.
-Prepare symbols once (Analysis, *Prepare symbols*), then scan with the cable unplugged. Offline is the default, not an option.
+Symbols default to `%LOCALAPPDATA%\VEXORA\symbols`; on startup, symbols found in the legacy `%LOCALAPPDATA%\Forensic Studio\symbols` folder are copied there without overwriting newer files. Prepare symbols once (Analysis, *Prepare symbols*), then scan with the cable unplugged. Offline is the default, not an option.
 
 <details>
 <summary><b>Tests and CI</b></summary>
@@ -209,7 +212,9 @@ vexora-verify.exe package.zip --json
 ✔ الصورة: مُستشهد بها ببصمتها: 0f00815b…e9f1
 ```
 
-The verifier prints Arabic; `--json` returns the same checks as data. In order: each entry's CRC, every SHA-256 and size against `manifest.json`, nothing missing from the manifest, the audit chain link by link (head matching the manifest), the case id in `case.json` matching the seal, the seal hash rebuilt from its case id, timestamp, chain head and report list, and the Ed25519 seal signature over that preimage. A seal without a signature still verifies, but is labelled unsigned.
+The verifier prints Arabic; `--json` returns the same checks as data. In order: each entry's CRC, every SHA-256 and size against `manifest.json`, nothing missing from the manifest, the audit chain link by link (head matching the manifest), the case id in `case.json` matching the seal, the seal hash rebuilt from its case id, timestamp, chain head, report list and run-record provenance hash, and the mandatory Ed25519 seal signature over that preimage. Old or unsigned seals are refused.
+
+The audit chain is tamper-evident, not a keyed MAC. For protection against a full database rewrite, save a signed audit-head checkpoint from the case readiness card and keep it outside the case; see [the audit and seal threat model](docs/AUDIT-THREAT-MODEL.md).
 
 | Exit | Meaning |
 |:--:|:--|
@@ -223,10 +228,11 @@ The verifier prints Arabic; `--json` returns the same checks as data. In order: 
 
 | | |
 |:--|:--|
-| **No network by default** | Runs pass `--offline`. The only outbound request is the symbol download you start. |
+| **No network by default** | Runs pass `--offline`. The app never checks for updates on launch: outbound requests happen only when you start the symbol download, trigger an enrichment lookup (hashes only, to VirusTotal, MalwareBazaar or HashLookup), or manually check for an app update in Settings, where the signed installer is verified before installation. |
 | **No UI string reaches a shell** | The backend accepts exact allow-listed plugin names only. |
 | **No interpolation** | Processes get an argument vector. Nothing is concatenated into a command line. |
-| **No evidence in Git** | `.gitignore` excludes the engine, case folders, images, logs and `secrets/`. |
+| **No evidence in Git** | `.gitignore` excludes the engine, case folders, images, logs, `secrets/` and the engine/manifest signing key. |
+| **Engine integrity** | The bundled engine is checked against a signed manifest with a pinned Ed25519 key before every run. An external `vol.exe` is an explicit advanced override: the UI warns that its files are unverified and only the executable is hashed in provenance. |
 | **Sealed means sealed** | A sealed case refuses scans, imports, notes, reports and deletion until reopened with a written reason that enters the audit chain. |
 
 <details>

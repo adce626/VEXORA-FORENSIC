@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useStore } from "../state/store";
 import {
   auditChain,
+  exportAuditCheckpoint,
   exportPackage,
   exportReport,
   onHashProgress,
@@ -14,6 +15,7 @@ import {
   pickPackage,
   type ExportFormat,
   type ExportResult,
+  type AuditCheckpoint,
   type PackageResult,
   type PackageVerifyResult,
   type RestoreResult,
@@ -46,6 +48,7 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
   const [hashPercent, setHashPercent] = useState<number | null>(null);
   const [sealInfo, setSealInfo] = useState<SealInfo | null>(null);
   const [pkg, setPkg] = useState<PackageResult | null>(null);
+  const [checkpoint, setCheckpoint] = useState<AuditCheckpoint | null>(null);
   const [verifyRes, setVerifyRes] = useState<PackageVerifyResult | null>(null);
   const [restoreRes, setRestoreRes] = useState<RestoreResult | null>(null);
   const [archiveBusy, setArchiveBusy] = useState(false);
@@ -160,6 +163,19 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
     setPkg(null);
     try {
       setPkg(await exportPackage(data.id));
+    } catch (e) {
+      setSealError(String(e));
+    } finally {
+      setSealBusy(false);
+    }
+  };
+
+  const runCheckpoint = async () => {
+    if (!data) return;
+    setSealBusy(true);
+    setSealError(null);
+    try {
+      setCheckpoint(await exportAuditCheckpoint(data.id));
     } catch (e) {
       setSealError(String(e));
     } finally {
@@ -512,6 +528,14 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
               <button type="button" className="btn soft" onClick={() => void refreshChain()}>
                 {t(lang, "chain-verify")}
               </button>
+              <button
+                type="button"
+                className="btn soft"
+                disabled={sealBusy || !sealInfo.chainOk}
+                onClick={() => void runCheckpoint()}
+              >
+                {t(lang, "audit-checkpoint")}
+              </button>
               <button type="button" className="btn soft" disabled={sealBusy} onClick={() => void runPackage()}>
                 {t(lang, "export-package")}
               </button>
@@ -585,6 +609,14 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
               </div>
             )}
 
+            {checkpoint ? (
+              <div dir="ltr" style={{ fontSize: 12, color: "var(--accent-text)", overflowWrap: "anywhere" }}>
+                {t(lang, "checkpoint-done", {
+                  entries: checkpoint.globalEntries,
+                  path: checkpoint.path,
+                })}
+              </div>
+            ) : null}
             {pkg ? (
               <div style={{ fontSize: 12, color: "var(--accent-text)", overflowWrap: "anywhere" }}>
                 <div dir="ltr" style={{ fontFamily: "var(--mono)" }}>{pkg.path}</div>

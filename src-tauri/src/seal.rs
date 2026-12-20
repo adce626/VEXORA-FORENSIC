@@ -1,11 +1,10 @@
 //! Forensic readiness: the audit chain, the case package, and the seal that
 //! freezes a case once it has been exported.
 //!
-//! The seal is deliberately not cryptographic evidence of authorship — there is
-//! no key in the product. It binds three things that can each be re-checked by
-//! a third party: the exported report hashes, the head of the audit hash chain,
-//! and the moment of sealing. Faking it requires editing the reports *and*
-//! rebuilding every link after the fact, which `verify_chain` exposes.
+//! The seal is signed with the analyst's Ed25519 key and binds the case, the
+//! moment of sealing, the audit chain head, the image fingerprint and the
+//! exported report hashes. Packages carry a second signature over the manifest
+//! so every included file and metadata field is covered as well.
 
 use crate::db::{self, CaseRecord};
 use crate::hash::sha256_file;
@@ -41,6 +40,8 @@ pub struct SealInfo {
     /// Whether the stored seal hash still matches the current case (incl. image hash).
     pub seal_hash_matches: Option<bool>,
     pub reopen_reason: Option<String>,
+    /// SHA-256 of the canonical run records bound by the seal.
+    pub runs_sha256: Option<String>,
     /// Hex-encoded Ed25519 signature over the seal preimage, if signed.
     pub signature: Option<String>,
     /// Hex-encoded public key that verifies the signature.
@@ -57,6 +58,36 @@ pub struct PackageResult {
     pub sealed: bool,
     pub created_utc: String,
     pub chain_head: String,
+}
+
+/// A signed snapshot of the global and per-case audit heads, written outside
+/// the database so later edits to the chain can be compared with an external
+/// anchor.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditCheckpoint {
+    pub version: u32,
+    pub exported_utc: String,
+    pub case_id: String,
+    pub case_entries: i64,
+    pub case_head: String,
+    pub global_entries: i64,
+    pub global_head: String,
+    pub path: String,
+    pub signature: String,
+    pub public_key: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+struct AuditCheckpointBody {
+    version: u32,
+    exported_utc: String,
+    case_id: String,
+    case_entries: i64,
+    case_head: String,
+    global_entries: i64,
+    global_head: String,
 }
 
 /// Reports are the exported PDF/DOCX/JSON files; the seal covers exactly these.
@@ -102,23 +133,68 @@ fn reports_dir(record: &CaseRecord) -> PathBuf {
     PathBuf::from(&record.case_dir).join("reports")
 }
 
-/// The seal binds the case, the moment, the chain head and the report hashes.
+/// Domain separators keep a signature made for one structure from being
+/// replayed as a signature for another.
+const SEAL_HASH_DOMAIN: &str = "VEXORA-SEAL-HASH-V3";
+const SEAL_DOMAIN: &str = "VEXORA-SEAL-V3";
+const PACKAGE_DOMAIN: &str = "VEXORA-PACKAGE-V2";
+const CHECKPOINT_DOMAIN: &str = "VEXORA-AUDIT-CHECKPOINT-V1";
+
+/// The seal binds the case, the moment, the chain head, the image fingerprint,
+/// the run records and the report hashes.
 pub fn seal_hash(
     case_id: &str,
     sealed_utc: &str,
     chain_head: &str,
     reports: &str,
     image_sha256: &str,
+    runs_sha256: &str,
 ) -> String {
     crate::hash::sha256_hex(
-        format!("{case_id}\n{sealed_utc}\n{chain_head}\n{reports}\n{image_sha256}").as_bytes(),
+        format!(
+            "{SEAL_HASH_DOMAIN}\n{case_id}\n{sealed_utc}\n{chain_head}\n{reports}\n{image_sha256}\n{runs_sha256}"
+        )
+        .as_bytes(),
     )
 }
 
+/// Canonical hash of every plugin run recorded for a case.
+pub fn runs_sha256(conn: &Connection, case_id: &str) -> Result<String, String> {
+    let runs = db::runs(conn, case_id)?;
+    let json =
+        serde_json::to_string(&runs).map_err(|e| format!("تعذر ترتيب سجل التشغيل للختم: {e}"))?;
+    Ok(crate::hash::sha256_hex(json.as_bytes()))
+}
+
 /// The bytes the seal signature covers. Signing and checking must build the
-/// exact same string, so both go through here.
-fn seal_preimage(case_id: &str, sealed_utc: &str, chain_head: &str, reports: &str) -> String {
-    format!("{case_id}\n{sealed_utc}\n{chain_head}\n{reports}")
+/// exact same string, so both go through here. The image fingerprint is part
+/// of the signed preimage, not only of the unsigned hash input.
+fn seal_preimage(
+    case_id: &str,
+    sealed_utc: &str,
+    chain_head: &str,
+    reports: &str,
+    image_sha256: &str,
+    runs_sha256: &str,
+) -> String {
+    format!("{SEAL_DOMAIN}\n{case_id}\n{sealed_utc}\n{chain_head}\n{image_sha256}\n{reports}\n{runs_sha256}")
+}
+
+/// Canonical bytes the package signature covers: the manifest without the
+/// two signature fields, prefixed with its own domain. `serde_json::Value`
+/// objects use a sorted map, so re-serializing after parsing is deterministic.
+fn package_manifest_signing_bytes(manifest: &serde_json::Value) -> Result<Vec<u8>, String> {
+    let mut unsigned = manifest.clone();
+    if let Some(obj) = unsigned.as_object_mut() {
+        obj.remove("packageSignature");
+        obj.remove("packagePublicKey");
+    }
+    let body = serde_json::to_vec(&unsigned).map_err(|e| format!("تعذر توقيع بيان الحزمة: {e}"))?;
+    let mut out = Vec::with_capacity(PACKAGE_DOMAIN.len() + 1 + body.len());
+    out.extend_from_slice(PACKAGE_DOMAIN.as_bytes());
+    out.push(b'\n');
+    out.extend_from_slice(&body);
+    Ok(out)
 }
 
 pub fn state(conn: &Connection, case_id: &str) -> Result<SealInfo, String> {
@@ -157,6 +233,7 @@ pub fn state(conn: &Connection, case_id: &str) -> Result<SealInfo, String> {
                 &row.chain_head,
                 &row.reports,
                 &record.sha256,
+                &row.runs_sha256,
             );
             Some(recomputed == row.seal_hash)
         }
@@ -174,6 +251,7 @@ pub fn state(conn: &Connection, case_id: &str) -> Result<SealInfo, String> {
         reports,
         reports_match,
         reopen_reason: reason,
+        runs_sha256: seal.as_ref().map(|row| row.runs_sha256.clone()),
         signature,
         public_key,
     })
@@ -204,8 +282,15 @@ pub fn seal(conn: &Connection, case_id: &str, key_dir: Option<&Path>) -> Result<
         ));
     }
 
+    // Check for the signing key before touching the audit chain: a failed
+    // seal must not leave a `case.sealed` event behind without a seal.
+    let key_dir = key_dir.ok_or_else(|| "مفتاح Analyst غير متاح لتوقيع الختم.".to_string())?;
+    // Load or create the key before the audit row is written so a missing or
+    // unreadable key cannot leave a case.sealed event without a seal.
+    crate::sign::load_or_create(key_dir).map_err(|e| format!("تعذر تحميل مفتاح Analyst: {e}"))?;
     let reports_json =
         serde_json::to_string(&reports).map_err(|e| format!("تعذر تسجيل التقارير: {e}"))?;
+    let runs_hash = runs_sha256(conn, case_id)?;
     let sealed_utc = crate::timefmt::now_utc();
     // The seal event itself joins the chain first, so the head it names covers
     // the fact of sealing.
@@ -215,20 +300,27 @@ pub fn seal(conn: &Connection, case_id: &str, key_dir: Option<&Path>) -> Result<
         "case.sealed",
         &format!("reports={}", reports.len()),
     )?;
-    let hash = seal_hash(case_id, &sealed_utc, &head, &reports_json, &record.sha256);
-    // Sign the seal preimage with the analyst's key, if one is available.
-    // The signature is optional: a missing key leaves the seal valid but
-    // unsigned, so old databases and headless tests keep working.
-    let (signature, public_key) = match key_dir {
-        Some(dir) => match crate::sign::sign(
-            dir,
-            seal_preimage(case_id, &sealed_utc, &head, &reports_json).as_bytes(),
-        ) {
-            Ok((sig, pk)) => (Some(hex::encode(sig)), Some(hex::encode(pk))),
-            Err(_) => (None, None),
-        },
-        None => (None, None),
-    };
+    let hash = seal_hash(
+        case_id,
+        &sealed_utc,
+        &head,
+        &reports_json,
+        &record.sha256,
+        &runs_hash,
+    );
+    // A sealed case must be signed. Never fall back to an unsigned seal
+    // silently: stripping the signature would otherwise make it unverifiable.
+    let preimage = seal_preimage(
+        case_id,
+        &sealed_utc,
+        &head,
+        &reports_json,
+        &record.sha256,
+        &runs_hash,
+    );
+    let (sig, pk) = crate::sign::sign(key_dir, preimage.as_bytes())
+        .map_err(|e| format!("تعذر توقيع الختم: {e}"))?;
+    let (signature, public_key) = (Some(hex::encode(sig)), Some(hex::encode(pk)));
     db::insert_seal(
         conn,
         case_id,
@@ -236,6 +328,7 @@ pub fn seal(conn: &Connection, case_id: &str, key_dir: Option<&Path>) -> Result<
         &head,
         &reports_json,
         &hash,
+        &runs_hash,
         signature.as_deref(),
         public_key.as_deref(),
     )?;
@@ -290,19 +383,79 @@ fn count(conn: &Connection, sql: &str, case_id: &str) -> i64 {
 /// The memory image is never copied — it can be gigabytes and usually lives on
 /// evidence storage. The manifest records its path, size and SHA-256 instead,
 /// which is what a third party needs to match the package to the image.
-pub fn package(conn: &Connection, case_id: &str) -> Result<PackageResult, String> {
+pub fn package(conn: &Connection, case_id: &str, key_dir: &Path) -> Result<PackageResult, String> {
     let record =
         db::get_case(conn, case_id)?.ok_or_else(|| format!("القضية غير موجودة: {case_id}"))?;
+    crate::case::verify_image_matches(&record)?;
     let chain = db::verify_chain(conn)?;
     let seal = db::open_seal(conn, case_id)?;
     let reports = report_files(&reports_dir(&record));
+    // A sealed package must carry exactly the reports the seal signed. Fail
+    // here instead of producing a package that can never verify.
+    if let Some(s) = &seal {
+        let recorded: Vec<ReportFile> = serde_json::from_str(&s.reports)
+            .map_err(|_| "قائمة تقارير الختم غير مقروءة؛ لا يمكن بناء الحزمة.".to_string())?;
+        if recorded != reports {
+            return Err(
+                "ملفات التقارير تغيّرت بعد الختم؛ أعد فتح القضية قبل بناء الحزمة.".to_string(),
+            );
+        }
+        if runs_sha256(conn, case_id)? != s.runs_sha256 {
+            return Err(
+                "سجل تشغيل الإضافات تغيّر بعد الختم؛ أعد فتح القضية قبل بناء الحزمة.".to_string(),
+            );
+        }
+        // A package of an old or broken seal could never verify. Refuse here
+        // with an actionable message instead of exporting a dead package.
+        let preimage = seal_preimage(
+            case_id,
+            &s.sealed_utc,
+            &s.chain_head,
+            &s.reports,
+            &record.sha256,
+            &s.runs_sha256,
+        );
+        let sig = s
+            .signature
+            .as_deref()
+            .and_then(|x| hex::decode(x).ok())
+            .unwrap_or_default();
+        let pk = s
+            .public_key
+            .as_deref()
+            .and_then(|x| hex::decode(x).ok())
+            .unwrap_or_default();
+        let hash_ok = seal_hash(
+            case_id,
+            &s.sealed_utc,
+            &s.chain_head,
+            &s.reports,
+            &record.sha256,
+            &s.runs_sha256,
+        ) == s.seal_hash;
+        if !hash_ok || !crate::sign::verify(preimage.as_bytes(), &sig, &pk) {
+            return Err(
+                "الختم الحالي لا يطابق بيانات القضية أو ليس موقّعاً بالإصدار 3؛ أعد فتح القضية ثم أعد ختمها قبل تصدير الحزمة."
+                    .to_string(),
+            );
+        }
+    }
     let created_utc = crate::timefmt::now_utc();
 
     // The full chain, with case ids and links, so a third party can recompute
     // every hash without this application.
-    let audit_rows = db::audit_chain_rows(conn)?;
+    // Only this case's rows leave the database. They are re-linked from the
+    // seed so a third party can verify the subchain without the global chain.
+    let audit_rows = db::audit_case_chain_rows(conn, case_id)?;
+    let case_chain_head = audit_rows
+        .last()
+        .map(|row| row.hash.clone())
+        .unwrap_or_else(|| db::CHAIN_SEED.to_string());
+    let case_chain_entries = audit_rows.len() as i64;
     let summary = serde_json::json!({
         "runs": count(conn, "SELECT COUNT(*) FROM plugin_runs WHERE case_id = ?1", case_id),
+        "runsSha256": seal.as_ref().map(|s| &s.runs_sha256),
+        "runRecords": db::runs(conn, case_id)?,
         "processes": count(conn, "SELECT COUNT(*) FROM procs WHERE case_id = ?1", case_id),
         "connections": count(conn, "SELECT COUNT(*) FROM net WHERE case_id = ?1", case_id),
         "timeline": count(conn, "SELECT COUNT(*) FROM timeline WHERE case_id = ?1", case_id),
@@ -318,10 +471,13 @@ pub fn package(conn: &Connection, case_id: &str) -> Result<PackageResult, String
         serde_json::to_vec_pretty(&record).map_err(|e| format!("تعذر تسجيل القضية: {e}"))?;
     let audit_json = serde_json::to_vec_pretty(&serde_json::json!({
         "chain": {
+            "scope": "case",
             "ok": chain.ok,
-            "entries": chain.entries,
-            "head": chain.head,
+            "entries": case_chain_entries,
+            "head": case_chain_head,
             "brokenAt": chain.broken_at,
+            "globalHead": chain.head,
+            "sealedGlobalHead": seal.as_ref().map(|s| s.chain_head.clone()),
         },
         "rows": audit_rows,
     }))
@@ -333,7 +489,9 @@ pub fn package(conn: &Connection, case_id: &str) -> Result<PackageResult, String
         "caseId": record.id,
         "sealedUtc": seal.as_ref().map(|s| &s.sealed_utc),
         "sealHash": seal.as_ref().map(|s| &s.seal_hash),
+        "runsSha256": seal.as_ref().map(|s| &s.runs_sha256),
         "chainHead": seal.as_ref().map(|s| &s.chain_head),
+        "signatureVersion": seal.as_ref().map(|_| 3u32),
         "signature": seal.as_ref().and_then(|s| s.signature.clone()),
         "publicKey": seal.as_ref().and_then(|s| s.public_key.clone()),
         // The exact string the seal hash was computed over; a pretty-printed
@@ -354,9 +512,9 @@ pub fn package(conn: &Connection, case_id: &str) -> Result<PackageResult, String
     }
     for report in &reports {
         let path = reports_dir(&record).join(&report.name);
-        if let Ok(bytes) = std::fs::read(&path) {
-            entries.push((format!("reports/{}", report.name), bytes));
-        }
+        let bytes =
+            std::fs::read(&path).map_err(|e| format!("تعذر قراءة التقرير {}: {e}", report.name))?;
+        entries.push((format!("reports/{}", report.name), bytes));
     }
 
     let files: Vec<serde_json::Value> = entries
@@ -370,7 +528,7 @@ pub fn package(conn: &Connection, case_id: &str) -> Result<PackageResult, String
         })
         .collect();
 
-    let manifest = serde_json::json!({
+    let mut manifest = serde_json::json!({
         "tool": format!("VEXORA {} — FORENSIC INTELLIGENCE STUDIO", env!("CARGO_PKG_VERSION")),
         "createdUtc": created_utc,
         "case": {
@@ -387,17 +545,38 @@ pub fn package(conn: &Connection, case_id: &str) -> Result<PackageResult, String
             "sha256": record.sha256,
         },
         "auditChain": {
+            "scope": "case",
             "ok": chain.ok,
-            "entries": chain.entries,
-            "head": chain.head,
+            "entries": case_chain_entries,
+            "head": case_chain_head,
             "brokenAt": chain.broken_at,
+            "globalHead": chain.head,
+            "sealedGlobalHead": seal.as_ref().map(|s| s.chain_head.clone()),
         },
         "sealed": seal.is_some(),
         "sealHash": seal.as_ref().map(|s| &s.seal_hash),
+        "runsSha256": seal.as_ref().map(|s| &s.runs_sha256),
+        "sealSignatureVersion": seal.as_ref().map(|_| 3u32),
         "sealSignature": seal.as_ref().and_then(|s| s.signature.clone()),
         "sealPublicKey": seal.as_ref().and_then(|s| s.public_key.clone()),
+        "packageSignatureVersion": 2u32,
         "files": files,
     });
+    // Sign every manifest field (case, image, chain head, file hashes, seal
+    // fields) and, through those hashes, every byte in the package.
+    let signing_bytes = package_manifest_signing_bytes(&manifest)?;
+    let (pkg_sig, pkg_pk) = crate::sign::sign(key_dir, &signing_bytes)
+        .map_err(|e| format!("تعذر توقيع بيان الحزمة: {e}"))?;
+    if let Some(obj) = manifest.as_object_mut() {
+        obj.insert(
+            "packageSignature".to_string(),
+            serde_json::json!(hex::encode(pkg_sig)),
+        );
+        obj.insert(
+            "packagePublicKey".to_string(),
+            serde_json::json!(hex::encode(pkg_pk)),
+        );
+    }
     let manifest_bytes =
         serde_json::to_vec_pretty(&manifest).map_err(|e| format!("تعذر بناء بيان الحزمة: {e}"))?;
     entries.push(("manifest.json".to_string(), manifest_bytes));
@@ -667,19 +846,68 @@ fn verify_package_chain(
     (ok, head, detail)
 }
 
-/// Re-derives the seal hash from its parts, ties it to the chain, and checks
-/// the Ed25519 signature when the package carries one.
+/// Verifies the package-level Ed25519 signature over the manifest. It covers
+/// every manifest field and, through the file hashes, every byte in the ZIP.
+fn verify_manifest_signature(manifest: &serde_json::Value) -> (bool, String) {
+    if manifest
+        .get("packageSignatureVersion")
+        .and_then(|v| v.as_u64())
+        != Some(2)
+    {
+        return (false, "إصدار توقيع الحزمة غير مدعوم.".to_string());
+    }
+    let sig_hex = manifest
+        .get("packageSignature")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let pk_hex = manifest
+        .get("packagePublicKey")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let sig = hex::decode(sig_hex).unwrap_or_default();
+    let pk = hex::decode(pk_hex).unwrap_or_default();
+    let msg = match package_manifest_signing_bytes(manifest) {
+        Ok(msg) => msg,
+        Err(e) => return (false, e),
+    };
+    if crate::sign::verify(&msg, &sig, &pk) {
+        (
+            true,
+            format!("توقيع الحزمة سليم بمفتاح {}", crate::sign::fingerprint(&pk)),
+        )
+    } else {
+        (
+            false,
+            "توقيع الحزمة مفقود أو لا يطابق محتوى البيان.".to_string(),
+        )
+    }
+}
+
+/// Re-derives the seal hash from its parts, ties it to the chain, and requires
+/// a valid Ed25519 signature over the v2 preimage (including image hash).
 /// Returns `(seal_ok, signature_ok, seal_detail, signature_detail)`.
 fn verify_package_seal(
     seal: &serde_json::Value,
     manifest: &serde_json::Value,
-    chain_head: &str,
+    _chain_head: &str,
 ) -> (bool, bool, String, String) {
     let sealed = seal
         .get("sealed")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     if !sealed {
+        if manifest
+            .get("sealed")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            return (
+                false,
+                false,
+                "seal.json يقول غير مختوم بينما البيان يقول مختوم.".to_string(),
+                "التوقيع: الختم غير متسق مع البيان.".to_string(),
+            );
+        }
         return (
             true,
             true,
@@ -697,14 +925,26 @@ fn verify_package_seal(
     let sealed_utc = field("sealedUtc");
     let seal_head = field("chainHead");
     let reports_json = field("reportsJson");
+    let runs_sha = field("runsSha256");
     let stored = field("sealHash");
     let image_sha = manifest
         .get("image")
         .and_then(|i| i.get("sha256"))
         .and_then(|v| v.as_str())
         .unwrap_or_default();
-    let expected = seal_hash(&case_id, &sealed_utc, &seal_head, &reports_json, image_sha);
-    let mut ok = !case_id.is_empty() && !sealed_utc.is_empty() && !stored.is_empty();
+    let expected = seal_hash(
+        &case_id,
+        &sealed_utc,
+        &seal_head,
+        &reports_json,
+        image_sha,
+        &runs_sha,
+    );
+    let mut ok = !case_id.is_empty()
+        && !sealed_utc.is_empty()
+        && !reports_json.is_empty()
+        && !runs_sha.is_empty()
+        && !stored.is_empty();
     let mut detail = if ok {
         format!("الختم {sealed_utc}")
     } else {
@@ -714,25 +954,55 @@ fn verify_package_seal(
         ok = false;
         detail = "بصمة الختم لا تُحسب من مكوناتها؛ الختم مُعدَّل.".to_string();
     }
-    if ok && seal_head != chain_head {
+    // The seal binds the global chain head at sealing time. The package only
+    // carries the case subchain for privacy, so compare the seal with the
+    // manifest's signed record of that head.
+    let sealed_global_head = manifest
+        .get("auditChain")
+        .and_then(|c| c.get("sealedGlobalHead"))
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    if ok && seal_head != sealed_global_head {
         ok = false;
-        detail = "الختم يشير إلى رأس سلسلة غير هذه.".to_string();
+        detail = "الختم يشير إلى رأس سلسلة غير هذا المحتوى.".to_string();
     }
     if ok {
-        if let Some(declared) = manifest.get("sealHash").and_then(|v| v.as_str()) {
-            if declared != stored {
-                ok = false;
-                detail = "ختم البيان يختلف عن ختم الحزمة.".to_string();
-            }
+        let declared = manifest
+            .get("sealHash")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        if declared != stored {
+            ok = false;
+            detail = "ختم البيان يختلف عن ختم الحزمة.".to_string();
         }
     }
-    // A seal may be unsigned (older packages). A signature that is present
-    // must verify over the exact preimage the application signed.
+    if ok {
+        let manifest_runs = manifest
+            .get("runsSha256")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        if manifest_runs != runs_sha {
+            ok = false;
+            detail = "بصمة سجل التشغيل في الحزمة لا تطابق الختم.".to_string();
+        }
+    }
+    if ok && seal.get("signatureVersion").and_then(|v| v.as_u64()) != Some(3) {
+        ok = false;
+        detail = "إصدار توقيع الختم غير مدعوم؛ أعد ختم القضية.".to_string();
+    }
+    // A sealed package is valid only when its seal carries a valid signature.
     let signature = seal.get("signature").and_then(|v| v.as_str());
     let public_key = seal.get("publicKey").and_then(|v| v.as_str());
     let (signature_ok, signature_detail) = match (signature, public_key) {
         (Some(sig_hex), Some(pk_hex)) => {
-            let preimage = seal_preimage(&case_id, &sealed_utc, &seal_head, &reports_json);
+            let preimage = seal_preimage(
+                &case_id,
+                &sealed_utc,
+                &seal_head,
+                &reports_json,
+                image_sha,
+                &runs_sha,
+            );
             let sig = hex::decode(sig_hex).unwrap_or_default();
             let pk = hex::decode(pk_hex).unwrap_or_default();
             if crate::sign::verify(preimage.as_bytes(), &sig, &pk) {
@@ -747,17 +1017,110 @@ fn verify_package_seal(
                 )
             }
         }
-        (None, None) => (
-            true,
-            "التوقيع: غير موقّعة (حزمة قديمة أو بلا مفتاح Analyst).".to_string(),
+        _ => (
+            false,
+            "التوقيع: الختم مختوم بلا توقيع صالح؛ التوقيع إلزامي.".to_string(),
         ),
-        _ => (false, "التوقيع: بيانات التوقيع ناقصة.".to_string()),
     };
     if !signature_ok {
         ok = false;
         detail = signature_detail.clone();
     }
+    if ok {
+        let manifest_sig = manifest
+            .get("sealSignature")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let manifest_pk = manifest
+            .get("sealPublicKey")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let manifest_sealed = manifest
+            .get("sealed")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let manifest_version_ok = manifest
+            .get("sealSignatureVersion")
+            .and_then(|v| v.as_u64())
+            == Some(3);
+        if !manifest_sealed
+            || !manifest_version_ok
+            || manifest_sig != signature.unwrap_or_default()
+            || manifest_pk != public_key.unwrap_or_default()
+        {
+            ok = false;
+            detail = "بيان الحزمة لا يطابق ختمها.".to_string();
+        }
+    }
     (ok, signature_ok, detail, signature_detail)
+}
+
+/// Checks that the reports actually inside the ZIP are exactly the files the
+/// signed seal recorded, byte for byte.
+fn verify_sealed_reports(
+    seal: &serde_json::Value,
+    map: &std::collections::BTreeMap<String, Vec<u8>>,
+) -> (bool, String) {
+    let sealed = seal
+        .get("sealed")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if !sealed {
+        return (
+            true,
+            "الحزمة غير مختومة؛ لا قائمة تقارير مختومة.".to_string(),
+        );
+    }
+    let reports_json = seal
+        .get("reportsJson")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let reports: Vec<serde_json::Value> = match serde_json::from_str(reports_json) {
+        Ok(v) => v,
+        Err(_) => return (false, "قائمة تقارير الختم غير مقروءة.".to_string()),
+    };
+    if reports.is_empty() {
+        return (false, "قائمة تقارير الختم فارغة.".to_string());
+    }
+    let mut expected = std::collections::BTreeSet::new();
+    for report in &reports {
+        let name = report
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let safe = safe_relative_path(name)
+            .map(|p| p.components().count() == 1)
+            .unwrap_or(false);
+        if !safe {
+            return (false, format!("اسم تقرير غير آمن في الختم: {name}"));
+        }
+        if !expected.insert(name.to_string()) {
+            return (false, format!("تقرير مكرر في الختم: {name}"));
+        }
+        let entry = format!("reports/{name}");
+        let Some(bytes) = map.get(&entry) else {
+            return (false, format!("التقرير الموقّع مفقود من الحزمة: {entry}"));
+        };
+        let size = report.get("size").and_then(|v| v.as_u64());
+        let sha = report.get("sha256").and_then(|v| v.as_str());
+        let matches = size == Some(bytes.len() as u64)
+            && sha
+                .map(|s| s.eq_ignore_ascii_case(&crate::hash::sha256_hex(bytes)))
+                .unwrap_or(false);
+        if !matches {
+            return (false, format!("التقرير {entry} لا يطابق بصمته في الختم."));
+        }
+    }
+    for key in map.keys().filter(|k| k.starts_with("reports/")) {
+        let name = key.trim_start_matches("reports/");
+        if !expected.contains(name) {
+            return (false, format!("تقرير غير مدرج في الختم: {key}"));
+        }
+    }
+    (
+        true,
+        format!("{} تقريراً مطابقاً لقائمة الختم.", expected.len()),
+    )
 }
 
 /// Verifies a case package (.zip) on disk.
@@ -796,6 +1159,28 @@ fn verify_package_bytes(bytes: &[u8]) -> Result<PackageVerifyResult, String> {
         },
     );
 
+    // 1b. The case id becomes a directory name on restore, so it must be a
+    // safe single path component even when the package is unsealed.
+    let case_id = map
+        .get("case.json")
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(raw).ok())
+        .and_then(|v| v.get("id").and_then(|x| x.as_str()).map(|s| s.to_string()));
+    let case_id_ok = case_id
+        .as_deref()
+        .map(validate_case_id)
+        .map(|r| r.is_ok())
+        .unwrap_or(false);
+    push_check(
+        &mut checks,
+        "معرّف القضية",
+        case_id_ok,
+        if case_id_ok {
+            "معرّف القضية في case.json آمن.".to_string()
+        } else {
+            "case.json مفقود أو معرّف القضية غير صالح.".to_string()
+        },
+    );
+
     // 2. The manifest is the package's own index; without it nothing is known.
     let Some(manifest) = map
         .get("manifest.json")
@@ -814,6 +1199,13 @@ fn verify_package_bytes(bytes: &[u8]) -> Result<PackageVerifyResult, String> {
         .and_then(|v| v.as_str())
         .unwrap_or("غير معروف");
     push_check(&mut checks, "البيان", true, tool.to_string());
+    let (package_signature_ok, package_signature_detail) = verify_manifest_signature(&manifest);
+    push_check(
+        &mut checks,
+        "توقيع الحزمة",
+        package_signature_ok,
+        package_signature_detail,
+    );
 
     // 3. Every listed file must be present, byte-for-byte as listed.
     let listed = manifest
@@ -894,6 +1286,26 @@ fn verify_package_bytes(bytes: &[u8]) -> Result<PackageVerifyResult, String> {
             format!("ملفات بلا بصمة في البيان: {}", extra.join(", "))
         },
     );
+    // Core parts must be present and covered by the manifest.
+    let required_parts = ["case.json", "results.json", "audit.json", "seal.json"];
+    let missing_core: Vec<&str> = required_parts
+        .iter()
+        .filter(|name| !map.contains_key(**name) || !listed_paths.contains(**name))
+        .copied()
+        .collect();
+    push_check(
+        &mut checks,
+        "الأجزاء الأساسية",
+        missing_core.is_empty(),
+        if missing_core.is_empty() {
+            "case.json وresults.json وaudit.json وseal.json حاضرة ومفهرسة.".to_string()
+        } else {
+            format!(
+                "أجزاء أساسية مفقودة أو غير مفهرسة: {}",
+                missing_core.join(", ")
+            )
+        },
+    );
 
     // 5. Rebuild the audit chain link by link.
     let (chain_ok, chain_head, chain_detail) =
@@ -909,6 +1321,8 @@ fn verify_package_bytes(bytes: &[u8]) -> Result<PackageVerifyResult, String> {
         verify_package_seal(&seal, &manifest, &chain_head);
     push_check(&mut checks, "التوقيع", signature_ok, signature_detail);
     push_check(&mut checks, "الختم", seal_ok, seal_detail);
+    let (reports_ok, reports_detail) = verify_sealed_reports(&seal, &map);
+    push_check(&mut checks, "تقارير الختم", reports_ok, reports_detail);
 
     // 7. The seal names the case it froze; case.json must be that case, or a
     // package could swap the id and the analyst while the seal stays valid.
@@ -925,7 +1339,13 @@ fn verify_package_bytes(bytes: &[u8]) -> Result<PackageVerifyResult, String> {
             .get("caseId")
             .and_then(|v| v.as_str())
             .unwrap_or_default();
-        let same = case_json_id.as_deref() == Some(seal_case_id);
+        let manifest_case_id = manifest
+            .get("case")
+            .and_then(|c| c.get("id"))
+            .and_then(|x| x.as_str())
+            .unwrap_or_default();
+        let same =
+            case_json_id.as_deref() == Some(seal_case_id) && manifest_case_id == seal_case_id;
         push_check(
             &mut checks,
             "القضية",
@@ -949,12 +1369,25 @@ fn verify_package_bytes(bytes: &[u8]) -> Result<PackageVerifyResult, String> {
         .and_then(|i| i.get("sha256"))
         .and_then(|v| v.as_str())
         .unwrap_or_default();
+    let case_image_sha = map
+        .get("case.json")
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(raw).ok())
+        .and_then(|v| {
+            v.get("sha256")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string())
+        })
+        .unwrap_or_default();
+    let image_hex = image_sha.len() == 64 && image_sha.bytes().all(|b| b.is_ascii_hexdigit());
+    let image_same = image_hex && image_sha.eq_ignore_ascii_case(&case_image_sha);
     push_check(
         &mut checks,
         "الصورة",
-        !included && image_sha.len() == 64,
+        !included && image_same,
         if included {
             "البيان يدّعي أن الصورة داخل الحزمة؛ الحزم لا تنسخ الصور.".to_string()
+        } else if !image_same {
+            "بصمة الصورة في البيان لا تطابق بصمة الصورة في case.json.".to_string()
         } else {
             format!(
                 "مُستشهد بها ببصمتها: {}…",
@@ -964,6 +1397,30 @@ fn verify_package_bytes(bytes: &[u8]) -> Result<PackageVerifyResult, String> {
     );
 
     Ok(build_result(checks, files, missing, extra))
+}
+
+/// Case ids become directory names and are supplied by an untrusted package.
+/// Keep the policy deliberately narrow: ASCII letters, digits, underscore and
+/// dash only, with an explicit Windows device-name block list.
+fn validate_case_id(id: &str) -> Result<(), String> {
+    if id.is_empty() || id.len() > 64 {
+        return Err(format!("معرّف القضية غير صالح في الحزمة: {id}"));
+    }
+    if !id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err(format!("معرّف القضية غير صالح في الحزمة: {id}"));
+    }
+    let upper = id.to_ascii_uppercase();
+    const RESERVED: [&str; 22] = [
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    if RESERVED.contains(&upper.as_str()) {
+        return Err(format!("معرّف القضية غير صالح في الحزمة: {id}"));
+    }
+    Ok(())
 }
 
 /// Restores a case package into a fresh case directory and registers it in the DB.
@@ -990,20 +1447,47 @@ pub fn restore_package(
 
     let seal_bytes = map.remove("seal.json");
 
-    // Choose a case id that does not collide.
+    // The case id comes from the package, so never use it as a path until it
+    // passes a strict allow-list. It must not support separators, drive
+    // letters, ADS, traversal or Windows device names.
     let base_id = record.id.clone();
-    let mut new_id = base_id.clone();
-    if db::get_case(conn, &new_id)?.is_some() {
-        new_id = format!("{}-restored", base_id);
-        let mut i = 2;
-        while db::get_case(conn, &new_id)?.is_some() {
-            new_id = format!("{}-restored-{}", base_id, i);
-            i += 1;
-        }
-    }
+    validate_case_id(&base_id)?;
+    let sealed_package = seal_bytes
+        .as_ref()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok())
+        .and_then(|v| v.get("sealed").and_then(|x| x.as_bool()))
+        .unwrap_or(false);
     let root = app_data_dir.join("cases");
     std::fs::create_dir_all(&root).map_err(|e| format!("تعذر إنشاء مجلد القضايا: {e}"))?;
+
+    // Prefer the original id so a sealed package keeps its identity. If the id
+    // is taken by a database row or an orphan directory, restore under a new
+    // suffixed id instead of deleting anything.
+    let mut new_id = base_id.clone();
+    let mut suffix = 0;
+    loop {
+        validate_case_id(&new_id)?;
+        let case_dir = root.join(&new_id);
+        if db::get_case(conn, &new_id)?.is_none() && !case_dir.exists() {
+            break;
+        }
+        if sealed_package {
+            return Err("لا يمكن استعادة حزمة مختومة لأن معرّف القضية مستخدم مسبقاً.".to_string());
+        }
+        suffix += 1;
+        new_id = if suffix == 1 {
+            format!("{base_id}-restored")
+        } else {
+            format!("{base_id}-restored-{suffix}")
+        };
+        if suffix > 1000 {
+            return Err("تعذر إيجاد معرّف قضية فريد للاستعادة.".to_string());
+        }
+    }
     let case_dir = root.join(&new_id);
+    if !case_dir.starts_with(&root) {
+        return Err("مسار القضية المستعادة خارج مجلد القضايا.".to_string());
+    }
     // Entry names come from the package, so check every one before a single
     // byte is written. `..`, absolute paths and drive letters are refused:
     // they would put files outside this case folder.
@@ -1011,10 +1495,10 @@ pub fn restore_package(
     for name in map.keys() {
         targets.push((name.clone(), case_dir.join(safe_relative_path(name)?)));
     }
-    if case_dir.exists() {
-        let _ = std::fs::remove_dir_all(&case_dir);
-    }
-    std::fs::create_dir_all(&case_dir).map_err(|e| format!("تعذر إنشاء مجلد القضية: {e}"))?;
+    // The loop above only selects a path that does not exist. create_dir also
+    // fails safely if another process creates it in the meantime; we never
+    // delete an existing directory here.
+    std::fs::create_dir(&case_dir).map_err(|e| format!("تعذر إنشاء مجلد القضية: {e}"))?;
 
     // Write all extracted entries (reports/*, audit.log, audit.json, etc.).
     for (name, target) in &targets {
@@ -1063,6 +1547,10 @@ pub fn restore_package(
                     chain_head,
                     reports_json,
                     seal_hash,
+                    value
+                        .get("runsSha256")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default(),
                     value.get("signature").and_then(|v| v.as_str()),
                     value.get("publicKey").and_then(|v| v.as_str()),
                 )?;
@@ -1089,6 +1577,111 @@ pub fn restore_package(
     })
 }
 
+fn checkpoint_signing_bytes(body: &AuditCheckpointBody) -> Result<Vec<u8>, String> {
+    let json =
+        serde_json::to_vec(body).map_err(|e| format!("تعذر ترتيب checkpoint التدقيق: {e}"))?;
+    let mut out = Vec::with_capacity(CHECKPOINT_DOMAIN.len() + 1 + json.len());
+    out.extend_from_slice(CHECKPOINT_DOMAIN.as_bytes());
+    out.push(b'\n');
+    out.extend_from_slice(&json);
+    Ok(out)
+}
+
+/// Writes a signed audit-head checkpoint under the case folder. The file is
+/// independent of the database, so a rewritten chain can be compared with a
+/// copy kept elsewhere (printed, emailed, or stored offline).
+pub fn export_audit_checkpoint(
+    conn: &Connection,
+    case_id: &str,
+    key_dir: &Path,
+) -> Result<AuditCheckpoint, String> {
+    let record =
+        db::get_case(conn, case_id)?.ok_or_else(|| format!("القضية غير موجودة: {case_id}"))?;
+    let chain = db::verify_chain(conn)?;
+    if !chain.ok {
+        return Err("سلسلة التدقيق مكسورة؛ لا يمكن إنشاء checkpoint موثوق.".to_string());
+    }
+    let case_rows = db::audit_case_chain_rows(conn, case_id)?;
+    let case_entries = case_rows.len() as i64;
+    let case_head = case_rows
+        .last()
+        .map(|row| row.hash.clone())
+        .unwrap_or_else(|| db::CHAIN_SEED.to_string());
+    let exported_utc = crate::timefmt::now_utc();
+    let body = AuditCheckpointBody {
+        version: 1,
+        exported_utc: exported_utc.clone(),
+        case_id: case_id.to_string(),
+        case_entries,
+        case_head: case_head.clone(),
+        global_entries: chain.entries,
+        global_head: chain.head.clone(),
+    };
+    let signing_bytes = checkpoint_signing_bytes(&body)?;
+    let (sig, pk) = crate::sign::sign(key_dir, &signing_bytes)
+        .map_err(|e| format!("تعذر توقيع checkpoint التدقيق: {e}"))?;
+    let out_dir = PathBuf::from(&record.case_dir).join("checkpoints");
+    std::fs::create_dir_all(&out_dir).map_err(|e| format!("تعذر إنشاء مجلد checkpoints: {e}"))?;
+    let stamp: String = exported_utc
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == 'T')
+        .collect::<String>()
+        .replace('T', "-");
+    let path = out_dir.join(format!("audit-head-{stamp}.json"));
+    let checkpoint = AuditCheckpoint {
+        version: body.version,
+        exported_utc: body.exported_utc,
+        case_id: body.case_id,
+        case_entries: body.case_entries,
+        case_head: body.case_head,
+        global_entries: body.global_entries,
+        global_head: body.global_head,
+        path: path.to_string_lossy().to_string(),
+        signature: hex::encode(sig),
+        public_key: hex::encode(pk),
+    };
+    let bytes = serde_json::to_vec_pretty(&checkpoint)
+        .map_err(|e| format!("تعذر ترتيب checkpoint التدقيق: {e}"))?;
+    std::fs::write(&path, bytes).map_err(|e| format!("تعذر كتابة checkpoint التدقيق: {e}"))?;
+    Ok(checkpoint)
+}
+
+/// Checks a checkpoint object's Ed25519 signature and domain separation.
+pub fn verify_audit_checkpoint(checkpoint: &serde_json::Value) -> bool {
+    let field = |key: &str| {
+        checkpoint
+            .get(key)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+    };
+    let number = |key: &str| checkpoint.get(key).and_then(|v| v.as_i64()).unwrap_or(-1);
+    if number("version") != 1 {
+        return false;
+    }
+    let body = AuditCheckpointBody {
+        version: 1,
+        exported_utc: field("exportedUtc").to_string(),
+        case_id: field("caseId").to_string(),
+        case_entries: number("caseEntries"),
+        case_head: field("caseHead").to_string(),
+        global_entries: number("globalEntries"),
+        global_head: field("globalHead").to_string(),
+    };
+    if body.exported_utc.is_empty()
+        || body.case_id.is_empty()
+        || body.case_head.is_empty()
+        || body.global_head.is_empty()
+    {
+        return false;
+    }
+    let Ok(message) = checkpoint_signing_bytes(&body) else {
+        return false;
+    };
+    let sig = hex::decode(field("signature")).unwrap_or_default();
+    let pk = hex::decode(field("publicKey")).unwrap_or_default();
+    crate::sign::verify(&message, &sig, &pk)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1098,13 +1691,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fs-seal-{tag}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("reports")).unwrap();
+        let image = dir.join(format!("{tag}.raw"));
+        std::fs::write(&image, vec![0u8; 4096]).unwrap();
         let conn = db::open(&dir.join("case.db")).unwrap();
         let record = CaseRecord {
             id: format!("FS-{tag}"),
-            image_path: format!("C:\\images\\{tag}.raw"),
+            image_path: image.to_string_lossy().to_string(),
             image_name: format!("{tag}.raw"),
             image_size: 4096,
-            sha256: "a".repeat(64),
+            sha256: crate::hash::sha256_hex(&[0u8; 4096]),
             created_utc: "2026-12-03T10:00:00Z".to_string(),
             analyst: "analyst".to_string(),
             case_dir: dir.to_string_lossy().to_string(),
@@ -1125,10 +1720,31 @@ mod tests {
         std::fs::write(reports_dir(record).join(name), body).unwrap();
     }
 
+    fn test_key(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("fs-seal-key-{tag}"))
+    }
+
+    #[test]
+    fn audit_checkpoint_is_signed_and_tamper_evident() {
+        let (conn, record) = temp_case("checkpoint");
+        db::audit(&conn, Some(&record.id), "note.add", "first").unwrap();
+        let key = test_key("checkpoint");
+        let checkpoint = export_audit_checkpoint(&conn, &record.id, &key).unwrap();
+        assert_eq!(checkpoint.version, 1);
+        assert_eq!(checkpoint.case_entries, 1);
+        assert_eq!(checkpoint.global_entries, 1);
+        assert!(!checkpoint.signature.is_empty());
+        let mut value = serde_json::to_value(&checkpoint).unwrap();
+        assert!(verify_audit_checkpoint(&value));
+        value["globalHead"] = serde_json::json!("f".repeat(64));
+        assert!(!verify_audit_checkpoint(&value));
+    }
+
     #[test]
     fn sealing_requires_an_exported_report() {
         let (conn, _record) = temp_case("noreport");
-        let err = seal(&conn, "FS-noreport", None).unwrap_err();
+        let key = test_key("noreport");
+        let err = seal(&conn, "FS-noreport", Some(&key)).unwrap_err();
         assert!(err.contains("صدّر تقريراً"), "unexpected error: {err}");
         assert!(db::open_seal(&conn, "FS-noreport").unwrap().is_none());
     }
@@ -1137,7 +1753,8 @@ mod tests {
     fn a_sealed_case_freezes_changes_until_reopened_with_a_reason() {
         let (conn, record) = temp_case("freeze");
         write_report(&record, "FS-freeze-tech-1.pdf", b"%PDF-1.4 test");
-        let info = seal(&conn, &record.id, None).unwrap();
+        let key = test_key("freeze");
+        let info = seal(&conn, &record.id, Some(&key)).unwrap();
         assert!(info.sealed && info.chain_ok);
         assert_eq!(
             info.reports_match,
@@ -1167,7 +1784,8 @@ mod tests {
     fn editing_a_report_after_sealing_is_visible() {
         let (conn, record) = temp_case("tamper");
         write_report(&record, "FS-tamper-tech-1.json", b"{\"score\":10}");
-        seal(&conn, &record.id, None).unwrap();
+        let key = test_key("tamper");
+        seal(&conn, &record.id, Some(&key)).unwrap();
         write_report(&record, "FS-tamper-tech-1.json", b"{\"score\":90}");
         let state = state(&conn, &record.id).unwrap();
         assert_eq!(state.reports_match, Some(false));
@@ -1177,8 +1795,9 @@ mod tests {
     fn the_package_carries_every_part_and_its_hash() {
         let (conn, record) = temp_case("package");
         write_report(&record, "FS-package-tech-1.pdf", b"%PDF-1.4 test");
-        seal(&conn, &record.id, None).unwrap();
-        let result = package(&conn, &record.id).unwrap();
+        let key = test_key("package");
+        seal(&conn, &record.id, Some(&key)).unwrap();
+        let result = package(&conn, &record.id, &key).unwrap();
         assert!(result.files >= 6, "files: {}", result.files);
         assert!(result.sealed);
         assert_eq!(result.sha256.len(), 64);
@@ -1263,8 +1882,9 @@ mod tests {
     fn a_package_entry_that_escapes_the_case_folder_is_refused() {
         let (conn, record) = temp_case("escape");
         write_report(&record, "FS-escape-tech-1.pdf", b"%PDF-1.4 test");
-        seal(&conn, &record.id, None).unwrap();
-        let package = package(&conn, &record.id).unwrap();
+        let key = test_key("escape");
+        seal(&conn, &record.id, Some(&key)).unwrap();
+        let package = package(&conn, &record.id, &key).unwrap();
 
         for (tag, name) in [
             ("dotdot", "../fs-seal-escape-pwned.txt"),
@@ -1305,8 +1925,9 @@ mod tests {
     fn a_package_whose_case_id_was_swapped_is_refused() {
         let (conn, record) = temp_case("idswap");
         write_report(&record, "FS-idswap-tech-1.pdf", b"%PDF-1.4 test");
-        seal(&conn, &record.id, None).unwrap();
-        let package = package(&conn, &record.id).unwrap();
+        let key = test_key("idswap");
+        seal(&conn, &record.id, Some(&key)).unwrap();
+        let package = package(&conn, &record.id, &key).unwrap();
         assert!(verify_package(&package.path).unwrap().ok);
 
         let hostile = repack(Path::new(&package.path), "idswap", |map| {
@@ -1335,11 +1956,204 @@ mod tests {
     }
 
     #[test]
+    fn case_id_policy_rejects_paths_and_device_names() {
+        for id in [
+            "",
+            ".",
+            "..",
+            "../victim",
+            "..\\victim",
+            "C:\\victim",
+            "a/b",
+            "a\\b",
+            "a:b",
+            "CON",
+            "com1",
+            "LPT9",
+            "a b",
+        ] {
+            assert!(validate_case_id(id).is_err(), "accepted unsafe id: {id}");
+        }
+        let long = "x".repeat(65);
+        assert!(validate_case_id(&long).is_err(), "accepted an overlong id");
+        for id in ["FS-20261215-ABCD", "case_1", "a-b"] {
+            assert!(validate_case_id(id).is_ok(), "rejected safe id: {id}");
+        }
+    }
+
+    #[test]
+    fn restore_refuses_a_traversal_case_id_without_touching_the_target() {
+        let (conn, record) = temp_case("badid");
+        write_report(&record, "FS-badid-tech-1.pdf", b"%PDF-1.4 test");
+        db::audit(&conn, Some(&record.id), "case.created", "test").unwrap();
+        let key = test_key("badid");
+        let package = package(&conn, &record.id, &key).unwrap();
+        assert!(!package.sealed);
+
+        let hostile = repack(Path::new(&package.path), "badid", |map| {
+            let mut case: serde_json::Value =
+                serde_json::from_slice(map.get("case.json").unwrap()).unwrap();
+            case["id"] = serde_json::json!("..\\victim");
+            map.insert(
+                "case.json".to_string(),
+                serde_json::to_vec_pretty(&case).unwrap(),
+            );
+        });
+        let check = verify_package(hostile.to_str().unwrap()).unwrap();
+        assert!(
+            !check.ok,
+            "an unsafe case id must fail verification: {}",
+            check.message
+        );
+        assert!(
+            check.message.contains("معرّف القضية غير صالح") || check.message.contains("غير صالح"),
+            "the failure must name the case id: {}",
+            check.message
+        );
+
+        let fresh = std::env::temp_dir().join("fs-seal-badid-fresh");
+        let _ = std::fs::remove_dir_all(&fresh);
+        std::fs::create_dir_all(fresh.join("victim")).unwrap();
+        std::fs::write(fresh.join("victim").join("keep.txt"), b"keep").unwrap();
+        let fresh_conn = db::open(&fresh.join("case.db")).unwrap();
+        let err = restore_package(&fresh_conn, hostile.to_str().unwrap(), &fresh).unwrap_err();
+        assert!(
+            err.contains("فشل التحقق"),
+            "restore must refuse the package: {err}"
+        );
+        assert!(
+            fresh.join("victim").join("keep.txt").exists(),
+            "restore must reject before deleting anything"
+        );
+    }
+
+    #[test]
+    fn restore_uses_a_fresh_directory_instead_of_deleting_an_orphan() {
+        let (conn, record) = temp_case("collision");
+        write_report(&record, "FS-collision-tech-1.pdf", b"%PDF-1.4 test");
+        db::audit(&conn, Some(&record.id), "case.created", "test").unwrap();
+        let key = test_key("collision");
+        let package = package(&conn, &record.id, &key).unwrap();
+        let fresh = std::env::temp_dir().join("fs-seal-collision-fresh");
+        let _ = std::fs::remove_dir_all(&fresh);
+        let orphan = fresh.join("cases").join(&record.id);
+        std::fs::create_dir_all(&orphan).unwrap();
+        std::fs::write(orphan.join("keep.txt"), b"keep").unwrap();
+        let fresh_conn = db::open(&fresh.join("case.db")).unwrap();
+
+        let restored = restore_package(&fresh_conn, &package.path, &fresh).unwrap();
+        assert_ne!(restored.case_id, record.id, "must avoid the orphan path");
+        assert!(
+            orphan.join("keep.txt").exists(),
+            "an existing directory must never be deleted"
+        );
+        assert!(
+            db::get_case(&fresh_conn, &restored.case_id)
+                .unwrap()
+                .is_some(),
+            "the restored row must exist under the new id"
+        );
+    }
+
+    #[test]
+    fn a_sealed_package_is_not_renamed_to_dodge_a_collision() {
+        let (conn, record) = temp_case("sealedcollision");
+        write_report(&record, "FS-sealedcollision-tech-1.pdf", b"%PDF-1.4 test");
+        db::audit(&conn, Some(&record.id), "case.created", "test").unwrap();
+        let key = test_key("sealedcollision");
+        seal(&conn, &record.id, Some(&key)).unwrap();
+        let package = package(&conn, &record.id, &key).unwrap();
+        assert!(package.sealed);
+
+        let fresh = std::env::temp_dir().join("fs-seal-sealedcollision-fresh");
+        let _ = std::fs::remove_dir_all(&fresh);
+        let orphan = fresh.join("cases").join(&record.id);
+        std::fs::create_dir_all(&orphan).unwrap();
+        std::fs::write(orphan.join("keep.txt"), b"keep").unwrap();
+        let fresh_conn = db::open(&fresh.join("case.db")).unwrap();
+
+        let err = restore_package(&fresh_conn, &package.path, &fresh).unwrap_err();
+        assert!(err.contains("حزمة مختومة"), "unexpected error: {err}");
+        assert!(
+            orphan.join("keep.txt").exists(),
+            "the existing directory must survive"
+        );
+        assert!(
+            db::get_case(&fresh_conn, &record.id).unwrap().is_none(),
+            "a refused sealed restore must not register a case"
+        );
+    }
+
+    #[test]
+    fn the_database_refuses_writes_to_a_sealed_case() {
+        let (conn, record) = temp_case("triggers");
+        db::set_sealed(&conn, &record.id, Some("2026-12-15T00:00:00Z")).unwrap();
+
+        let err = db::audit(&conn, Some(&record.id), "note.edit", "tamper").unwrap_err();
+        assert!(err.contains("مختومة"), "unexpected audit error: {err}");
+        let err = conn
+            .execute(
+                "UPDATE cases SET status = 'closed' WHERE id = ?1",
+                [record.id.as_str()],
+            )
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("مختومة"),
+            "unexpected cases error: {err}"
+        );
+
+        // Reopening is the explicit escape hatch and must stay auditable.
+        db::audit(&conn, Some(&record.id), "case.reopen", "court order").unwrap();
+    }
+
+    #[test]
+    fn a_package_carries_only_its_own_audit_rows() {
+        let (conn, record) = temp_case("leak");
+        write_report(&record, "FS-leak-tech-1.pdf", b"%PDF-1.4 test");
+        db::audit(
+            &conn,
+            Some("FS-SECRET-OTHER"),
+            "case.created",
+            "secret detail",
+        )
+        .unwrap();
+        db::audit(&conn, Some(&record.id), "case.created", "test").unwrap();
+
+        let key = test_key("leak");
+        seal(&conn, &record.id, Some(&key)).unwrap();
+        let package = package(&conn, &record.id, &key).unwrap();
+        let bytes = std::fs::read(&package.path).unwrap();
+        let map: std::collections::BTreeMap<String, Vec<u8>> = crate::report::zip_read(&bytes)
+            .unwrap()
+            .into_iter()
+            .collect();
+        let audit_bytes = map.get("audit.json").unwrap();
+        let audit: serde_json::Value = serde_json::from_slice(audit_bytes).unwrap();
+        let rows = audit.get("rows").and_then(|v| v.as_array()).unwrap();
+        assert!(!rows.is_empty(), "the case must have audit rows");
+        for row in rows {
+            assert_eq!(
+                row.get("caseId").and_then(|v| v.as_str()),
+                Some(record.id.as_str()),
+                "a package may only carry this case's rows"
+            );
+        }
+        let text = String::from_utf8_lossy(audit_bytes);
+        assert!(!text.contains("FS-SECRET-OTHER"));
+        assert!(!text.contains("secret detail"));
+        assert!(
+            verify_package(&package.path).unwrap().ok,
+            "the per-case package must still verify"
+        );
+    }
+
+    #[test]
     fn the_in_app_check_refuses_a_broken_audit_chain() {
         let (conn, record) = temp_case("chaincheck");
         write_report(&record, "FS-chaincheck-tech-1.pdf", b"%PDF-1.4 test");
-        seal(&conn, &record.id, None).unwrap();
-        let package = package(&conn, &record.id).unwrap();
+        let key = test_key("chaincheck");
+        seal(&conn, &record.id, Some(&key)).unwrap();
+        let package = package(&conn, &record.id, &key).unwrap();
         let clean = verify_package(&package.path).unwrap();
         assert!(clean.ok, "a real package must pass: {}", clean.message);
         assert!(clean.chain_ok && clean.seal_ok, "{}", clean.message);
@@ -1366,12 +2180,255 @@ mod tests {
     }
 
     #[test]
+    fn sealing_without_a_key_is_refused_without_touching_audit() {
+        let (conn, record) = temp_case("nokey");
+        write_report(&record, "FS-nokey-tech-1.pdf", b"%PDF-1.4 test");
+        let err = seal(&conn, &record.id, None).unwrap_err();
+        assert!(err.contains("مفتاح Analyst"), "unexpected error: {err}");
+        assert!(db::open_seal(&conn, &record.id).unwrap().is_none());
+        let chain = db::verify_chain(&conn).unwrap();
+        assert_eq!(
+            chain.entries, 0,
+            "a failed seal must not append an audit row"
+        );
+    }
+
+    #[test]
+    fn an_unsigned_seal_is_refused_by_the_checker() {
+        let image_sha = "a".repeat(64);
+        let case_id = "FS-UNSIGNED";
+        let sealed_utc = "2026-12-15T10:00:00Z";
+        let chain_head = "head";
+        let reports_json = "[]";
+        let runs_sha = crate::hash::sha256_hex(b"[]");
+        let hash = seal_hash(
+            case_id,
+            sealed_utc,
+            chain_head,
+            reports_json,
+            &image_sha,
+            &runs_sha,
+        );
+        let manifest = serde_json::json!({
+            "sealed": true,
+            "sealHash": hash,
+            "runsSha256": runs_sha,
+            "sealSignatureVersion": 3,
+            "auditChain": {"sealedGlobalHead": chain_head},
+            "image": {"sha256": image_sha},
+        });
+        let seal = serde_json::json!({
+            "sealed": true,
+            "caseId": case_id,
+            "sealedUtc": sealed_utc,
+            "chainHead": chain_head,
+            "reportsJson": reports_json,
+            "runsSha256": runs_sha,
+            "sealHash": hash,
+            "signatureVersion": 3,
+        });
+        let (seal_ok, sig_ok, seal_detail, sig_detail) =
+            verify_package_seal(&seal, &manifest, chain_head);
+        assert!(!seal_ok && !sig_ok, "unsigned seal must be refused");
+        assert!(
+            seal_detail.contains("التوقيع") && sig_detail.contains("التوقيع"),
+            "unexpected detail: {seal_detail} / {sig_detail}"
+        );
+    }
+
+    #[test]
+    fn a_one_byte_change_in_any_sealed_part_is_refused() {
+        let (conn, record) = temp_case("byteflip");
+        write_report(&record, "FS-byteflip-tech-1.pdf", b"%PDF-1.4 authentic");
+        let key = test_key("byteflip");
+        seal(&conn, &record.id, Some(&key)).unwrap();
+        let package = package(&conn, &record.id, &key).unwrap();
+        assert!(verify_package(&package.path).unwrap().ok);
+
+        let bytes = std::fs::read(&package.path).unwrap();
+        let entries = crate::report::zip_read(&bytes).unwrap();
+        for (index, (name, _)) in entries.iter().enumerate() {
+            if name == "audit.log" || name == "manifest.json" {
+                continue;
+            }
+            let mut changed = entries.clone();
+            changed[index].1.push(b' ');
+            let hostile = std::env::temp_dir().join(format!("fs-seal-byteflip-{index}.zip"));
+            std::fs::write(&hostile, crate::report::zip_store(&changed)).unwrap();
+            let check = verify_package(hostile.to_str().unwrap()).unwrap();
+            assert!(
+                !check.ok,
+                "changing {name} must fail verification: {}",
+                check.message
+            );
+        }
+
+        // Adding a field to the manifest must break its own signature even
+        // though its file hashes still match every entry in the ZIP.
+        let mut changed = entries.clone();
+        let index = changed
+            .iter()
+            .position(|(name, _)| name == "manifest.json")
+            .unwrap();
+        let mut manifest: serde_json::Value = serde_json::from_slice(&changed[index].1).unwrap();
+        manifest["injected"] = serde_json::json!("forged");
+        changed[index].1 = serde_json::to_vec(&manifest).unwrap();
+        let hostile = std::env::temp_dir().join("fs-seal-byteflip-manifest.zip");
+        std::fs::write(&hostile, crate::report::zip_store(&changed)).unwrap();
+        let check = verify_package(hostile.to_str().unwrap()).unwrap();
+        assert!(!check.ok, "a changed manifest must fail verification");
+        assert!(
+            check.message.contains("توقيع الحزمة"),
+            "the manifest signature must fail: {}",
+            check.message
+        );
+    }
+
+    #[test]
+    fn forged_sealed_package_with_a_swapped_image_and_edited_parts_is_refused() {
+        let (conn, record) = temp_case("forgev2");
+        write_report(&record, "FS-forgev2-tech-1.pdf", b"%PDF-1.4 authentic");
+        let key = test_key("forgev2");
+        let _ = std::fs::remove_dir_all(&key);
+        seal(&conn, &record.id, Some(&key)).unwrap();
+        let package = package(&conn, &record.id, &key).unwrap();
+        assert!(verify_package(&package.path).unwrap().ok);
+
+        let forged_image = "b".repeat(64);
+        let hostile = repack(Path::new(&package.path), "forgev2", |map| {
+            let mut seal: serde_json::Value =
+                serde_json::from_slice(map.get("seal.json").unwrap()).unwrap();
+            let mut case: serde_json::Value =
+                serde_json::from_slice(map.get("case.json").unwrap()).unwrap();
+            let mut results: serde_json::Value =
+                serde_json::from_slice(map.get("results.json").unwrap()).unwrap();
+            let mut manifest: serde_json::Value =
+                serde_json::from_slice(map.get("manifest.json").unwrap()).unwrap();
+            let case_id = seal["caseId"].as_str().unwrap().to_string();
+            let sealed_utc = seal["sealedUtc"].as_str().unwrap().to_string();
+            let chain_head = seal["chainHead"].as_str().unwrap().to_string();
+            let reports_json = seal["reportsJson"].as_str().unwrap().to_string();
+            let runs_sha = seal["runsSha256"].as_str().unwrap().to_string();
+            let hash = seal_hash(
+                &case_id,
+                &sealed_utc,
+                &chain_head,
+                &reports_json,
+                &forged_image,
+                &runs_sha,
+            );
+            // Rewrites every unsigned field and keeps the original signatures.
+            case["sha256"] = serde_json::json!(forged_image);
+            case["analyst"] = serde_json::json!("mallory");
+            results["processes"] = serde_json::json!(999);
+            seal["sealHash"] = serde_json::json!(hash);
+            manifest["image"]["sha256"] = serde_json::json!(forged_image);
+            manifest["sealHash"] = serde_json::json!(hash);
+            map.insert(
+                "case.json".to_string(),
+                serde_json::to_vec_pretty(&case).unwrap(),
+            );
+            map.insert(
+                "results.json".to_string(),
+                serde_json::to_vec_pretty(&results).unwrap(),
+            );
+            map.insert(
+                "seal.json".to_string(),
+                serde_json::to_vec_pretty(&seal).unwrap(),
+            );
+            map.insert(
+                "manifest.json".to_string(),
+                serde_json::to_vec_pretty(&manifest).unwrap(),
+            );
+            if let Some((_, bytes)) = map
+                .iter_mut()
+                .find(|(name, _)| name.starts_with("reports/"))
+            {
+                bytes.extend_from_slice(b" forged");
+            }
+        });
+        let check = verify_package(hostile.to_str().unwrap()).unwrap();
+        assert!(!check.ok, "forged package must fail: {}", check.message);
+        assert!(
+            !check.signature_ok,
+            "seal signature must fail: {}",
+            check.message
+        );
+        assert!(
+            check.message.contains("توقيع الحزمة"),
+            "package signature must fail: {}",
+            check.message
+        );
+        assert!(
+            check.message.contains("تقارير الختم"),
+            "report binding must fail: {}",
+            check.message
+        );
+        let _ = forged_image;
+    }
+
+    #[test]
+    fn the_seal_binds_the_current_runs_provenance_hash() {
+        let (conn, record) = temp_case("runshash");
+        write_report(&record, "FS-runshash-tech-1.pdf", b"%PDF-1.4 test");
+        let before = runs_sha256(&conn, &record.id).unwrap();
+        assert_eq!(before, crate::hash::sha256_hex(b"[]"));
+
+        let prov = crate::vol::RunProvenance {
+            argv: vec![
+                "-r".into(),
+                "jsonl".into(),
+                "-f".into(),
+                "image.raw".into(),
+                "windows.info.Info".into(),
+            ],
+            engine_path: Some("C:\\tools\\vol.exe".into()),
+            engine_sha256: Some("a".repeat(64)),
+            engine_label: Some("external".into()),
+            vol_version: Some("2.28.2".into()),
+            symbols_dir: None,
+            offline: false,
+            parallelism: None,
+            timeout_secs: Some(600),
+            raw_files: vec![],
+            rows_truncated: false,
+            kept_rows: None,
+            raw_truncated: false,
+        };
+        db::insert_run_provenance(
+            &conn,
+            &record.id,
+            "windows.info.Info",
+            "t0",
+            "t1",
+            0,
+            3,
+            10,
+            true,
+            true,
+            None,
+            &prov,
+        )
+        .unwrap();
+        let after = runs_sha256(&conn, &record.id).unwrap();
+        assert_ne!(before, after, "provenance must change the runs hash");
+
+        let key = test_key("runshash");
+        seal(&conn, &record.id, Some(&key)).unwrap();
+        let info = state(&conn, &record.id).unwrap();
+        assert_eq!(info.runs_sha256.as_deref(), Some(after.as_str()));
+        let package = package(&conn, &record.id, &key).unwrap();
+        assert!(verify_package(&package.path).unwrap().ok);
+    }
+
+    #[test]
     fn the_in_app_check_refuses_a_seal_with_a_bad_signature() {
         let (conn, record) = temp_case("sigcheck");
         write_report(&record, "FS-sigcheck-tech-1.pdf", b"%PDF-1.4 test");
-        let key_dir = std::env::temp_dir().join("fs-seal-sigcheck");
+        let key_dir = test_key("sigcheck");
+        let _ = std::fs::remove_dir_all(&key_dir);
         seal(&conn, &record.id, Some(&key_dir)).unwrap();
-        let package = package(&conn, &record.id).unwrap();
+        let package = package(&conn, &record.id, &key_dir).unwrap();
         let clean = verify_package(&package.path).unwrap();
         assert!(
             clean.ok && clean.signature_ok,

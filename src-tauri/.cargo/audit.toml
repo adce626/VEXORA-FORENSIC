@@ -1,0 +1,10 @@
+[advisories]
+# Reviewed 2026-12-19. These three advisories are transitive through the
+# Tauri 2 dependency stack and have no fixed upgrade yet; see
+# docs/DEPENDENCY-AUDIT.md. Vulnerabilities remain fatal, and yanked crates are
+# reported as warnings so new ones are not hidden.
+ignore = [
+    "RUSTSEC-2026-0543", # chrono is unmaintained; pulled by tauri-utils -> serde_with
+    "RUSTSEC-2024-0370", # proc-macro-error is unmaintained; pulled by glib-macros on Linux
+    "RUSTSEC-2024-0429", # glib 0.18 unsound iterator; pulled by gtk 0.18 on Linux only
+]

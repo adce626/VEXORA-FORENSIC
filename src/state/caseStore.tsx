@@ -200,7 +200,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
         setBusy(null);
       }
     },
-    [hashPath],
+    [hashPath, detectOsImage],
   );
 
   const chooseImage = useCallback(async () => {
@@ -313,11 +313,11 @@ export function CaseProvider({ children }: { children: ReactNode }) {
   const stopScan = useCallback(async () => {
     if (!ipc.isDesktop()) return;
     try {
-      await ipc.stopScan();
+      await ipc.stopScan(scan?.caseId ?? detail?.record.id);
     } catch (e) {
       setError(String(e));
     }
-  }, []);
+  }, [scan, detail]);
 
   const rerunFailed = useCallback(async () => {
     if (!detail || !ipc.isDesktop()) return;
@@ -402,7 +402,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
       scan,
       scanSegments,
       verdict,
-    osDetection,
+      osDetection,
       verifying,
       chooseImage,
       acceptPath,
@@ -429,6 +429,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
       scan,
       scanSegments,
       verdict,
+      osDetection,
       verifying,
       chooseImage,
       acceptPath,
@@ -440,7 +441,6 @@ export function CaseProvider({ children }: { children: ReactNode }) {
       openCase,
       refreshCases,
       probeEngine,
-      verifyOpenedCase,
     ],
   );
 
@@ -462,6 +462,8 @@ export function CaseProvider({ children }: { children: ReactNode }) {
   );
 }
 
+// The provider and its hook intentionally share one module.
+// eslint-disable-next-line react-refresh/only-export-components
 export function useCases(): CaseStore {
   const ctx = useContext(Ctx);
   if (!ctx) throw new Error("useCases outside CaseProvider");

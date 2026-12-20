@@ -29,6 +29,8 @@ jobs:
           key: vexora-engine-${{ runner.os }}-py3.12.10
 
       - name: Fetch bundled Volatility engine
+        env:
+          VEXORA_ENGINE_SIGNING_KEY: ${{ secrets.VEXORA_ENGINE_SIGNING_KEY }}
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-engine.ps1
         shell: pwsh
 

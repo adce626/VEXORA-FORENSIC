@@ -84,7 +84,15 @@ fn hex(value: &str) -> Option<u64> {
     u64::from_str_radix(&clean, 16).ok()
 }
 
+/// True when a plugin ran successfully and its output was parsed into typed
+/// rows. A raw-only run does not make a question clear.
 fn ran(runs: &[db::PluginRunRow], needle: &str) -> bool {
+    runs.iter()
+        .any(|r| r.ok && r.analyzed && r.plugin.to_lowercase().contains(needle))
+}
+
+/// True when a plugin ran successfully, whether or not its output was parsed.
+fn was_run(runs: &[db::PluginRunRow], needle: &str) -> bool {
     runs.iter()
         .any(|r| r.ok && r.plugin.to_lowercase().contains(needle))
 }
@@ -197,7 +205,12 @@ fn build_questions(conn: &Connection, case_id: &str) -> Result<Vec<Question>, St
             "flagged".into()
         },
         answer: if !ran(&runs, "psxview") {
-            "لم تُشغَّل psxview في هذه القضية.".into()
+            if was_run(&runs, "psxview") {
+                "شُغِّل psxview لكن إخراجه الخام لم يُحلَّل إلى نتائج؛ لا يمكن الجزم بعدم وجود عملية مخفية."
+                    .into()
+            } else {
+                "لم تُشغَّل psxview في هذه القضية.".into()
+            }
         } else if hidden.is_empty() {
             "طرق سرد العمليات تتفق: لا عملية مخفية ضمن ما فُحص.".into()
         } else {
@@ -237,7 +250,12 @@ fn build_questions(conn: &Connection, case_id: &str) -> Result<Vec<Question>, St
             "flagged".into()
         },
         answer: if !ran(&runs, "ldrmodules") {
-            "لم تُشغَّل ldrmodules في هذه القضية.".into()
+            if was_run(&runs, "ldrmodules") {
+                "شُغِّل ldrmodules لكن إخراجه الخام لم يُحلَّل إلى نتائج؛ لا يمكن الجزم بعدم وجود وحدات غير مرتبطة."
+                    .into()
+            } else {
+                "لم تُشغَّل ldrmodules في هذه القضية.".into()
+            }
         } else if unlinked.is_empty() {
             "كل وحدة معروفة ظهرت في قوائم التحميل الثلاث.".into()
         } else {
@@ -743,6 +761,41 @@ mod tests {
         assert_eq!(question(&list, "hidden-processes").status, "unknown");
         assert_eq!(question(&list, "external-connections").status, "unknown");
         assert_eq!(question(&list, "evtx-links").status, "unknown");
+    }
+
+    #[test]
+    fn raw_only_psxview_and_ldrmodules_are_not_clear() {
+        let (conn, case_id) = fixture("raw-only");
+        for plugin in [
+            "windows.malware.psxview.PsXView",
+            "windows.malware.ldrmodules.LdrModules",
+        ] {
+            db::insert_unparsed_run(&conn, &case_id, plugin, "t0", "t1", 0, 7, 900, true, None)
+                .unwrap();
+        }
+
+        let list = build_questions(&conn, &case_id).unwrap();
+        let hidden = question(&list, "hidden-processes");
+        assert_eq!(hidden.status, "unknown");
+        assert!(hidden.answer.contains("لم يُحلَّل"));
+        let unlinked = question(&list, "unlinked-modules");
+        assert_eq!(unlinked.status, "unknown");
+        assert!(unlinked.answer.contains("لم يُحلَّل"));
+    }
+
+    #[test]
+    fn analyzed_clean_runs_make_psxview_and_ldrmodules_clear() {
+        let (conn, case_id) = fixture("analyzed-clean");
+        for plugin in [
+            "windows.malware.psxview.PsXView",
+            "windows.malware.ldrmodules.LdrModules",
+        ] {
+            db::insert_run(&conn, &case_id, plugin, "t0", "t1", 0, 0, 900, true, None).unwrap();
+        }
+
+        let list = build_questions(&conn, &case_id).unwrap();
+        assert_eq!(question(&list, "hidden-processes").status, "clear");
+        assert_eq!(question(&list, "unlinked-modules").status, "clear");
     }
 
     #[test]

@@ -105,6 +105,12 @@ export function PluginsPage() {
           </span>
           {PLUGINS.filter((p) => p.symbols).length}/{PLUGINS.length}
         </span>
+        <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }} title={t(lang, "raw-only-note")}>
+          <span style={{ padding: "2px 8px", borderRadius: 99, background: "var(--warn-bg)", color: "var(--amber-2)" }}>
+            {t(lang, "raw-only")}
+          </span>
+          {PLUGINS.filter((p) => p.rawOnly).length}/{PLUGINS.length}
+        </span>
       </div>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
@@ -192,6 +198,14 @@ export function PluginsPage() {
                   {p.heavy ? (
                     <span style={{ fontSize: 12, padding: "3px 10px", borderRadius: 99, background: "var(--warn-bg)", color: "var(--amber-2)" }}>
                       {t(lang, "heavy")}
+                    </span>
+                  ) : null}
+                  {p.rawOnly ? (
+                    <span
+                      title={t(lang, "raw-only-note")}
+                      style={{ fontSize: 12, padding: "3px 10px", borderRadius: 99, background: "var(--warn-bg)", color: "var(--amber-2)" }}
+                    >
+                      {t(lang, "raw-only")}
                     </span>
                   ) : null}
                   {missing ? (

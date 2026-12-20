@@ -58,6 +58,38 @@ pub fn sha256_file(path: &Path, mut on_progress: impl FnMut(u64, u64)) -> Result
     Ok(hex(&hasher.finalize()))
 }
 
+/// Like [`sha256_file`], but hashes the file twice and rejects a file whose
+/// size or content changed between the two passes. A same-size edit during
+/// hashing would otherwise produce a digest that matches neither the old nor
+/// the new contents. Progress is reported across both passes (0..=2*size).
+pub fn sha256_file_stable(
+    path: &Path,
+    mut on_progress: impl FnMut(u64, u64),
+) -> Result<String, String> {
+    let size = std::fs::metadata(path)
+        .map_err(|e| format!("تعذر قراءة بيانات الملف: {e}"))?
+        .len();
+    let total = size.saturating_mul(2);
+    let first = sha256_file(path, |done, _| on_progress(done, total))?;
+    let mid =
+        std::fs::metadata(path).map_err(|e| format!("تعذر التحقق من الملف بعد الحساب: {e}"))?;
+    if mid.len() != size {
+        return Err("تغيّر حجم الملف أثناء حساب البصمة؛ أعد المحاولة على نسخة ثابتة.".to_string());
+    }
+    let second = sha256_file(path, |done, _| {
+        on_progress(size.saturating_add(done), total)
+    })?;
+    let after =
+        std::fs::metadata(path).map_err(|e| format!("تعذر التحقق من الملف بعد الحساب: {e}"))?;
+    if after.len() != size {
+        return Err("تغيّر حجم الملف أثناء حساب البصمة؛ أعد المحاولة على نسخة ثابتة.".to_string());
+    }
+    if first != second {
+        return Err("تغيّر محتوى الملف أثناء حساب البصمة؛ أعد المحاولة على نسخة ثابتة.".to_string());
+    }
+    Ok(first)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,5 +111,30 @@ mod tests {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
         assert_eq!(seen.last().copied(), Some((3, 3)));
+    }
+
+    #[test]
+    fn stable_hash_rejects_a_same_size_change_during_hashing() {
+        let dir = std::env::temp_dir().join("fs-hash-stable-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("image.bin");
+        let mut f = std::fs::File::create(&p).unwrap();
+        f.write_all(&vec![b'a'; 4096]).unwrap();
+        drop(f);
+
+        let mut mutated = false;
+        let result = sha256_file_stable(&p, |done, _| {
+            if !mutated && done > 0 && done <= 4096 {
+                mutated = true;
+                use std::io::{Seek, SeekFrom};
+                let mut f = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
+                f.seek(SeekFrom::Start(0)).unwrap();
+                f.write_all(b"b").unwrap();
+            }
+        });
+        let err = result.unwrap_err();
+        assert!(err.contains("تغيّر محتوى"), "unexpected error: {err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

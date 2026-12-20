@@ -5,9 +5,11 @@ import { ACCENTS, useStore } from "../state/store";
 import { useCases } from "../state/caseStore";
 import { pickFolder } from "../lib/ipc";
 import {
+  checkUpdate,
   discoverPlugins,
   engineIntegrity,
   enrichmentKeysStatus,
+  installUpdate,
   isDesktop,
   rulesInfo,
   setEnrichmentKey,
@@ -17,6 +19,7 @@ import {
   type PluginDiscovery,
   type RulesInfo,
   type SymbolCache,
+  type UpdateInfo,
 } from "../lib/ipc";
 
 function integrityLabel(lang: Lang, report: EngineIntegrity): string {
@@ -43,7 +46,48 @@ export function SettingsPage() {
   const [discovery, setDiscovery] = useState<PluginDiscovery | null>(null);
   const [opsBusy, setOpsBusy] = useState(false);
   const [opsMsg, setOpsMsg] = useState<string | null>(null);
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateMsg, setUpdateMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const timer = useRef<number | null>(null);
+
+  const checkForUpdate = async () => {
+    if (!isDesktop() || updateBusy) return;
+    setUpdateBusy(true);
+    setUpdateInfo(null);
+    setUpdateMsg({ ok: true, text: t(lang, "update-checking") });
+    try {
+      const info = await checkUpdate();
+      if (info) {
+        setUpdateInfo(info);
+        setUpdateMsg({ ok: true, text: t(lang, "update-found", { version: info.version }) });
+      } else {
+        setUpdateMsg({ ok: true, text: t(lang, "update-none") });
+      }
+    } catch (e) {
+      setUpdateMsg({ ok: false, text: t(lang, "update-failed", { detail: String(e) }) });
+    } finally {
+      setUpdateBusy(false);
+    }
+  };
+
+  const installFoundUpdate = async () => {
+    if (!updateInfo || updateBusy) return;
+    const ok = window.confirm(
+      t(lang, "update-available", { version: updateInfo.version }) +
+        "\n" +
+        t(lang, "update-restart-note"),
+    );
+    if (!ok) return;
+    setUpdateBusy(true);
+    setUpdateMsg({ ok: true, text: t(lang, "update-installing") });
+    try {
+      await installUpdate();
+    } catch (e) {
+      setUpdateMsg({ ok: false, text: t(lang, "update-failed", { detail: String(e) }) });
+      setUpdateBusy(false);
+    }
+  };
 
   useEffect(() => () => (timer.current ? window.clearTimeout(timer.current) : undefined), []);
 
@@ -210,6 +254,11 @@ export function SettingsPage() {
           <p style={{ margin: 0, fontSize: 12, color: "var(--ink-4)", lineHeight: 1.7 }}>
             {t(lang, "bundled-engine-hint")}
           </p>
+          {settings.volPath.trim() !== "" ? (
+            <p style={{ margin: 0, fontSize: 12, color: "var(--danger-2)", lineHeight: 1.7 }}>
+              {t(lang, "external-engine-warning")}
+            </p>
+          ) : null}
           <label htmlFor="sym">{t(lang, "symbols-folder")}</label>
           <input
             id="sym"
@@ -432,28 +481,70 @@ export function SettingsPage() {
         </section>
 
         <section style={card}>
-          <h2 style={{ margin: 0, fontSize: 18, color: "var(--danger-2)" }}>Enrichment API keys</h2>
+          <h2 style={{ margin: 0, fontSize: 18, color: "var(--danger-2)" }}>{t(lang, "enrichment-api-keys")}</h2>
           <p style={{ margin: 0, fontSize: 12, color: "var(--ink-4)", lineHeight: 1.7 }}>
-            تُحفظ في مجلد بيانات التطبيق فقط، ولا تُعاد إلى الواجهة ولا تُكتب في السجلات أو التقارير. اترك الحقل فارغاً للإبقاء على المفتاح الحالي.
+            {t(lang, "enrichment-api-keys-note")}
           </p>
           <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
-            VirusTotal: {keys?.virustotal ? "configured" : "not set"} · MalwareBazaar: {keys?.malwarebazaar ? "configured" : "not set"} · HashLookup: {keys?.hashlookup ? "configured" : "not set"}
+            VirusTotal: {keys?.virustotal ? t(lang, "enrichment-configured") : t(lang, "enrichment-not-set")} · MalwareBazaar: {keys?.malwarebazaar ? t(lang, "enrichment-configured") : t(lang, "enrichment-not-set")} · HashLookup: {keys?.hashlookup ? t(lang, "enrichment-configured") : t(lang, "enrichment-not-set")}
           </div>
-          <label htmlFor="vtkey">VirusTotal API key</label>
+          <label htmlFor="vtkey">{t(lang, "enrichment-virustotal-key")}</label>
           <input id="vtkey" dir="ltr" type="password" className="field" value={vtKey} onChange={(e) => setVtKey(e.currentTarget.value)} placeholder="••••••••" autoComplete="off" />
-          <label htmlFor="mbkey">MalwareBazaar Auth-Key (optional)</label>
+          <label htmlFor="mbkey">{t(lang, "enrichment-malwarebazaar-key")}</label>
           <input id="mbkey" dir="ltr" type="password" className="field" value={mbKey} onChange={(e) => setMbKey(e.currentTarget.value)} placeholder="••••••••" autoComplete="off" />
-          <label htmlFor="hlkey">HashLookup API key (optional)</label>
+          <label htmlFor="hlkey">{t(lang, "enrichment-hashlookup-key")}</label>
           <input id="hlkey" dir="ltr" type="password" className="field" value={hlKey} onChange={(e) => setHlKey(e.currentTarget.value)} placeholder="••••••••" autoComplete="off" />
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             <button type="button" className="btn primary" disabled={keyBusy} onClick={() => void saveKeys()}>
-              {keyBusy ? "..." : "Save keys"}
+              {keyBusy ? "..." : t(lang, "save-keys")}
             </button>
             <button type="button" className="btn soft" disabled={keyBusy} onClick={() => void clearKeys()}>
-              Clear all
+              {t(lang, "clear-all")}
             </button>
             {keyMsg ? <span style={{ fontSize: 12, color: keyMsg.ok ? "var(--accent-text)" : "var(--danger-2)" }}>{keyMsg.text}</span> : null}
           </div>
+        </section>
+
+        <section style={card}>
+          <h2 style={{ margin: 0, fontSize: 18, color: "var(--blue)" }}>{t(lang, "update-section")}</h2>
+          <p style={{ margin: 0, fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "update-manual-note")}</p>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn soft"
+              disabled={updateBusy || !isDesktop()}
+              onClick={() => void checkForUpdate()}
+            >
+              {updateBusy && !updateInfo ? t(lang, "update-checking") : t(lang, "update-check")}
+            </button>
+            {updateInfo ? (
+              <button
+                type="button"
+                className="btn"
+                disabled={updateBusy}
+                onClick={() => void installFoundUpdate()}
+              >
+                {updateBusy ? t(lang, "update-installing") : t(lang, "update-install")}
+              </button>
+            ) : null}
+            {updateMsg ? (
+              <span
+                style={{
+                  fontSize: 12,
+                  color: updateMsg.ok ? "var(--accent-text)" : "var(--danger-2)",
+                }}
+              >
+                {updateMsg.text}
+              </span>
+            ) : null}
+          </div>
+          {updateInfo ? (
+            <div style={{ fontSize: 12, color: "var(--ink-3)", whiteSpace: "pre-wrap" }}>
+              {updateInfo.version}
+              {updateInfo.date ? ` · ${updateInfo.date}` : ""}
+              {updateInfo.notes ? <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>{updateInfo.notes}</pre> : null}
+            </div>
+          ) : null}
         </section>
 
         <section style={card}>

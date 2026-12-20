@@ -1,14 +1,15 @@
 //! Analyst signing key for the seal.
 //!
-//! The seal today binds the case, the moment, the chain head and the report
-//! hashes, but anyone who holds the database can recompute all of them. A
-//! signature with a key that lives outside the database makes that
-//! recomputation detectable: the signer is whoever holds the private key, and
-//! a package whose signature does not verify was not sealed by them.
+//! The seal binds the case, the moment, the chain head, the image fingerprint
+//! and the report hashes, and the package manifest binds every file hash. A
+//! signature with a key that lives outside the database makes recomputation
+//! detectable: the signer is whoever holds the private key, and a package
+//! whose signature does not verify was not sealed by them.
 //!
 //! The key is created once, on first seal, and stored in the app data folder
-//! (never in a case folder and never in the database). Losing it only means
-//! older seals verify as "unsigned" — nothing is destroyed.
+//! (never in a case folder and never in the database). Sealing without a
+//! usable key is refused; a signed package with no valid signature is refused
+//! by the verifier.
 //!
 //! On Windows the private seed is encrypted at rest with DPAPI, so a copy of
 //! `analyst.key` cannot be read on another account or machine.

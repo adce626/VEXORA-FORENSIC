@@ -1,5 +1,6 @@
 //! IOC search: indicator normalisation/classification, cross-case matching, and list import.
 use crate::case::{lock, AppState};
+use crate::csv::csv_cell;
 use crate::db;
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -579,10 +580,11 @@ fn decode_text(bytes: &[u8]) -> String {
 /// Reads an external IOC list (UTF-8 or UTF-16), capped so a stray binary file
 /// cannot be pulled into the UI as one huge string.
 #[tauri::command]
-pub fn read_text_file(path: String) -> Result<String, String> {
+pub fn read_text_file(state: State<'_, AppState>, path: String) -> Result<String, String> {
     const MAX: u64 = 4 * 1024 * 1024;
 
-    let path = std::path::PathBuf::from(path.trim().trim_matches('"'));
+    let conn = lock(&state)?;
+    let path = crate::fs_scope::ensure_readable_text(&path, &conn)?;
 
     let meta = std::fs::metadata(&path).map_err(|e| format!("تعذر قراءة الملف: {e}"))?;
 
@@ -606,7 +608,11 @@ pub fn read_text_file(path: String) -> Result<String, String> {
 /// elsewhere. The rows come from the UI's current result set: the search limit
 /// still applies, and `truncated` stays visible in the page next to the button.
 #[tauri::command]
-pub fn ioc_export_csv(hits: Vec<IocHit>, path: String) -> Result<usize, String> {
+pub fn ioc_export_csv(
+    state: State<'_, AppState>,
+    hits: Vec<IocHit>,
+    path: String,
+) -> Result<usize, String> {
     let mut out =
         String::from("ioc,ioc_type,case_id,kind,title,detail,pid,source_plugin,source_line\n");
 
@@ -636,17 +642,9 @@ pub fn ioc_export_csv(hits: Vec<IocHit>, path: String) -> Result<usize, String> 
         out.push('\n');
     }
 
-    let path = std::path::PathBuf::from(path.trim().trim_matches('"'));
+    let conn = lock(&state)?;
+    let path = crate::fs_scope::ensure_export_path(&path, &conn)?;
     std::fs::write(&path, out.as_bytes()).map_err(|e| format!("تعذر كتابة ملف CSV: {e}"))?;
 
     Ok(hits.len())
-}
-
-/// Quotes a CSV cell when it holds a comma, quote or newline, doubling quotes.
-fn csv_cell(value: &str) -> String {
-    if value.contains(',') || value.contains('"') || value.contains('\n') || value.contains('\r') {
-        format!("\"{}\"", value.replace('"', "\"\""))
-    } else {
-        value.to_string()
-    }
 }

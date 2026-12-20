@@ -2,11 +2,11 @@
 //! Volatility engine, and asserts that the `windows.info.Info` arm now stores
 //! info rows and derives `os_name`/`os_family`.
 
-use forensic_studio_lib::case::{AppState, run_scan_blocking, ScanInput};
-use tauri::Manager;
+use forensic_studio_lib::case::{run_scan_blocking, AppState, ScanInput};
 use forensic_studio_lib::db::{self, CaseRecord};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use tauri::Manager;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("fs-runscan-{tag}"));
@@ -32,7 +32,7 @@ fn make_case(dir: &Path) -> (rusqlite::Connection, CaseRecord) {
         image_path: image.to_string_lossy().to_string(),
         image_name: "mem.raw".into(),
         image_size: 5,
-        sha256: "a".repeat(64),
+        sha256: forensic_studio_lib::hash::sha256_hex(b"dummy"),
         created_utc: "2026-12-14T00:00:00Z".to_string(),
         analyst: "test".into(),
         case_dir: dir.to_string_lossy().to_string(),
@@ -81,6 +81,9 @@ fn run_scan_stores_info_and_derives_os() {
     let rows = db::info_rows(&conn, &record.id).unwrap();
     assert!(!rows.is_empty(), "info_rows must be populated by run_scan");
     let got = db::get_case(&conn, &record.id).unwrap().unwrap();
-    assert_eq!(got.os_name.as_deref(), Some("22621.1.amd64fre.ni_release.220506-1250"));
+    assert_eq!(
+        got.os_name.as_deref(),
+        Some("22621.1.amd64fre.ni_release.220506-1250")
+    );
     assert_eq!(got.os_family.as_deref(), Some("windows"));
 }

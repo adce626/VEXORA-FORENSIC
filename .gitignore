@@ -25,5 +25,8 @@ dev-run.log
 # Updater signing key (private) — never commit
 .tauri/
 
+# Engine manifest signing key (private) — never commit
+engine-signing.key
+
 # Staged release assets (installers, signatures, manifests)
 .release-stage-*/

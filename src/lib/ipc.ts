@@ -58,6 +58,11 @@ export type PluginRun = {
   rows: number | null;
   durationMs: number | null;
   ok: boolean;
+  /** True only when a typed parser produced rows for this plugin. */
+  analyzed: boolean;
+  rowsTruncated: boolean;
+  keptRows: number | null;
+  rawTruncated: boolean;
   error: string | null;
 };
 
@@ -295,6 +300,19 @@ export type SealInfo = {
   reopenReason: string | null;
 };
 
+export type AuditCheckpoint = {
+  version: number;
+  exportedUtc: string;
+  caseId: string;
+  caseEntries: number;
+  caseHead: string;
+  globalEntries: number;
+  globalHead: string;
+  path: string;
+  signature: string;
+  publicKey: string;
+};
+
 export type PackageResult = {
   path: string;
   bytes: number;
@@ -311,6 +329,8 @@ export const sealCase = (caseId: string) => invoke<SealInfo>("seal_case", { case
 export const reopenCase = (caseId: string, reason: string) =>
   invoke<SealInfo>("reopen_case", { caseId, reason });
 export const exportPackage = (caseId: string) => invoke<PackageResult>("export_package", { caseId });
+export const exportAuditCheckpoint = (caseId: string) =>
+  invoke<AuditCheckpoint>("export_audit_checkpoint_cmd", { caseId });
 
 export type PackageVerifyFile = {
   path: string;
@@ -853,7 +873,8 @@ export const importEvtx = (input: { caseId: string; path: string; limit?: number
 
 export const evtxEvents = (caseId: string, limit?: number) =>
   invoke<EvtxLedger>("evtx_events", { caseId, limit });
-export const stopScan = () => invoke<void>("stop_scan");
+export const stopScan = (caseId?: string) =>
+  invoke<void>("stop_scan", { caseId: caseId ?? null });
 
 export type PersistenceFinding = {
   os: string;
@@ -887,6 +908,17 @@ export function onScanProgress(cb: (p: ScanProgress) => void): Promise<UnlistenF
 }
 
 export type HashProgress = { done: number; total: number; percent: number };
+
+export type UpdateInfo = {
+  version: string;
+  notes: string;
+  date: string | null;
+};
+
+export const checkUpdate = (): Promise<UpdateInfo | null> =>
+  invoke<UpdateInfo | null>("check_update");
+
+export const installUpdate = (): Promise<void> => invoke<void>("install_update");
 
 export function onHashProgress(cb: (p: HashProgress) => void): Promise<UnlistenFn> {
   // Outside the Tauri shell there is no event bridge; subscribing would only

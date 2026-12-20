@@ -7,7 +7,7 @@
 //! pretending to pass.
 
 use forensic_studio_lib::db::{self, CaseRecord};
-use forensic_studio_lib::{seal, timefmt};
+use forensic_studio_lib::{hash, seal, timefmt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -55,6 +55,7 @@ fn build_package(tag: &str) -> Fixture {
     let dir = std::env::temp_dir().join(format!("fs-package-{tag}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("case").join("reports")).unwrap();
+    std::fs::write(dir.join("dump.mem"), vec![0u8; 4096]).unwrap();
     let conn = db::open(&dir.join("case.db")).unwrap();
     let case_dir = dir.join("case");
     let record = CaseRecord {
@@ -62,7 +63,7 @@ fn build_package(tag: &str) -> Fixture {
         image_path: dir.join("dump.mem").to_string_lossy().to_string(),
         image_name: "dump.mem".into(),
         image_size: 4096,
-        sha256: "d".repeat(64),
+        sha256: hash::sha256_hex(&[0u8; 4096]),
         created_utc: timefmt::now_utc(),
         analyst: "verifier test".into(),
         case_dir: case_dir.to_string_lossy().to_string(),
@@ -88,7 +89,7 @@ fn build_package(tag: &str) -> Fixture {
     db::audit(&conn, Some(&record.id), "case.created", "sha256=dd").unwrap();
     db::audit(&conn, Some(&record.id), "plugin.run", "windows.info.Info").unwrap();
     seal::seal(&conn, &record.id, Some(&dir)).unwrap();
-    let package = seal::package(&conn, &record.id).unwrap();
+    let package = seal::package(&conn, &record.id, &dir).unwrap();
     assert!(package.sealed);
 
     Fixture {

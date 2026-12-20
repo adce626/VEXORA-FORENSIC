@@ -69,7 +69,10 @@ fn embed_manifest_for_every_target() {
 }
 
 fn build_fake_engine(manifest_dir: &std::path::Path) {
-    let src = manifest_dir.join("tests").join("fixtures").join("fake_vol.c");
+    let src = manifest_dir
+        .join("tests")
+        .join("fixtures")
+        .join("fake_vol.c");
     if !src.is_file() {
         return;
     }
@@ -88,15 +91,13 @@ fn build_fake_engine(manifest_dir: &std::path::Path) {
         return;
     }
 
-    let compiler = ["gcc", "cc", "clang"]
-        .iter()
-        .find(|name| {
-            std::process::Command::new(name)
-                .arg("--version")
-                .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false)
-        });
+    let compiler = ["gcc", "cc", "clang"].iter().find(|name| {
+        std::process::Command::new(name)
+            .arg("--version")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    });
     let Some(cc) = compiler else {
         println!("cargo:warning=fake engine not compiled: no C compiler found (install gcc)");
         println!("cargo:rerun-if-changed={}", src.display());

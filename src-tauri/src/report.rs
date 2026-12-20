@@ -665,6 +665,12 @@ fn report_html(data: &ReportData) -> String {
         body.push_str("<section><h2>حالة التغطية</h2>");
     }
     let failed_runs = data.runs.iter().filter(|r| !r.ok).count();
+    let raw_runs: Vec<&PluginRunRow> = data.runs.iter().filter(|r| r.ok && !r.analyzed).collect();
+    let truncated_runs: Vec<&PluginRunRow> = data
+        .runs
+        .iter()
+        .filter(|r| r.rows_truncated || r.raw_truncated)
+        .collect();
     let run_ids: std::collections::HashSet<&str> =
         data.runs.iter().map(|r| r.plugin.as_str()).collect();
     const KNOWN_PLUGINS: &[&str] = &[
@@ -697,20 +703,60 @@ fn report_html(data: &ReportData) -> String {
         .collect();
     if data.report_lang == "en" {
         body.push_str(&format!(
-            "<p>Ran <b>{}</b> plugins, <b>{}</b> failed, <b>{}</b> not run (of {} in the library). \"No indicators\" means: within what was scanned only - absence of evidence is not evidence of absence.</p>",
+            "<p>Ran <b>{}</b> plugins, <b>{}</b> failed, <b>{}</b> raw-only (stored but not parsed), <b>{}</b> not run (of {} in the library). \"No indicators\" means: within what was analyzed only - absence of evidence is not evidence of absence.</p>",
             data.runs.len(),
             failed_runs,
+            raw_runs.len(),
             not_run.len(),
             KNOWN_PLUGINS.len()
         ));
     } else {
         body.push_str(&format!(
-            "<p>شُغّلت <b>{}</b> إضافة، فشلت <b>{}</b>، لم تُشغّل <b>{}</b> (من {} إضافة في المكتبة). «لا مؤشرات» تعني: ضمن ما فُحص فقط — غياب الدليل ليس دليلاً على سلامة الجهاز.</p>",
+            "<p>شُغّلت <b>{}</b> إضافة، فشلت <b>{}</b>، خام فقط بلا تحليل <b>{}</b>، لم تُشغّل <b>{}</b> (من {} إضافة في المكتبة). «لا مؤشرات» تعني: ضمن ما فُحص فقط — غياب الدليل ليس دليلاً على سلامة الجهاز.</p>",
             data.runs.len(),
             failed_runs,
+            raw_runs.len(),
             not_run.len(),
             KNOWN_PLUGINS.len()
         ));
+    }
+    if !raw_runs.is_empty() {
+        if data.report_lang == "en" {
+            body.push_str("<p style=\"font-size:12px\"><b>Raw only (not analyzed):</b> output is saved under raw/ and was not parsed into typed rows, so it must not be read as a clean result.</p><ul class=\"mono\" style=\"font-size:11px\">");
+        } else {
+            body.push_str("<p style=\"font-size:12px\"><b>خام فقط (غير محلل):</b> الخرج محفوظ تحت raw/ ولم يُحلَّل إلى صفوف، فلا يُقرأ كنتيجة نظيفة.</p><ul class=\"mono\" style=\"font-size:11px\">");
+        }
+        for run in &raw_runs {
+            body.push_str(&format!("<li>{}</li>", esc(&run.plugin)));
+        }
+        body.push_str("</ul>");
+    }
+    if !truncated_runs.is_empty() {
+        if data.report_lang == "en" {
+            body.push_str("<p style=\"font-size:12px\"><b>Truncated results:</b> a plugin hit the row cap or raw-output quota, so the stored results are incomplete and must not be read as a full list.</p><ul class=\"mono\" style=\"font-size:11px\">");
+        } else {
+            body.push_str("<p style=\"font-size:12px\"><b>نتائج مقصوصة:</b> بلغت إحدى الإضافات حد الصفوف أو حصة الخرج الخام، لذلك النتائج المخزّنة ناقصة ولا تُقرأ كقائمة كاملة.</p><ul class=\"mono\" style=\"font-size:11px\">");
+        }
+        for run in &truncated_runs {
+            let mut parts: Vec<String> = Vec::new();
+            if run.rows_truncated {
+                match (run.kept_rows, run.rows) {
+                    (Some(kept), Some(total)) => {
+                        parts.push(format!("rows=truncated kept={kept} total={total}"))
+                    }
+                    _ => parts.push("rows=truncated".to_string()),
+                }
+            }
+            if run.raw_truncated {
+                parts.push("raw=truncated".to_string());
+            }
+            body.push_str(&format!(
+                "<li>{} · {}</li>",
+                esc(&run.plugin),
+                esc(&parts.join(" · "))
+            ));
+        }
+        body.push_str("</ul>");
     }
     if failed_runs > 0 {
         if data.report_lang == "en" {
@@ -889,11 +935,11 @@ fn report_html(data: &ReportData) -> String {
         body.push_str("</section>");
     }
 
-    if is_custody(data) {
+    if !data.runs.is_empty() {
         if data.report_lang == "en" {
-            body.push_str("<section><h2>Plugin runs</h2>");
+            body.push_str("<section><h2>Plugin runs and provenance</h2>");
         } else {
-            body.push_str("<section><h2>تشغيل الإضافات</h2>");
+            body.push_str("<section><h2>تشغيل الإضافات والإثباتات</h2>");
         }
         body.push_str(&html_table(
             if data.report_lang == "en" {
@@ -904,6 +950,10 @@ fn report_html(data: &ReportData) -> String {
                     "Rows",
                     "Exit",
                     "Status",
+                    "Engine",
+                    "Command (argv)",
+                    "Symbols / options",
+                    "Raw output",
                 ]
             } else {
                 &[
@@ -913,11 +963,63 @@ fn report_html(data: &ReportData) -> String {
                     "الصفوف",
                     "الخروج",
                     "الحالة",
+                    "المحرك",
+                    "الأمر (argv)",
+                    "الرموز / الخيارات",
+                    "الإخراج الخام",
                 ]
             },
             data.runs
                 .iter()
                 .map(|r| {
+                    let engine = match (
+                        r.engine_label.as_deref(),
+                        r.engine_path.as_deref(),
+                        r.engine_sha256.as_deref(),
+                    ) {
+                        (label, Some(path), sha) => {
+                            let short: String = sha.unwrap_or("—").chars().take(16).collect();
+                            format!(
+                                "{} · {} · sha256 {} · v{}",
+                                label.unwrap_or("engine"),
+                                path,
+                                short,
+                                r.vol_version.as_deref().unwrap_or("—")
+                            )
+                        }
+                        _ => "—".into(),
+                    };
+                    let command = if r.argv.is_empty() {
+                        "—".into()
+                    } else {
+                        r.argv.join(" ")
+                    };
+                    let mut options = Vec::new();
+                    options.push(if r.offline { "offline" } else { "online" }.to_string());
+                    if let Some(p) = r.parallelism.as_deref() {
+                        options.push(format!("parallelism={p}"));
+                    }
+                    if let Some(t) = r.timeout_secs {
+                        options.push(format!("timeout={t}s"));
+                    }
+                    if r.rows_truncated {
+                        let detail = match (r.kept_rows, r.rows) {
+                            (Some(kept), Some(total)) => {
+                                format!("rows=truncated kept={kept} total={total}")
+                            }
+                            _ => "rows=truncated".to_string(),
+                        };
+                        options.push(detail);
+                    }
+                    if r.raw_truncated {
+                        options.push("raw=truncated".to_string());
+                    }
+                    let symbols = r.symbols_dir.clone().unwrap_or_else(|| "—".into());
+                    let raw = if r.raw_files.is_empty() {
+                        "—".into()
+                    } else {
+                        r.raw_files.join(", ")
+                    };
                     vec![
                         r.plugin.clone(),
                         r.started_utc.clone(),
@@ -926,7 +1028,17 @@ fn report_html(data: &ReportData) -> String {
                         r.exit_code
                             .map(|c| c.to_string())
                             .unwrap_or_else(|| "—".into()),
-                        if r.ok { "ok".into() } else { "failed".into() },
+                        if !r.ok {
+                            "failed".into()
+                        } else if r.analyzed {
+                            "ok".into()
+                        } else {
+                            "raw-only (not analyzed)".into()
+                        },
+                        engine,
+                        command,
+                        format!("{} · {}", symbols, options.join(" · ")),
+                        raw,
                     ]
                 })
                 .collect(),
@@ -2111,6 +2223,110 @@ fn docx_document(data: &ReportData) -> String {
         }
     }
 
+    if !data.runs.is_empty() {
+        docx_heading(
+            &mut paragraphs,
+            if data.report_lang == "en" {
+                "Run provenance"
+            } else {
+                "إثباتات التشغيل"
+            },
+        );
+        let truncated_runs: Vec<&PluginRunRow> = data
+            .runs
+            .iter()
+            .filter(|r| r.rows_truncated || r.raw_truncated)
+            .collect();
+        if !truncated_runs.is_empty() {
+            let warning = if data.report_lang == "en" {
+                format!(
+                    "Truncated results: {} run(s) hit the row cap or raw-output quota; stored results are incomplete and must not be read as a full list: {}",
+                    truncated_runs.len(),
+                    truncated_runs
+                        .iter()
+                        .map(|r| r.plugin.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            } else {
+                format!(
+                    "نتائج مقصوصة: {} تشغيل بلغ حد الصفوف أو حصة الخرج الخام؛ النتائج المخزّنة ناقصة ولا تُقرأ كقائمة كاملة: {}",
+                    truncated_runs.len(),
+                    truncated_runs
+                        .iter()
+                        .map(|r| r.plugin.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            docx_line(&mut paragraphs, &warning);
+        }
+        for r in &data.runs {
+            let status = if !r.ok {
+                "failed"
+            } else if r.analyzed {
+                "ok"
+            } else {
+                "raw-only (not analyzed)"
+            };
+            let engine = match (
+                r.engine_label.as_deref(),
+                r.engine_path.as_deref(),
+                r.engine_sha256.as_deref(),
+            ) {
+                (label, Some(path), sha) => format!(
+                    "{} · {} · sha256 {} · v{}",
+                    label.unwrap_or("engine"),
+                    path,
+                    sha.unwrap_or("—"),
+                    r.vol_version.as_deref().unwrap_or("—")
+                ),
+                _ => "—".into(),
+            };
+            let mut options = Vec::new();
+            options.push(if r.offline { "offline" } else { "online" }.to_string());
+            if let Some(p) = r.parallelism.as_deref() {
+                options.push(format!("parallelism={p}"));
+            }
+            if let Some(t) = r.timeout_secs {
+                options.push(format!("timeout={t}s"));
+            }
+            if r.rows_truncated {
+                let detail = match (r.kept_rows, r.rows) {
+                    (Some(kept), Some(total)) => {
+                        format!("rows=truncated kept={kept} total={total}")
+                    }
+                    _ => "rows=truncated".to_string(),
+                };
+                options.push(detail);
+            }
+            if r.raw_truncated {
+                options.push("raw=truncated".to_string());
+            }
+            docx_mono(
+                &mut paragraphs,
+                &format!(
+                    "{} · {} · exit={} · rows={} · {} · symbols={} · {}",
+                    r.plugin,
+                    status,
+                    r.exit_code
+                        .map(|c| c.to_string())
+                        .unwrap_or_else(|| "—".into()),
+                    r.rows.map(|n| n.to_string()).unwrap_or_else(|| "—".into()),
+                    engine,
+                    r.symbols_dir.as_deref().unwrap_or("—"),
+                    options.join(" · ")
+                ),
+            );
+            if !r.argv.is_empty() {
+                docx_mono(&mut paragraphs, &format!("argv: {}", r.argv.join(" ")));
+            }
+            if !r.raw_files.is_empty() {
+                docx_mono(&mut paragraphs, &format!("raw: {}", r.raw_files.join(", ")));
+            }
+        }
+    }
+
     if is_tech(data) || is_custody(data) {
         docx_heading(
             &mut paragraphs,
@@ -2390,6 +2606,12 @@ pub fn export(
     if !matches!(format.as_str(), "json" | "docx" | "pdf" | "stix" | "misp") {
         return Err(format!("صيغة تقرير غير مدعومة: {}", req.format));
     }
+    // Exporting writes a report file and audit rows, so a sealed case must be
+    // reopened first. The database audit trigger is the second line of defence.
+    db::ensure_open(conn, &req.case_id)?;
+    let case = db::get_case(conn, &req.case_id)?
+        .ok_or_else(|| format!("القضية غير موجودة: {}", req.case_id))?;
+    crate::case::verify_image_matches(&case)?;
     let data = collect(conn, req, &mut on_progress)?;
     let dir = PathBuf::from(&data.case.case_dir).join("reports");
     std::fs::create_dir_all(&dir).map_err(|e| format!("تعذر إنشاء مجلد التقارير: {e}"))?;
@@ -2416,6 +2638,7 @@ pub fn export(
                 "timeline": &data.timeline,
                 "events": &data.events,
                 "findings": &data.findings,
+                "runs": &data.runs,
                 "persistence": {
                     "count": data.persistence.len(),
                     "findings": &data.persistence,
@@ -3040,7 +3263,7 @@ mod export_tests {
             image_path: dir.join("dump.mem").to_string_lossy().to_string(),
             image_name: "dump.mem".into(),
             image_size: 4096,
-            sha256: "b".repeat(64),
+            sha256: crate::hash::sha256_hex(&[0u8; 4096]),
             created_utc: "2026-12-02T10:00:00Z".into(),
             analyst: "محلل <تجريبي>".into(),
             case_dir: case_dir.to_string_lossy().to_string(),
@@ -3226,7 +3449,7 @@ mod export_tests {
             document.contains("محلل &lt;تجريبي&gt;"),
             "user text must be escaped exactly once"
         );
-        assert!(document.contains(&"b".repeat(64)));
+        assert!(document.contains(&crate::hash::sha256_hex(&[0u8; 4096])));
         assert!(
             !document.contains("<تجريبي>"),
             "raw markup leaked into the document"
@@ -3347,6 +3570,87 @@ mod export_tests {
         let exec_doc = docx_document(&exec_data);
         assert!(exec_doc.contains("كيف يُعاد الحساب"));
         assert!(exec_doc.contains(&exec_data.chain_head));
+    }
+
+    #[test]
+    fn reports_show_run_provenance_in_json_html_and_docx() {
+        let (mut conn, _dir) = fixture("provenance");
+        let case_id = "FS-20261202-0001";
+        let prov = crate::vol::RunProvenance {
+            argv: vec![
+                "-r".into(),
+                "jsonl".into(),
+                "-f".into(),
+                "mem.raw".into(),
+                "windows.pslist.PsList".into(),
+            ],
+            engine_path: Some("C:\\tools\\vol.exe".into()),
+            engine_sha256: Some("a".repeat(64)),
+            engine_label: Some("external".into()),
+            vol_version: Some("2.28.2".into()),
+            symbols_dir: Some("C:\\symbols".into()),
+            offline: true,
+            parallelism: Some("threads=2".into()),
+            timeout_secs: Some(900),
+            raw_files: vec!["raw/pslist.txt".into()],
+            rows_truncated: true,
+            kept_rows: Some(2),
+            raw_truncated: true,
+        };
+        db::insert_run_provenance(
+            &conn,
+            case_id,
+            "windows.pslist.PsList",
+            "2026-12-02T00:00:00Z",
+            "2026-12-02T00:00:01Z",
+            0,
+            12,
+            15,
+            true,
+            true,
+            None,
+            &prov,
+        )
+        .unwrap();
+
+        let result = export(&mut conn, &request("json", "tech"), |_, _| {}).unwrap();
+        let text = std::fs::read_to_string(&result.path).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let run = parsed["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["enginePath"] == "C:\\tools\\vol.exe")
+            .expect("provenance run");
+        assert_eq!(run["plugin"], "windows.pslist.PsList");
+        assert_eq!(run["enginePath"], "C:\\tools\\vol.exe");
+        assert_eq!(run["engineSha256"], "a".repeat(64));
+        assert_eq!(run["volVersion"], "2.28.2");
+        assert_eq!(run["offline"], true);
+        assert_eq!(run["timeoutSecs"], 900);
+        assert_eq!(run["rawFiles"][0], "raw/pslist.txt");
+        assert_eq!(run["argv"][4], "windows.pslist.PsList");
+        assert_eq!(run["rowsTruncated"], true);
+        assert_eq!(run["rawTruncated"], true);
+        assert_eq!(run["keptRows"], 2);
+
+        let data = collect(&conn, &request("docx", "tech"), &mut |_, _| {}).unwrap();
+        let html = report_html(&data);
+        assert!(html.contains("تشغيل الإضافات والإثباتات"));
+        assert!(html.contains("windows.pslist.PsList"));
+        assert!(html.contains("C:\\tools\\vol.exe"));
+        assert!(html.contains("raw/pslist.txt"));
+        assert!(html.contains("نتائج مقصوصة"));
+        assert!(html.contains("rows=truncated kept=2 total=12"));
+        assert!(html.contains("raw=truncated"));
+        let document = docx_document(&data);
+        assert!(document.contains("إثباتات التشغيل"));
+        assert!(document.contains("windows.pslist.PsList"));
+        assert!(document.contains("C:\\tools\\vol.exe"));
+        assert!(document.contains("threads=2"));
+        assert!(document.contains("نتائج مقصوصة"));
+        assert!(document.contains("rows=truncated kept=2 total=12"));
+        assert!(document.contains("raw=truncated"));
     }
 
     #[test]

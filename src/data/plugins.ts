@@ -14,6 +14,8 @@ export type Plugin = {
   heavy?: boolean;
   /** Resolves kernel structures from the image's symbols; no symbols, no rows. */
   symbols?: boolean;
+  /** Stored as raw evidence only: output has no typed parser and is not analyzed. */
+  rawOnly?: boolean;
 };
 
 export const CATS: { id: PluginCat | "all"; key: string; tint: string }[] = [
@@ -28,37 +30,37 @@ export const CATS: { id: PluginCat | "all"; key: string; tint: string }[] = [
 
 export const PLUGINS: Plugin[] = [
   { id: "windows.info.Info", cat: "sys", key: "plugin-windows-info-info", symbols: true },
-  { id: "banners.Banners", cat: "sys", key: "plugin-banners-banners" },
+  { id: "banners.Banners", cat: "sys", key: "plugin-banners-banners", rawOnly: true },
   { id: "linux.pslist.PsList", cat: "proc", key: "plugin-linux-pslist-pslist", symbols: true },
-  { id: "linux.pstree.PsTree", cat: "proc", key: "plugin-linux-pstree-pstree", symbols: true },
-  { id: "linux.bash.Bash", cat: "proc", key: "plugin-linux-bash-bash", symbols: true },
+  { id: "linux.pstree.PsTree", cat: "proc", key: "plugin-linux-pstree-pstree", symbols: true, rawOnly: true },
+  { id: "linux.bash.Bash", cat: "proc", key: "plugin-linux-bash-bash", symbols: true, rawOnly: true },
   { id: "linux.sockstat.Sockstat", cat: "net", key: "plugin-linux-sockstat-sockstat", symbols: true },
   { id: "linux.malware.malfind.Malfind", cat: "mal", key: "plugin-linux-malware-malfind-malfind", symbols: true },
-  { id: "linux.lsof.Lsof", cat: "file", key: "plugin-linux-lsof-lsof", symbols: true },
-  { id: "linux.lsmod.Lsmod", cat: "sys", key: "plugin-linux-lsmod-lsmod", symbols: true },
+  { id: "linux.lsof.Lsof", cat: "file", key: "plugin-linux-lsof-lsof", symbols: true, rawOnly: true },
+  { id: "linux.lsmod.Lsmod", cat: "sys", key: "plugin-linux-lsmod-lsmod", symbols: true, rawOnly: true },
   { id: "mac.pslist.PsList", cat: "proc", key: "plugin-mac-pslist-pslist", symbols: true },
-  { id: "mac.pstree.PsTree", cat: "proc", key: "plugin-mac-pstree-pstree", symbols: true },
-  { id: "mac.bash.Bash", cat: "proc", key: "plugin-mac-bash-bash", symbols: true },
+  { id: "mac.pstree.PsTree", cat: "proc", key: "plugin-mac-pstree-pstree", symbols: true, rawOnly: true },
+  { id: "mac.bash.Bash", cat: "proc", key: "plugin-mac-bash-bash", symbols: true, rawOnly: true },
   { id: "mac.netstat.Netstat", cat: "net", key: "plugin-mac-netstat-netstat", symbols: true },
   { id: "mac.malfind.Malfind", cat: "mal", key: "plugin-mac-malfind-malfind", symbols: true },
-  { id: "mac.list_files.List_Files", cat: "file", key: "plugin-mac-list_files-listfiles", symbols: true },
-  { id: "mac.lsmod.Lsmod", cat: "sys", key: "plugin-mac-lsmod-lsmod", symbols: true },
-  { id: "windows.svcscan.SvcScan", cat: "sys", key: "plugin-windows-svcscan-svcscan", symbols: true },
+  { id: "mac.list_files.List_Files", cat: "file", key: "plugin-mac-list_files-listfiles", symbols: true, rawOnly: true },
+  { id: "mac.lsmod.Lsmod", cat: "sys", key: "plugin-mac-lsmod-lsmod", symbols: true, rawOnly: true },
+  { id: "windows.svcscan.SvcScan", cat: "sys", key: "plugin-windows-svcscan-svcscan", symbols: true, rawOnly: true },
   { id: "windows.pslist.PsList", cat: "proc", key: "plugin-windows-pslist-pslist", symbols: true },
-  { id: "windows.psscan.PsScan", cat: "proc", key: "plugin-windows-psscan-psscan", symbols: true },
+  { id: "windows.psscan.PsScan", cat: "proc", key: "plugin-windows-psscan-psscan", symbols: true, rawOnly: true },
   { id: "windows.pstree.PsTree", cat: "proc", key: "plugin-windows-pstree-pstree", symbols: true },
   { id: "windows.cmdline.CmdLine", cat: "proc", key: "plugin-windows-cmdline-cmdline", symbols: true },
-  { id: "windows.handles.Handles", cat: "proc", key: "plugin-windows-handles-handles", heavy: true, symbols: true },
+  { id: "windows.handles.Handles", cat: "proc", key: "plugin-windows-handles-handles", heavy: true, symbols: true, rawOnly: true },
   { id: "windows.malware.malfind.Malfind", cat: "mal", key: "plugin-windows-malware-malfind-malfind", symbols: true },
-  { id: "windows.malware.psxview.PsXView", cat: "mal", key: "plugin-windows-malware-psxview-psxview", symbols: true },
-  { id: "windows.malware.ldrmodules.LdrModules", cat: "mal", key: "plugin-windows-malware-ldrmodules-ldrmodules", symbols: true },
+  { id: "windows.malware.psxview.PsXView", cat: "mal", key: "plugin-windows-malware-psxview-psxview", symbols: true, rawOnly: true },
+  { id: "windows.malware.ldrmodules.LdrModules", cat: "mal", key: "plugin-windows-malware-ldrmodules-ldrmodules", symbols: true, rawOnly: true },
   { id: "windows.netscan.NetScan", cat: "net", key: "plugin-windows-netscan-netscan", symbols: true },
   { id: "windows.netstat.NetStat", cat: "net", key: "plugin-windows-netstat-netstat", symbols: true },
-  { id: "windows.registry.userassist.UserAssist", cat: "reg", key: "plugin-windows-registry-userassist-userassist", symbols: true },
-  { id: "windows.registry.scheduled_tasks.ScheduledTasks", cat: "reg", key: "plugin-windows-registry-scheduled_tasks-scheduledtasks", symbols: true },
-  { id: "windows.filescan.FileScan", cat: "file", key: "plugin-windows-filescan-filescan", heavy: true, symbols: true },
-  { id: "timeliner.Timeliner", cat: "file", key: "plugin-timeliner-timeliner", heavy: true, symbols: true },
-  { id: "windows.dumpfiles.DumpFiles", cat: "file", key: "plugin-windows-dumpfiles-dumpfiles", heavy: true, symbols: true },
+  { id: "windows.registry.userassist.UserAssist", cat: "reg", key: "plugin-windows-registry-userassist-userassist", symbols: true, rawOnly: true },
+  { id: "windows.registry.scheduled_tasks.ScheduledTasks", cat: "reg", key: "plugin-windows-registry-scheduled_tasks-scheduledtasks", symbols: true, rawOnly: true },
+  { id: "windows.filescan.FileScan", cat: "file", key: "plugin-windows-filescan-filescan", heavy: true, symbols: true, rawOnly: true },
+  { id: "timeliner.Timeliner", cat: "file", key: "plugin-timeliner-timeliner", heavy: true, symbols: true, rawOnly: true },
+  { id: "windows.dumpfiles.DumpFiles", cat: "file", key: "plugin-windows-dumpfiles-dumpfiles", heavy: true, symbols: true, rawOnly: true },
 ];
 
 export type Profile = {

@@ -15,10 +15,13 @@ pub mod timefmt;
 pub mod vol;
 
 pub mod case;
+mod csv;
 mod dump;
 mod flags;
+mod fs_scope;
 mod ioc;
 mod symbols;
+mod updates;
 mod yara;
 
 use std::path::PathBuf;
@@ -48,12 +51,14 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
             let conn = db::open(&dir.join("forensic-studio.db"))
                 .map_err(|e| std::io::Error::other(format!("تعذر تهيئة قاعدة البيانات: {e}")))?;
             vol::set_bundled(vol::find_bundled(&engine_candidates(app.handle())));
+            if let Err(e) = vol::migrate_legacy_symbols() {
+                eprintln!("تعذر ترحيل مجلد الرموز القديم: {e}");
+            }
             // Verify the shipped engine off-thread (hashing ~87 MB would stall
             // launch); the first scan waits for it via `vol::integrity_gate`.
             vol::verify_bundled_in_background();
@@ -118,12 +123,15 @@ pub fn run() {
             case::clear_dumps,
             case::delete_case,
             case::audit_chain,
+            case::export_audit_checkpoint_cmd,
             case::seal_state,
             case::seal_case,
             case::reopen_case,
             case::export_package,
             case::verify_package_cmd,
             case::restore_package_cmd,
+            updates::check_update,
+            updates::install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running VEXORA");

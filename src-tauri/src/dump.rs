@@ -49,10 +49,15 @@ fn dump_files_blocking(app: AppHandle, input: DumpFilesInput) -> Result<DumpFile
     let state = app.state::<AppState>();
     let record = {
         let conn = lock(&state)?;
-        db::get_case(&conn, &input.case_id)?
-            .ok_or_else(|| format!("القضية غير موجودة: {}", input.case_id))?
+        let record = db::get_case(&conn, &input.case_id)?
+            .ok_or_else(|| format!("القضية غير موجودة: {}", input.case_id))?;
+        db::ensure_open(&conn, &input.case_id)?;
+        record
     };
+    crate::case::verify_image_matches(&record)?;
+    let control = state.scan.begin_aux("dump", &record.id)?;
     let engine = vol::resolve_engine(&input.vol_path)?;
+    let version = vol::probe(&input.vol_path).ok().map(|p| p.version);
     let opts = vol::RunOpts {
         offline: input.offline,
         symbols: Some(input.symbols_path.clone()),
@@ -63,11 +68,17 @@ fn dump_files_blocking(app: AppHandle, input: DumpFilesInput) -> Result<DumpFile
                 .join("raw")
                 .join("windows.dumpfiles.DumpFiles.txt"),
         ),
+        raw_quota_bytes: None,
     };
     let image = PathBuf::from(&record.image_path);
     let case_dir = PathBuf::from(&record.case_dir);
     let dump_dir = case_dir.join("dump");
-    std::fs::create_dir_all(&dump_dir).map_err(|e| format!("تعذر إنشاء مجلد الاستخراج: {e}"))?;
+    let run_id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let run_dir = case_dir.join(format!(".dump-run-{}-{run_id}", std::process::id()));
+    std::fs::create_dir_all(&run_dir).map_err(|e| format!("تعذر إنشاء مجلد الاستخراج: {e}"))?;
     let raw_dir = case_dir.join("raw");
     let _ = std::fs::create_dir_all(&raw_dir);
 
@@ -87,25 +98,46 @@ fn dump_files_blocking(app: AppHandle, input: DumpFilesInput) -> Result<DumpFile
         extra.push("--ignore-case".to_string());
     }
 
+    {
+        let conn = lock(&state)?;
+        db::delete_file_hashes(&conn, &record.id)?;
+    }
+
     let started = timefmt::now_utc();
     // DumpFiles has no output-directory flag: it writes into the process cwd.
-    let out = vol::run_plugin_in_dir(
+    let out = match vol::run_plugin_in_dir(
         &engine,
         "windows.dumpfiles.DumpFiles",
         &image,
         &opts,
         &extra,
-        Some(&dump_dir),
-        Some(&state.scan),
-    )?;
+        Some(&run_dir),
+        Some(&control),
+    ) {
+        Ok(out) => out,
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(&run_dir);
+            return Err(error);
+        }
+    };
     let finished = timefmt::now_utc();
 
     if out.timed_out {
+        let _ = std::fs::remove_dir_all(&run_dir);
         let secs = input.timeout_secs.unwrap_or(0);
         let message =
             format!("انتهت مهلة الاستخراج بعد {secs} ثانية وأُوقفت؛ يمكن رفع المهلة من الإعدادات.");
         let conn = lock(&state)?;
-        let _ = db::insert_run(
+        let prov = vol::run_provenance(
+            &engine,
+            "windows.dumpfiles.DumpFiles",
+            &image,
+            &opts,
+            &extra,
+            version.as_deref(),
+            Some(&out),
+        );
+        let _ = db::insert_run_provenance(
             &conn,
             &record.id,
             "windows.dumpfiles.DumpFiles",
@@ -115,13 +147,16 @@ fn dump_files_blocking(app: AppHandle, input: DumpFilesInput) -> Result<DumpFile
             out.total_rows as i64,
             out.duration_ms as i64,
             false,
+            false,
             Some(&message),
+            &prov,
         );
         db::audit(&conn, Some(&record.id), "plugin.timeout", &message)?;
         return Err(message);
     }
 
     if out.code != 0 {
+        let _ = std::fs::remove_dir_all(&run_dir);
         let tail: String = out
             .stderr
             .chars()
@@ -131,8 +166,41 @@ fn dump_files_blocking(app: AppHandle, input: DumpFilesInput) -> Result<DumpFile
             .into_iter()
             .rev()
             .collect();
-        return Err(format!("فشل استخراج الملفات (exit={}): {tail}", out.code));
+        let message = format!("فشل استخراج الملفات (exit={}): {tail}", out.code);
+        let conn = lock(&state)?;
+        let prov = vol::run_provenance(
+            &engine,
+            "windows.dumpfiles.DumpFiles",
+            &image,
+            &opts,
+            &extra,
+            version.as_deref(),
+            Some(&out),
+        );
+        let _ = db::insert_run_provenance(
+            &conn,
+            &record.id,
+            "windows.dumpfiles.DumpFiles",
+            &started,
+            &finished,
+            out.code as i64,
+            0,
+            out.duration_ms as i64,
+            false,
+            false,
+            Some(&message),
+            &prov,
+        );
+        db::audit(&conn, Some(&record.id), "plugin.failed", &message)?;
+        return Err(message);
     }
+
+    if dump_dir.exists() {
+        std::fs::remove_dir_all(&dump_dir)
+            .map_err(|e| format!("تعذر مسح مجلد التفريغ القديم: {e}"))?;
+    }
+    std::fs::rename(&run_dir, &dump_dir)
+        .map_err(|e| format!("تعذر تثبيت مجلد التفريغ الجديد: {e}"))?;
 
     let mut paths: Vec<PathBuf> = std::fs::read_dir(&dump_dir)
         .map_err(|e| format!("تعذر قراءة مجلد الاستخراج: {e}"))?
@@ -180,7 +248,16 @@ fn dump_files_blocking(app: AppHandle, input: DumpFilesInput) -> Result<DumpFile
     {
         let mut conn = lock(&state)?;
         db::replace_file_hashes(&mut conn, &record.id, &rows)?;
-        db::insert_run(
+        let prov = vol::run_provenance(
+            &engine,
+            "windows.dumpfiles.DumpFiles",
+            &image,
+            &opts,
+            &extra,
+            version.as_deref(),
+            Some(&out),
+        );
+        db::insert_run_provenance(
             &conn,
             &record.id,
             "windows.dumpfiles.DumpFiles",
@@ -190,7 +267,9 @@ fn dump_files_blocking(app: AppHandle, input: DumpFilesInput) -> Result<DumpFile
             files as i64,
             out.duration_ms as i64,
             true,
+            true,
             None,
+            &prov,
         )?;
         db::audit(
             &conn,

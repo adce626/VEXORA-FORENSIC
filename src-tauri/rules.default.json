@@ -38,14 +38,38 @@
         "names": [
           "powershell.exe",
           "pwsh.exe",
-          "cmd.exe",
+          "cmd.exe"
+        ],
+        "needles": [
+          "http://",
+          "https://",
+          "\\\\",
+          "\\temp\\",
+          "\\appdata\\",
+          "\\downloads\\",
+          "ftp://"
+        ]
+      },
+      "evidence": "{name} (PID {pid}) was started with \"{needle}\" in its command line",
+      "attack": {
+        "id": "T1059",
+        "name": "Command and Scripting Interpreter",
+        "tactic": "Execution"
+      }
+    },
+    {
+      "id": "PS-011",
+      "kind": "name_in_and_cmd_contains",
+      "title": "System proxy binary with remote or staging argument",
+      "tone": "danger",
+      "weight": 25,
+      "params": {
+        "names": [
           "wscript.exe",
           "cscript.exe",
           "mshta.exe",
           "rundll32.exe",
-          "regsvr32.exe",
-          "certutil.exe",
-          "bitsadmin.exe"
+          "regsvr32.exe"
         ],
         "needles": [
           "http://",
@@ -62,6 +86,30 @@
         "id": "T1218",
         "name": "System Binary Proxy Execution",
         "tactic": "Defense Evasion"
+      }
+    },
+    {
+      "id": "PS-012",
+      "kind": "name_in_and_cmd_contains",
+      "title": "Remote download through a system transfer binary",
+      "tone": "danger",
+      "weight": 30,
+      "params": {
+        "names": [
+          "certutil.exe",
+          "bitsadmin.exe"
+        ],
+        "needles": [
+          "http://",
+          "https://",
+          "ftp://"
+        ]
+      },
+      "evidence": "{name} (PID {pid}) references remote address \"{needle}\"",
+      "attack": {
+        "id": "T1105",
+        "name": "Ingress Tool Transfer",
+        "tactic": "Command and Control"
       }
     },
     {
@@ -149,15 +197,16 @@
       },
       "evidence": "{name} (PID {pid}) was spawned by {parent} (PID {ppid})",
       "attack": {
-        "id": "T1566",
-        "name": "Phishing",
-        "tactic": "Initial Access"
-      }
+        "id": "T1204",
+        "name": "User Execution",
+        "tactic": "Execution"
+      },
+      "note": "The parent/child relationship alone does not prove a phishing delivery; confirm an email, attachment or link before mapping T1566."
     },
     {
       "id": "PS-007",
       "kind": "name_in",
-      "title": "Known offensive tool name",
+      "title": "Known credential dumping tool name",
       "tone": "danger",
       "weight": 45,
       "params": {
@@ -165,14 +214,7 @@
           "mimikatz.exe",
           "procdump.exe",
           "procdump64.exe",
-          "psexec.exe",
-          "psexesvc.exe",
-          "nc.exe",
-          "ncat.exe",
-          "cobaltstrike.exe",
-          "beacon.exe",
-          "rubeus.exe",
-          "sharphound.exe"
+          "rubeus.exe"
         ]
       },
       "evidence": "a process named {name} was found (PID {pid})",
@@ -180,6 +222,81 @@
         "id": "T1003",
         "name": "OS Credential Dumping",
         "tactic": "Credential Access"
+      }
+    },
+    {
+      "id": "PS-013",
+      "kind": "name_in",
+      "title": "Remote administration / lateral movement tool name",
+      "tone": "danger",
+      "weight": 40,
+      "params": {
+        "names": [
+          "psexec.exe",
+          "psexesvc.exe"
+        ]
+      },
+      "evidence": "a process named {name} was found (PID {pid})",
+      "attack": {
+        "id": "T1021.002",
+        "name": "Remote Services: SMB/Windows Admin Shares",
+        "tactic": "Lateral Movement"
+      }
+    },
+    {
+      "id": "PS-014",
+      "kind": "name_in",
+      "title": "Network relay or netcat-style tool name",
+      "tone": "danger",
+      "weight": 35,
+      "params": {
+        "names": [
+          "nc.exe",
+          "ncat.exe"
+        ]
+      },
+      "evidence": "a process named {name} was found (PID {pid})",
+      "attack": {
+        "id": "T1095",
+        "name": "Non-Application Layer Protocol",
+        "tactic": "Command and Control"
+      }
+    },
+    {
+      "id": "PS-015",
+      "kind": "name_in",
+      "title": "Known command-and-control framework name",
+      "tone": "danger",
+      "weight": 45,
+      "params": {
+        "names": [
+          "cobaltstrike.exe",
+          "beacon.exe"
+        ]
+      },
+      "evidence": "a process named {name} was found (PID {pid})",
+      "attack": {
+        "id": "T1071",
+        "name": "Application Layer Protocol",
+        "tactic": "Command and Control"
+      }
+    },
+    {
+      "id": "PS-016",
+      "kind": "name_in",
+      "title": "Active Directory discovery tool name",
+      "tone": "danger",
+      "weight": 35,
+      "params": {
+        "names": [
+          "sharphound.exe"
+        ]
+      },
+      "evidence": "a process named {name} was found (PID {pid})",
+      "attack": {
+        "id": "T1087",
+        "name": "Account Discovery",
+        "tactic": "Discovery"
       }
     },
     {
@@ -302,11 +419,7 @@
       "weight": 20,
       "params": {},
       "evidence": "{owner} (PID {pid}) already has a process finding and holds {proto} {foreign}:{port}",
-      "attack": {
-        "id": "T1071",
-        "name": "Application Layer Protocol",
-        "tactic": "Command and Control"
-      }
+      "note": "A connection from a flagged process does not establish which application-layer protocol is in use; leave unmapped until the analyst validates it."
     }
   ],
   "memoryRules": [
@@ -318,12 +431,7 @@
       "weight": 0,
       "params": {},
       "evidence": "malfind reported {protection} at {start}–{end} inside {process} (PID {pid})",
-      "note": "JIT engines and antivirus keep RWX pages legitimately, so a misfind hit is a lead for the analyst and never raises the score by itself.",
-      "attack": {
-        "id": "T1055",
-        "name": "Process Injection",
-        "tactic": "Defense Evasion"
-      }
+      "note": "JIT engines and antivirus keep RWX pages legitimately, so an RWX region is a lead for the analyst, never raises the score by itself, and does not prove T1055 without further validation."
     }
   ]
 }

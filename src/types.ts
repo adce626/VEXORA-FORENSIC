@@ -59,6 +59,8 @@ export type CaseData = {
   findingsCount: number | null;
   pluginsRun: string[];
   pluginsFailed: string[];
+  pluginsRawOnly: string[];
+  pluginsTruncated: string[];
   procs: ProcRow[];
   net: NetRow[];
   attack: AttackCard[];

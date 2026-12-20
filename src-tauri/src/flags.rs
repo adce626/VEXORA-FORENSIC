@@ -675,11 +675,12 @@ pub fn flag_hits(state: State<'_, AppState>, case_id: String) -> Result<Vec<Flag
 }
 
 #[tauri::command]
-pub fn flag_export_csv(hits: Vec<FlagHit>, path: String) -> Result<usize, String> {
-    fn cell(value: &str) -> String {
-        let escaped = value.replace('"', "\"\"");
-        format!("\"{escaped}\"")
-    }
+pub fn flag_export_csv(
+    state: State<'_, AppState>,
+    hits: Vec<FlagHit>,
+    path: String,
+) -> Result<usize, String> {
+    let cell = crate::csv::csv_cell;
     let mut out = String::from("value,source,encoding,offset,path,context\n");
     for hit in &hits {
         out.push_str(&format!(
@@ -692,6 +693,8 @@ pub fn flag_export_csv(hits: Vec<FlagHit>, path: String) -> Result<usize, String
             cell(&hit.context),
         ));
     }
+    let conn = lock(&state)?;
+    let path = crate::fs_scope::ensure_export_path(&path, &conn)?;
     std::fs::write(&path, out).map_err(|e| format!("تعذر كتابة الملف: {e}"))?;
     Ok(hits.len())
 }

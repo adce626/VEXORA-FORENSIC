@@ -13,8 +13,6 @@ import { PluginsPage } from "./pages/PluginsPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { useStore } from "./state/store";
-import { check } from "@tauri-apps/plugin-updater";
-import { relaunch } from "@tauri-apps/plugin-process";
 import { t } from "./i18n";
 import { CaseProvider, useCases } from "./state/caseStore";
 import type { AttackCard, CaseData, CaseSummary } from "./types";
@@ -42,26 +40,6 @@ function Shell() {
     // refreshCases is stable; re-run only when the screen changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route]);
-
-  // Check for app updates once on launch (Tauri updater).
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const update = await check();
-        if (cancelled || !update) return;
-        const ok = window.confirm(
-          t(lang, "update-available", { version: update.version })
-        );
-        if (!ok) return;
-        await update.downloadAndInstall();
-        await relaunch();
-      } catch (e) {
-        console.warn("update check failed", e);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
 
   /** Rule findings turn stored rows into the design's CaseData shape. */
   const findingsByPid = new Map<number, FindingRow[]>();
@@ -116,8 +94,12 @@ function Shell() {
         matched: detail.assessment?.matched ?? null,
         rulesCount: detail.assessment?.rulesCount ?? null,
         findingsCount: detail.findings.length,
-        pluginsRun: detail.runs.filter((r) => r.ok).map((r) => r.plugin),
+        pluginsRun: Array.from(new Set(detail.runs.filter((r) => r.ok && r.analyzed).map((r) => r.plugin))),
         pluginsFailed: Array.from(new Set(detail.runs.filter((r) => !r.ok).map((r) => r.plugin))),
+        pluginsRawOnly: Array.from(new Set(detail.runs.filter((r) => r.ok && !r.analyzed).map((r) => r.plugin))),
+        pluginsTruncated: Array.from(
+          new Set(detail.runs.filter((r) => r.rowsTruncated || r.rawTruncated).map((r) => r.plugin)),
+        ),
         procs: detail.procs.map((p) => ({
           pid: p.pid,
           ppid: p.ppid,

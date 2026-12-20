@@ -24,18 +24,77 @@ fn audit_hash(prev: &str, id: i64, utc: &str, case_id: &str, action: &str, detai
     sha256_hex(format!("{prev}\n{id}\n{utc}\n{case_id}\n{action}\n{detail}").as_bytes())
 }
 
-/// The seal binds the case, the moment, the chain head and the exact report
-/// list string the application stored.
+/// Domain separators mirrored from the application's seal module.
+const SEAL_HASH_DOMAIN: &str = "VEXORA-SEAL-HASH-V3";
+const SEAL_DOMAIN: &str = "VEXORA-SEAL-V3";
+const PACKAGE_DOMAIN: &str = "VEXORA-PACKAGE-V2";
+
+/// The seal hash binds the case, the moment, the chain head, the image
+/// fingerprint and the exact report list string the application stored.
 fn seal_hash(
     case_id: &str,
     sealed_utc: &str,
     chain_head: &str,
     reports: &str,
     image_sha256: &str,
+    runs_sha256: &str,
 ) -> String {
     sha256_hex(
-        format!("{case_id}\n{sealed_utc}\n{chain_head}\n{reports}\n{image_sha256}").as_bytes(),
+        format!(
+            "{SEAL_HASH_DOMAIN}\n{case_id}\n{sealed_utc}\n{chain_head}\n{reports}\n{image_sha256}\n{runs_sha256}"
+        )
+        .as_bytes(),
     )
+}
+
+/// The signed seal preimage; the image fingerprint is inside the signature.
+fn seal_preimage(
+    case_id: &str,
+    sealed_utc: &str,
+    chain_head: &str,
+    reports: &str,
+    image_sha256: &str,
+    runs_sha256: &str,
+) -> String {
+    format!("{SEAL_DOMAIN}\n{case_id}\n{sealed_utc}\n{chain_head}\n{image_sha256}\n{reports}\n{runs_sha256}")
+}
+
+/// Canonical bytes covered by the package signature: the manifest without
+/// the signature fields, prefixed with its domain.
+fn package_manifest_signing_bytes(manifest: &Value) -> Result<Vec<u8>, String> {
+    let mut unsigned = manifest.clone();
+    if let Some(obj) = unsigned.as_object_mut() {
+        obj.remove("packageSignature");
+        obj.remove("packagePublicKey");
+    }
+    let body = serde_json::to_vec(&unsigned).map_err(|e| format!("تعذر قراءة البيان: {e}"))?;
+    let mut out = Vec::with_capacity(PACKAGE_DOMAIN.len() + 1 + body.len());
+    out.extend_from_slice(PACKAGE_DOMAIN.as_bytes());
+    out.push(b'\n');
+    out.extend_from_slice(&body);
+    Ok(out)
+}
+
+/// Checks an Ed25519 signature whose bytes are hex-encoded; returns the raw
+/// public key on success.
+fn verify_ed25519(message: &[u8], sig_hex: &str, pk_hex: &str) -> Option<Vec<u8>> {
+    let sig_bytes = hex::decode(sig_hex).ok()?;
+    let pk_bytes = hex::decode(pk_hex).ok()?;
+    if sig_bytes.len() != 64 || pk_bytes.len() != 32 {
+        return None;
+    }
+    let mut sig_arr = [0u8; 64];
+    sig_arr.copy_from_slice(&sig_bytes);
+    let mut pk_arr = [0u8; 32];
+    pk_arr.copy_from_slice(&pk_bytes);
+    let vk = VerifyingKey::from_bytes(&pk_arr).ok()?;
+    let signature = Signature::from_bytes(&sig_arr);
+    vk.verify(message, &signature).ok()?;
+    Some(pk_bytes)
+}
+
+fn signature_fingerprint(pk_bytes: &[u8]) -> String {
+    sha256_hex(pk_bytes)[..16].to_string()
 }
 
 fn crc32(data: &[u8]) -> u32 {
@@ -116,6 +175,26 @@ fn num(value: &Value, key: &str) -> Option<i64> {
     value.get(key).and_then(|v| v.as_i64())
 }
 
+/// Mirrors validate_case_id in the app: a package's case id becomes a
+/// directory name on restore, so it must be one safe path component.
+fn valid_case_id(id: &str) -> bool {
+    if id.is_empty() || id.len() > 64 {
+        return false;
+    }
+    if !id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return false;
+    }
+    let upper = id.to_ascii_uppercase();
+    const RESERVED: [&str; 22] = [
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    !RESERVED.contains(&upper.as_str())
+}
+
 #[derive(Default)]
 struct Report {
     checks: Vec<(String, bool, String)>,
@@ -133,6 +212,105 @@ impl Report {
     fn ok(&self) -> bool {
         self.failures.is_empty()
     }
+}
+
+fn verify_manifest_signature(manifest: &Value) -> (bool, String) {
+    if manifest
+        .get("packageSignatureVersion")
+        .and_then(|v| v.as_u64())
+        != Some(2)
+    {
+        return (false, "إصدار توقيع الحزمة غير مدعوم.".to_string());
+    }
+    let sig = text(manifest, "packageSignature").unwrap_or_default();
+    let pk = text(manifest, "packagePublicKey").unwrap_or_default();
+    let msg = match package_manifest_signing_bytes(manifest) {
+        Ok(msg) => msg,
+        Err(e) => return (false, e),
+    };
+    match verify_ed25519(&msg, &sig, &pk) {
+        Some(pk_bytes) => (
+            true,
+            format!(
+                "توقيع الحزمة سليم بمفتاح {}",
+                signature_fingerprint(&pk_bytes)
+            ),
+        ),
+        None => (
+            false,
+            "توقيع الحزمة مفقود أو لا يطابق محتوى البيان.".to_string(),
+        ),
+    }
+}
+
+fn safe_report_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > 255 || name.trim() != name {
+        return false;
+    }
+    if name.contains(['/', '\\', ':', '\0']) || name.trim_end_matches([' ', '.']) != name {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    let upper = stem.to_ascii_uppercase();
+    if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return false;
+    }
+    !(upper.starts_with("COM") || upper.starts_with("LPT"))
+        || upper.len() != 4
+        || !matches!(upper.as_bytes()[3], b'1'..=b'9')
+}
+
+fn verify_sealed_reports(
+    seal: &Value,
+    by_name: &std::collections::BTreeMap<&str, &[u8]>,
+) -> (bool, String) {
+    let sealed = seal
+        .get("sealed")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if !sealed {
+        return (
+            true,
+            "الحزمة غير مختومة؛ لا قائمة تقارير مختومة.".to_string(),
+        );
+    }
+    let reports_json = text(seal, "reportsJson").unwrap_or_default();
+    let reports: Vec<Value> = match serde_json::from_str(&reports_json) {
+        Ok(v) => v,
+        Err(_) => return (false, "قائمة تقارير الختم غير مقروءة.".to_string()),
+    };
+    if reports.is_empty() {
+        return (false, "قائمة تقارير الختم فارغة.".to_string());
+    }
+    let mut expected = std::collections::BTreeSet::new();
+    for report in &reports {
+        let name = text(report, "name").unwrap_or_default();
+        if !safe_report_name(&name) {
+            return (false, format!("اسم تقرير غير آمن في الختم: {name}"));
+        }
+        if !expected.insert(name.clone()) {
+            return (false, format!("تقرير مكرر في الختم: {name}"));
+        }
+        let entry = format!("reports/{name}");
+        let Some(bytes) = by_name.get(entry.as_str()) else {
+            return (false, format!("التقرير الموقّع مفقود من الحزمة: {entry}"));
+        };
+        let size = report.get("size").and_then(|v| v.as_u64());
+        let sha = text(report, "sha256").unwrap_or_default();
+        if size != Some(bytes.len() as u64) || !sha.eq_ignore_ascii_case(&sha256_hex(bytes)) {
+            return (false, format!("التقرير {entry} لا يطابق بصمته في الختم."));
+        }
+    }
+    for key in by_name.keys().filter(|k| k.starts_with("reports/")) {
+        let name = key.trim_start_matches("reports/");
+        if !expected.contains(name) {
+            return (false, format!("تقرير غير مدرج في الختم: {key}"));
+        }
+    }
+    (
+        true,
+        format!("{} تقريراً مطابقاً لقائمة الختم.", expected.len()),
+    )
 }
 
 fn verify(bytes: &[u8]) -> Report {
@@ -166,6 +344,25 @@ fn verify(bytes: &[u8]) -> Report {
     };
     let tool = text(&manifest, "tool").unwrap_or_else(|| "غير معروف".to_string());
     report.record("البيان", true, tool);
+    let (package_sig_ok, package_sig_detail) = verify_manifest_signature(&manifest);
+    report.record("توقيع الحزمة", package_sig_ok, package_sig_detail);
+
+    // The case id is used as a directory name on restore, so refuse unsafe
+    // ids even when the package is unsealed.
+    let case_id = by_name
+        .get("case.json")
+        .and_then(|raw| serde_json::from_slice::<Value>(raw).ok())
+        .and_then(|v| text(&v, "id"));
+    let case_id_ok = case_id.as_deref().map(valid_case_id).unwrap_or(false);
+    report.record(
+        "معرّف القضية",
+        case_id_ok,
+        if case_id_ok {
+            "معرّف القضية في case.json آمن.".to_string()
+        } else {
+            "case.json مفقود أو معرّف القضية غير صالح.".to_string()
+        },
+    );
 
     // 1. Every listed file must be present, byte-for-byte as listed.
     let files = manifest
@@ -217,6 +414,26 @@ fn verify(bytes: &[u8]) -> Report {
             "كل ملف داخل الحزمة مذكور ببصمته.".to_string()
         } else {
             format!("ملفات بلا بصمة في البيان: {}", extra.join(", "))
+        },
+    );
+    let required_parts = ["case.json", "results.json", "audit.json", "seal.json"];
+    let missing_core: Vec<&str> = required_parts
+        .iter()
+        .filter(|name| {
+            !by_name.contains_key(**name) || !listed.iter().any(|p| p.as_str() == **name)
+        })
+        .copied()
+        .collect();
+    report.record(
+        "الأجزاء الأساسية",
+        missing_core.is_empty(),
+        if missing_core.is_empty() {
+            "case.json وresults.json وaudit.json وseal.json حاضرة ومفهرسة.".to_string()
+        } else {
+            format!(
+                "أجزاء أساسية مفقودة أو غير مفهرسة: {}",
+                missing_core.join(", ")
+            )
         },
     );
 
@@ -299,19 +516,27 @@ fn verify(bytes: &[u8]) -> Report {
         let sealed_utc = text(&seal, "sealedUtc").unwrap_or_default();
         let seal_head = text(&seal, "chainHead").unwrap_or_default();
         let reports_json = text(&seal, "reportsJson").unwrap_or_default();
+        let runs_sha = text(&seal, "runsSha256").unwrap_or_default();
         let stored = text(&seal, "sealHash").unwrap_or_default();
-        let image_sha = by_name
-            .get("manifest.json")
-            .and_then(|raw| serde_json::from_slice::<Value>(raw).ok())
-            .and_then(|v| {
-                v.get("image")
-                    .and_then(|i| i.get("sha256"))
-                    .and_then(|s| s.as_str())
-                    .map(|s| s.to_string())
-            })
-            .unwrap_or_default();
-        let expect = seal_hash(&case_id, &sealed_utc, &seal_head, &reports_json, &image_sha);
-        let mut ok = !case_id.is_empty() && !stored.is_empty();
+        let image_sha = manifest
+            .get("image")
+            .and_then(|i| i.get("sha256"))
+            .and_then(|s| s.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let expect = seal_hash(
+            &case_id,
+            &sealed_utc,
+            &seal_head,
+            &reports_json,
+            &image_sha,
+            &runs_sha,
+        );
+        let mut ok = !case_id.is_empty()
+            && !sealed_utc.is_empty()
+            && !reports_json.is_empty()
+            && !runs_sha.is_empty()
+            && !stored.is_empty();
         let mut detail = if ok {
             format!("الختم {sealed_utc}")
         } else {
@@ -321,66 +546,101 @@ fn verify(bytes: &[u8]) -> Report {
             ok = false;
             detail = "بصمة الختم لا تُحسب من مكوناتها؛ الختم مُعدَّل.".to_string();
         }
-        if ok && seal_head != chain_head {
+        let sealed_global_head = manifest
+            .get("auditChain")
+            .and_then(|c| c.get("sealedGlobalHead"))
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        if ok && seal_head != sealed_global_head {
             ok = false;
-            detail = "الختم يشير إلى رأس سلسلة غير هذه.".to_string();
+            detail = "الختم يشير إلى رأس سلسلة غير هذا المحتوى.".to_string();
         }
         if ok {
-            if let Some(declared) = text(&manifest, "sealHash") {
-                if declared != stored {
-                    ok = false;
-                    detail = "ختم البيان يختلف عن ختم الحزمة.".to_string();
-                }
+            let declared = text(&manifest, "sealHash").unwrap_or_default();
+            if declared != stored {
+                ok = false;
+                detail = "ختم البيان يختلف عن ختم الحزمة.".to_string();
             }
         }
-        // Signature check (optional): a seal may be unsigned (older packages),
-        // but a present signature must verify against its embedded public key.
+        if ok {
+            let manifest_runs = manifest
+                .get("runsSha256")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            if manifest_runs != runs_sha {
+                ok = false;
+                detail = "manifest runs hash differs from seal".to_string();
+            }
+        }
+        if ok && seal.get("signatureVersion").and_then(|v| v.as_u64()) != Some(3) {
+            ok = false;
+            detail = "إصدار توقيع الختم غير مدعوم؛ أعد ختم القضية.".to_string();
+        }
+        // A sealed package is accepted only with a valid signature.
         let signature = text(&seal, "signature");
         let public_key = text(&seal, "publicKey");
-        let sig_ok = match (signature.as_deref(), public_key.as_deref()) {
+        let (sig_ok, sig_detail) = match (signature.as_deref(), public_key.as_deref()) {
             (Some(sig_hex), Some(pk_hex)) => {
-                let sig_bytes = hex::decode(sig_hex).unwrap_or_default();
-                let pk_bytes = hex::decode(pk_hex).unwrap_or_default();
-                if sig_bytes.len() == 64 && pk_bytes.len() == 32 {
-                    let mut sig_arr = [0u8; 64];
-                    sig_arr.copy_from_slice(&sig_bytes);
-                    let mut pk_arr = [0u8; 32];
-                    pk_arr.copy_from_slice(&pk_bytes);
-                    if let Ok(vk) = VerifyingKey::from_bytes(&pk_arr) {
-                        let signature = Signature::from_bytes(&sig_arr);
-                        let preimage =
-                            format!("{case_id}\n{sealed_utc}\n{seal_head}\n{reports_json}");
-                        vk.verify(preimage.as_bytes(), &signature).is_ok()
-                    } else {
-                        false
-                    }
-                } else {
-                    false
+                let preimage = seal_preimage(
+                    &case_id,
+                    &sealed_utc,
+                    &seal_head,
+                    &reports_json,
+                    &image_sha,
+                    &runs_sha,
+                );
+                match verify_ed25519(preimage.as_bytes(), sig_hex, pk_hex) {
+                    Some(pk_bytes) => (
+                        true,
+                        format!("التوقيع: سليم بمفتاح {}", signature_fingerprint(&pk_bytes)),
+                    ),
+                    None => (
+                        false,
+                        "التوقيع: لا يطابق (الختم مُعدَّل أو مفتاح خاطئ).".to_string(),
+                    ),
                 }
             }
-            (None, None) => true, // unsigned, acceptable
-            _ => false,           // half-present
-        };
-        let sig_detail = match (signature.as_deref(), public_key.as_deref(), sig_ok) {
-            (Some(_), Some(pk), true) => {
-                let fp = sha256_hex(&hex::decode(pk).unwrap_or_default());
-                format!("التوقيع: سليم بمفتاح {}", &fp[..16])
-            }
-            (Some(_), Some(_), false) => "التوقيع: لا يطابق (الختم مُعدَّل أو مفتاح خاطئ).".to_string(),
-            (None, None, _) => "التوقيع: غير موقّعة (حزمة قديمة أو بلا مفتاح Analyst).".to_string(),
-            _ => "التوقيع: بيانات التوقيع ناقصة.".to_string(),
+            _ => (
+                false,
+                "التوقيع: الختم مختوم بلا توقيع صالح؛ التوقيع إلزامي.".to_string(),
+            ),
         };
         if !sig_ok {
             ok = false;
             detail = sig_detail.clone();
         }
-        // The seal names the case it froze; case.json must be that case, or a
-        // package could swap the id and the analyst while the seal stays valid.
+        if ok {
+            let manifest_sig = text(&manifest, "sealSignature").unwrap_or_default();
+            let manifest_pk = text(&manifest, "sealPublicKey").unwrap_or_default();
+            let manifest_sealed = manifest
+                .get("sealed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let manifest_version_ok = manifest
+                .get("sealSignatureVersion")
+                .and_then(|v| v.as_u64())
+                == Some(3);
+            if !manifest_sealed
+                || !manifest_version_ok
+                || manifest_sig != signature.clone().unwrap_or_default()
+                || manifest_pk != public_key.clone().unwrap_or_default()
+            {
+                ok = false;
+                detail = "بيان الحزمة لا يطابق ختمها.".to_string();
+            }
+        }
+        // The seal names the case it froze; case.json and the manifest must
+        // both carry that case.
         let case_json_id = by_name
             .get("case.json")
             .and_then(|raw| serde_json::from_slice::<Value>(raw).ok())
             .and_then(|v| text(&v, "id"));
-        let identity_ok = case_json_id.as_deref() == Some(case_id.as_str());
+        let manifest_case_id = manifest
+            .get("case")
+            .and_then(|c| c.get("id"))
+            .and_then(|v| v.as_str());
+        let identity_ok = case_json_id.as_deref() == Some(case_id.as_str())
+            && manifest_case_id == Some(case_id.as_str());
         report.record(
             "القضية",
             identity_ok,
@@ -390,18 +650,36 @@ fn verify(bytes: &[u8]) -> Report {
                 "معرّف case.json لا يطابق معرّف الختم.".to_string()
             },
         );
-        // Record signature as its own check line.
         report.record("التوقيع", sig_ok, sig_detail);
         report.record("الختم", ok, detail);
     } else {
-        report.record(
-            "الختم",
-            true,
-            "الحزمة غير مختومة؛ لم يُصدَّر تقرير نهائي عند بنائها.".to_string(),
-        );
+        if manifest
+            .get("sealed")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            report.record(
+                "الختم",
+                false,
+                "seal.json يقول غير مختوم بينما البيان يقول مختوم.".to_string(),
+            );
+            report.record(
+                "التوقيع",
+                false,
+                "التوقيع: الختم غير متسق مع البيان.".to_string(),
+            );
+        } else {
+            report.record(
+                "الختم",
+                true,
+                "الحزمة غير مختومة؛ لم يُصدَّر تقرير نهائي عند بنائها.".to_string(),
+            );
+        }
         let _ = chain_entries;
         let _ = chain_head;
     }
+    let (reports_ok, reports_detail) = verify_sealed_reports(&seal, &by_name);
+    report.record("تقارير الختم", reports_ok, reports_detail);
 
     // 5. The image is cited, never copied.
     let included = manifest
@@ -414,11 +692,20 @@ fn verify(bytes: &[u8]) -> Report {
         .and_then(|v| v.get("sha256"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    let case_image_sha = by_name
+        .get("case.json")
+        .and_then(|raw| serde_json::from_slice::<Value>(raw).ok())
+        .and_then(|v| text(&v, "sha256"))
+        .unwrap_or_default();
+    let image_hex = image_sha.len() == 64 && image_sha.bytes().all(|b| b.is_ascii_hexdigit());
+    let image_same = image_hex && image_sha.eq_ignore_ascii_case(&case_image_sha);
     report.record(
         "الصورة",
-        !included && image_sha.len() == 64,
+        !included && image_same,
         if included {
             "البيان يدّعي أن الصورة داخل الحزمة؛ الحزم لا تنسخ الصور.".to_string()
+        } else if !image_same {
+            "بصمة الصورة في البيان لا تطابق بصمة الصورة في case.json.".to_string()
         } else {
             format!(
                 "مُستشهد بها ببصمتها: {}…",
@@ -582,21 +869,65 @@ mod tests {
         Fixture { rows, head: prev }
     }
 
+    use ed25519_dalek::{Signer, SigningKey};
+
+    fn signing_key() -> SigningKey {
+        SigningKey::from_bytes(&[7u8; 32])
+    }
+
+    fn hex_of(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
     fn build(sealed: bool, report: &[u8]) -> Vec<u8> {
-        build_with_case_id(sealed, report, "FS-TEST")
+        build_package(sealed, report, "FS-TEST", true)
     }
 
     /// Same package, but `case.json` carries a different id than the seal.
     fn build_with_case_id(sealed: bool, report: &[u8], case_id: &str) -> Vec<u8> {
+        build_package(sealed, report, case_id, true)
+    }
+
+    /// Builds a complete package with v2 seal and package signatures. Setting
+    /// `seal_signed` to false leaves the seal unsigned (to test rejection).
+    fn build_package(sealed: bool, report: &[u8], case_id: &str, seal_signed: bool) -> Vec<u8> {
         let chain = chain();
-        let reports_json = r#"[{"name":"FS-TEST-tech-1.pdf","size":9,"sha256":"x"}]"#;
+        let signing = signing_key();
+        let pk_hex = hex_of(&signing.verifying_key().to_bytes());
+        let sealed_utc = "2026-12-03T10:05:00Z";
+        let image_sha = "a".repeat(64);
+        let report_name = "FS-TEST-tech-1.pdf";
+        let reports_json = serde_json::json!([{
+            "name": report_name,
+            "size": report.len(),
+            "sha256": sha256_hex(report),
+        }])
+        .to_string();
+        let runs_sha = sha256_hex(b"test-runs");
         let seal_hash_value = seal_hash(
             "FS-TEST",
-            "2026-12-03T10:05:00Z",
+            sealed_utc,
             &chain.head,
-            reports_json,
-            &"a".repeat(64),
+            &reports_json,
+            &image_sha,
+            &runs_sha,
         );
+        let (seal_sig, seal_pk) = if sealed && seal_signed {
+            let preimage = seal_preimage(
+                "FS-TEST",
+                sealed_utc,
+                &chain.head,
+                &reports_json,
+                &image_sha,
+                &runs_sha,
+            );
+            (
+                Some(hex_of(&signing.sign(preimage.as_bytes()).to_bytes())),
+                Some(pk_hex.clone()),
+            )
+        } else {
+            (None, None)
+        };
         let audit = serde_json::json!({
             "chain": {"ok": true, "entries": 3, "head": chain.head, "brokenAt": null},
             "rows": chain.rows,
@@ -605,18 +936,29 @@ mod tests {
         let seal = serde_json::json!({
             "sealed": sealed,
             "caseId": "FS-TEST",
-            "sealedUtc": "2026-12-03T10:05:00Z",
+            "sealedUtc": sealed_utc,
             "sealHash": seal_hash_value,
+            "runsSha256": runs_sha,
             "chainHead": chain.head,
+            "signatureVersion": if sealed { Some(3u32) } else { None },
+            "signature": seal_sig,
+            "publicKey": seal_pk,
             "reportsJson": reports_json,
         })
         .to_string();
-        let case = serde_json::json!({"id": case_id, "sealedUtc": null}).to_string();
+        let case = serde_json::json!({
+            "id": case_id,
+            "sha256": image_sha,
+            "sealedUtc": if sealed { Some(sealed_utc) } else { None },
+        })
+        .to_string();
+        let results = serde_json::json!({"runs": 1, "processes": 0}).to_string();
         let mut entries: Vec<(String, Vec<u8>)> = vec![
             ("case.json".to_string(), case.into_bytes()),
+            ("results.json".to_string(), results.into_bytes()),
             ("audit.json".to_string(), audit.into_bytes()),
             ("seal.json".to_string(), seal.into_bytes()),
-            ("reports/FS-TEST-tech-1.pdf".to_string(), report.to_vec()),
+            (format!("reports/{report_name}"), report.to_vec()),
         ];
         let files: Vec<Value> = entries
             .iter()
@@ -628,18 +970,28 @@ mod tests {
                 })
             })
             .collect();
-        let manifest = serde_json::json!({
-            "tool": "VEXORA 2.0.8 — FORENSIC INTELLIGENCE STUDIO",
+        let mut manifest = serde_json::json!({
+            "tool": "VEXORA 2.1.1 — FORENSIC INTELLIGENCE STUDIO",
             "createdUtc": "2026-12-03T10:06:00Z",
             "case": {"id": "FS-TEST"},
-            "image": {"included": false, "sha256": "a".repeat(64)},
-            "auditChain": {"ok": true, "entries": 3, "head": chain.head, "brokenAt": null},
+            "image": {"included": false, "sha256": image_sha},
+            "auditChain": {"ok": true, "entries": 3, "head": chain.head, "brokenAt": null, "sealedGlobalHead": if sealed { Some(chain.head.clone()) } else { None }},
             "sealed": sealed,
             "sealHash": seal_hash_value,
+            "runsSha256": runs_sha,
+            "sealSignatureVersion": if sealed { Some(3u32) } else { None },
+            "sealSignature": seal_sig,
+            "sealPublicKey": seal_pk,
+            "packageSignatureVersion": 2u32,
             "files": files,
-        })
-        .to_string();
-        entries.push(("manifest.json".to_string(), manifest.into_bytes()));
+        });
+        let msg = package_manifest_signing_bytes(&manifest).unwrap();
+        manifest["packageSignature"] = serde_json::json!(hex_of(&signing.sign(&msg).to_bytes()));
+        manifest["packagePublicKey"] = serde_json::json!(pk_hex);
+        entries.push((
+            "manifest.json".to_string(),
+            manifest.to_string().into_bytes(),
+        ));
         zip_store(&entries)
     }
 
@@ -648,7 +1000,63 @@ mod tests {
         let bytes = build(true, b"%PDF-1.4");
         let report = verify(&bytes);
         assert!(report.ok(), "failures: {:?}", report.failures);
-        assert_eq!(report.checks.len(), 9);
+        assert_eq!(report.checks.len(), 13);
+    }
+
+    #[test]
+    fn an_unsigned_seal_is_refused() {
+        let report = verify(&build_package(true, b"%PDF-1.4", "FS-TEST", false));
+        assert!(!report.ok());
+        assert!(
+            report.failures.iter().any(|f| f.contains("التوقيع")),
+            "failures: {:?}",
+            report.failures
+        );
+    }
+
+    #[test]
+    fn a_case_edit_with_a_refreshed_manifest_hash_breaks_the_package_signature() {
+        let clean = build(true, b"%PDF-1.4");
+        let entries_clean = read_zip(&clean).unwrap();
+        let mut map: std::collections::BTreeMap<String, Vec<u8>> = entries_clean
+            .into_iter()
+            .map(|e| (e.name, e.data))
+            .collect();
+        let mut case: Value = serde_json::from_slice(map.get("case.json").unwrap()).unwrap();
+        case["analyst"] = serde_json::json!("mallory");
+        let case_bytes = serde_json::to_vec(&case).unwrap();
+        map.insert("case.json".to_string(), case_bytes.clone());
+        let mut manifest: Value =
+            serde_json::from_slice(map.get("manifest.json").unwrap()).unwrap();
+        for file in manifest.get_mut("files").unwrap().as_array_mut().unwrap() {
+            if file.get("path").and_then(|v| v.as_str()) == Some("case.json") {
+                file["size"] = serde_json::json!(case_bytes.len());
+                file["sha256"] = serde_json::json!(sha256_hex(&case_bytes));
+            }
+        }
+        map.insert(
+            "manifest.json".to_string(),
+            serde_json::to_vec(&manifest).unwrap(),
+        );
+        let entries: Vec<(String, Vec<u8>)> = map.into_iter().collect();
+        let report = verify(&zip_store(&entries));
+        assert!(!report.ok());
+        assert!(
+            report.failures.iter().any(|f| f.contains("توقيع الحزمة")),
+            "failures: {:?}",
+            report.failures
+        );
+    }
+
+    #[test]
+    fn an_unsafe_case_id_is_caught() {
+        let report = verify(&build_with_case_id(false, b"%PDF-1.4", "..\\victim"));
+        assert!(!report.ok());
+        assert!(
+            report.failures.iter().any(|f| f.contains("معرّف القضية")),
+            "failures: {:?}",
+            report.failures
+        );
     }
 
     #[test]

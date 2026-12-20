@@ -114,7 +114,11 @@ fn rules_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, St
 
 /// Re-evaluates the JSON rules against what is stored for the case.
 /// Nothing is scored unless a plugin row supports it.
-fn assess<R: tauri::Runtime>(app: &tauri::AppHandle<R>, conn: &mut rusqlite::Connection, case_id: &str) -> Result<(), String> {
+fn assess<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    conn: &mut rusqlite::Connection,
+    case_id: &str,
+) -> Result<(), String> {
     let rules = rules::load(&rules_dir(app)?)?;
 
     let procs = db::procs(conn, case_id)?;
@@ -401,7 +405,7 @@ fn verify_image_hash_blocking(
         .map_err(|e| format!("تعذر قراءة بيانات الملف: {e}"))?
         .len();
 
-    let computed = hash::sha256_file(&image, |_, _| {})?;
+    let computed = hash::sha256_file_stable(&image, |_, _| {})?;
     let matches = computed == record.sha256.to_ascii_lowercase();
 
     let verdict = if matches { "verified" } else { "mismatch" };
@@ -442,13 +446,9 @@ fn hash_image_blocking(app: AppHandle, path: String) -> Result<String, String> {
         return Err("الملف غير موجود أو ليس ملفاً.".to_string());
     }
 
-    let size_before = std::fs::metadata(&p)
-        .map_err(|e| format!("تعذر قراءة بيانات الملف: {e}"))?
-        .len();
-
     let mut last = std::time::Instant::now();
 
-    let digest = hash::sha256_file(&p, |done, total| {
+    let digest = hash::sha256_file_stable(&p, |done, total| {
         if last.elapsed().as_millis() >= 100 || done == total {
             last = std::time::Instant::now();
 
@@ -468,16 +468,6 @@ fn hash_image_blocking(app: AppHandle, path: String) -> Result<String, String> {
             );
         }
     })?;
-
-    // Control: an image that changes length while being hashed is not evidence.
-
-    let size_after = std::fs::metadata(&p)
-        .map_err(|e| format!("تعذر التحقق من الملف بعد الحساب: {e}"))?
-        .len();
-
-    if size_after != size_before {
-        return Err("تغيّر حجم الملف أثناء حساب البصمة؛ أعد المحاولة على نسخة ثابتة.".to_string());
-    }
 
     Ok(digest)
 }
@@ -515,6 +505,35 @@ pub async fn create_case(app: AppHandle, input: CreateCaseInput) -> Result<CaseR
         .map_err(|e| format!("فشل إنشاء القضية: {e}"))?
 }
 
+/// Recomputes the image digest inside the backend and refuses a client-supplied
+/// hash that does not match the bytes on disk.
+fn verify_create_image_hash(image: &std::path::Path, expected: &str) -> Result<(), String> {
+    let computed = hash::sha256_file_stable(image, |_, _| {})?;
+    if computed != expected {
+        return Err(format!(
+            "بصمة صورة الذاكرة لا تطابق البصمة المحسوبة من الملف (المقدمة: {expected}، المحسوبة: {computed})؛ أعد حساب البصمة واختر الصورة الصحيحة."
+        ));
+    }
+    Ok(())
+}
+
+/// Re-verifies a case image against the digest recorded at intake. Called
+/// before scans and exports so work never runs on changed evidence.
+pub(crate) fn verify_image_matches(record: &db::CaseRecord) -> Result<(), String> {
+    let image = PathBuf::from(&record.image_path);
+    if !image.is_file() {
+        return Err("صورة الذاكرة غير موجودة؛ تعذر التحقق من سلامتها.".to_string());
+    }
+    let computed = hash::sha256_file_stable(&image, |_, _| {})?;
+    if computed != record.sha256.trim().to_ascii_lowercase() {
+        return Err(format!(
+            "بصمة صورة الذاكرة لا تطابق البصمة المسجلة للقضية (المسجلة: {}، الحالية: {computed})؛ قد تكون الصورة تغيّرت بعد إنشاء القضية.",
+            record.sha256
+        ));
+    }
+    Ok(())
+}
+
 fn create_case_blocking(app: AppHandle, input: CreateCaseInput) -> Result<CaseRecord, String> {
     let state = app.state::<AppState>();
 
@@ -538,6 +557,15 @@ fn create_case_blocking(app: AppHandle, input: CreateCaseInput) -> Result<CaseRe
 
     if sha.len() != 64 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err("بصمة SHA-256 غير صالحة؛ أعد اختيار الملف.".to_string());
+    }
+
+    verify_create_image_hash(&image, &sha)?;
+
+    let size_after = std::fs::metadata(&image)
+        .map_err(|e| format!("تعذر التحقق من الصورة بعد الحساب: {e}"))?
+        .len();
+    if size_after != size {
+        return Err("تغيّر حجم صورة الذاكرة أثناء إنشاء القضية؛ أعد المحاولة.".to_string());
     }
 
     let root = if input.case_dir.trim().is_empty() {
@@ -738,6 +766,8 @@ fn run_info_blocking(app: AppHandle, input: RunInput) -> Result<CaseDetail, Stri
             .ok_or_else(|| format!("القضية غير موجودة: {}", input.case_id))?
     };
 
+    verify_image_matches(&record)?;
+
     let engine = vol::resolve_engine(&input.vol_path)?;
 
     let probe = vol::probe(&input.vol_path).ok();
@@ -757,6 +787,7 @@ fn run_info_blocking(app: AppHandle, input: RunInput) -> Result<CaseDetail, Stri
                 .join("raw")
                 .join("windows.info.Info.txt"),
         ),
+        raw_quota_bytes: None,
     };
 
     let started = timefmt::now_utc();
@@ -773,7 +804,19 @@ fn run_info_blocking(app: AppHandle, input: RunInput) -> Result<CaseDetail, Stri
         Err(message) => {
             let conn = lock(&state)?;
 
-            db::insert_run(
+            db::clear_plugin_results(&conn, &record.id, &input.plugin)?;
+
+            let prov = vol::run_provenance(
+                &engine,
+                &input.plugin,
+                &image,
+                &opts,
+                &[],
+                probe.as_ref().map(|p| p.version.as_str()),
+                None,
+            );
+
+            db::insert_run_provenance(
                 &conn,
                 &record.id,
                 &input.plugin,
@@ -783,7 +826,9 @@ fn run_info_blocking(app: AppHandle, input: RunInput) -> Result<CaseDetail, Stri
                 0,
                 0,
                 false,
+                false,
                 Some(&message),
+                &prov,
             )?;
 
             db::set_case_status(&conn, &record.id, "run_failed", None, None)?;
@@ -804,7 +849,19 @@ fn run_info_blocking(app: AppHandle, input: RunInput) -> Result<CaseDetail, Stri
 
             let conn = lock(&state)?;
 
-            db::insert_run(
+            db::clear_plugin_results(&conn, &record.id, &input.plugin)?;
+
+            let prov = vol::run_provenance(
+                &engine,
+                &input.plugin,
+                &image,
+                &opts,
+                &[],
+                probe.as_ref().map(|p| p.version.as_str()),
+                Some(&out),
+            );
+
+            db::insert_run_provenance(
                 &conn,
                 &record.id,
                 &input.plugin,
@@ -814,7 +871,9 @@ fn run_info_blocking(app: AppHandle, input: RunInput) -> Result<CaseDetail, Stri
                 out.total_rows as i64,
                 out.duration_ms as i64,
                 false,
+                false,
                 Some(&message),
+                &prov,
             )?;
 
             db::set_case_status(&conn, &record.id, "run_failed", None, None)?;
@@ -833,6 +892,16 @@ fn run_info_blocking(app: AppHandle, input: RunInput) -> Result<CaseDetail, Stri
         }
 
         Ok(out) => {
+            let prov = vol::run_provenance(
+                &engine,
+                &input.plugin,
+                &image,
+                &opts,
+                &[],
+                probe.as_ref().map(|p| p.version.as_str()),
+                Some(&out),
+            );
+
             let rows = out.rows_json;
 
             let pair_rows = info_pairs(&rows);
@@ -873,9 +942,11 @@ fn run_info_blocking(app: AppHandle, input: RunInput) -> Result<CaseDetail, Stri
 
                 if ok {
                     db::insert_info_rows(&mut conn, &record.id, &pair_rows)?;
+                } else {
+                    db::clear_plugin_results(&conn, &record.id, &input.plugin)?;
                 }
 
-                db::insert_run(
+                db::insert_run_provenance(
                     &conn,
                     &record.id,
                     &input.plugin,
@@ -885,7 +956,9 @@ fn run_info_blocking(app: AppHandle, input: RunInput) -> Result<CaseDetail, Stri
                     pair_rows.len() as i64,
                     out.duration_ms as i64,
                     ok,
+                    ok,
                     error.as_deref(),
+                    &prov,
                 )?;
 
                 db::set_case_status(
@@ -1005,6 +1078,24 @@ fn tail_of(out: &vol::RunOutput) -> String {
 /// attempt for a plugin decides: one whose latest run succeeded is skipped,
 /// while one whose latest attempt failed, timed out or was cancelled is
 /// retried.
+/// Plugins whose output is turned into typed rows. Everything else is stored
+/// as raw evidence only and must not read as "analyzed clean".
+fn plugin_has_typed_parser(plugin: &str) -> bool {
+    matches!(
+        plugin,
+        "windows.pstree.PsTree"
+            | "windows.pslist.PsList"
+            | "linux.pslist.PsList"
+            | "mac.pslist.PsList"
+            | "windows.cmdline.CmdLine"
+            | "windows.netscan.NetScan"
+            | "windows.netstat.NetStat"
+            | "linux.sockstat.Sockstat"
+            | "mac.netstat.Netstat"
+            | "windows.info.Info"
+    ) || plugin.to_ascii_lowercase().contains("malfind")
+}
+
 fn resume_pending(requested: &[String], runs: &[db::PluginRunRow]) -> (Vec<String>, usize) {
     let mut succeeded: HashSet<String> = HashSet::new();
 
@@ -1036,7 +1127,10 @@ pub async fn run_scan(app: AppHandle, input: ScanInput) -> Result<CaseDetail, St
         .map_err(|e| format!("فشل تشغيل الفحص: {e}"))?
 }
 
-pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: ScanInput) -> Result<CaseDetail, String> {
+pub fn run_scan_blocking<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    input: ScanInput,
+) -> Result<CaseDetail, String> {
     let state = app.state::<AppState>();
 
     if input.plugins.is_empty() && !input.resume {
@@ -1051,6 +1145,8 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
         db::get_case(&conn, &input.case_id)?
             .ok_or_else(|| format!("القضية غير موجودة: {}", input.case_id))?
     };
+
+    verify_image_matches(&record)?;
 
     // A resume with no explicit list reuses the plan the interrupted run saved.
     let requested: Vec<String> = if input.plugins.is_empty() {
@@ -1072,6 +1168,10 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
             return Err(format!("الإضافة غير مسموحة: {plugin}"));
         }
     }
+
+    // One lease per case: a second scan of the same case is refused instead of
+    // resetting the first scan's cancel flag and child pid.
+    let scan = state.scan.begin(&record.id)?;
 
     {
         let conn = lock(&state)?;
@@ -1101,9 +1201,8 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
         timeout_secs: input.timeout_secs,
 
         raw_out: None,
+        raw_quota_bytes: None,
     };
-
-    state.scan.reset();
 
     // Resume: the newest run for a plugin decides whether it is still pending.
     // A failed or cancelled run is retried; a successful one is skipped.
@@ -1157,7 +1256,7 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
     let mut failed = 0usize;
 
     for (index, plugin) in plan.iter().enumerate() {
-        if state.scan.should_stop() {
+        if scan.should_stop() {
             break;
         }
 
@@ -1248,7 +1347,7 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
             &image,
             &plugin_opts,
             &[],
-            Some(&state.scan),
+            Some(&scan),
             Some(Box::new(move |line| {
                 let Some(reported) = progress_percent(line) else {
                     return;
@@ -1317,7 +1416,19 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
 
                 let conn = lock(&state)?;
 
-                db::insert_run(
+                db::clear_plugin_results(&conn, &record.id, plugin)?;
+
+                let prov = vol::run_provenance(
+                    &engine,
+                    plugin,
+                    &image,
+                    &plugin_opts,
+                    &[],
+                    version.as_deref(),
+                    Some(&out),
+                );
+
+                db::insert_run_provenance(
                     &conn,
                     &record.id,
                     plugin,
@@ -1327,7 +1438,9 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
                     out.total_rows as i64,
                     out.duration_ms as i64,
                     false,
+                    false,
                     Some(&message),
+                    &prov,
                 )?;
 
                 db::audit(
@@ -1339,6 +1452,16 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
             }
 
             Ok(out) if out.code == 0 => {
+                let prov = vol::run_provenance(
+                    &engine,
+                    plugin,
+                    &image,
+                    &plugin_opts,
+                    &[],
+                    version.as_deref(),
+                    Some(&out),
+                );
+
                 let rows = out.rows_json;
 
                 let mut conn = lock(&state)?;
@@ -1499,15 +1622,18 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
                                 .map(|(_, v)| v.clone())
                         };
 
-                        let os_name = find("NtBuildLab")
-                            .or_else(|| find("NtBuildLabEx"))
-                            .or_else(|| match (find("NtMajorVersion"), find("NtMinorVersion")) {
-                                (Some(major), Some(minor)) => {
-                                    Some(format!("Windows NT {major}.{minor}"))
-                                }
-                                (Some(major), None) => Some(format!("Windows NT {major}")),
-                                _ => None,
-                            });
+                        let os_name =
+                            find("NtBuildLab")
+                                .or_else(|| find("NtBuildLabEx"))
+                                .or_else(|| {
+                                    match (find("NtMajorVersion"), find("NtMinorVersion")) {
+                                        (Some(major), Some(minor)) => {
+                                            Some(format!("Windows NT {major}.{minor}"))
+                                        }
+                                        (Some(major), None) => Some(format!("Windows NT {major}")),
+                                        _ => None,
+                                    }
+                                });
 
                         if let Some(name) = os_name.as_deref() {
                             db::set_case_os_name(&conn, &record.id, name)?;
@@ -1523,7 +1649,8 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
                     _ => {}
                 }
 
-                db::insert_run(
+                let analyzed = plugin_has_typed_parser(plugin);
+                db::insert_run_provenance(
                     &conn,
                     &record.id,
                     plugin,
@@ -1533,7 +1660,9 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
                     out.total_rows as i64,
                     out.duration_ms as i64,
                     true,
+                    analyzed,
                     None,
+                    &prov,
                 )?;
 
                 db::audit(
@@ -1541,12 +1670,18 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
                     Some(&record.id),
                     "plugin.run",
                     &format!(
-                        "{} rows={} kept={} ms={}{}",
+                        "{} rows={} kept={} ms={} analyzed={}{}{}",
                         plugin,
                         out.total_rows,
                         rows.len(),
                         out.duration_ms,
-                        if out.truncated { " truncated=true" } else { "" }
+                        analyzed,
+                        if out.truncated { " truncated=true" } else { "" },
+                        if out.raw_truncated {
+                            " raw_truncated=true"
+                        } else {
+                            ""
+                        }
                     ),
                 )?;
             }
@@ -1560,7 +1695,19 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
 
                 let conn = lock(&state)?;
 
-                db::insert_run(
+                db::clear_plugin_results(&conn, &record.id, plugin)?;
+
+                let prov = vol::run_provenance(
+                    &engine,
+                    plugin,
+                    &image,
+                    &plugin_opts,
+                    &[],
+                    version.as_deref(),
+                    Some(&out),
+                );
+
+                db::insert_run_provenance(
                     &conn,
                     &record.id,
                     plugin,
@@ -1570,7 +1717,9 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
                     0,
                     out.duration_ms as i64,
                     false,
+                    false,
                     Some(&message),
+                    &prov,
                 )?;
 
                 db::audit(
@@ -1584,7 +1733,19 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
             Err(message) if message == vol::CANCELLED => {
                 let conn = lock(&state)?;
 
-                db::insert_run(
+                db::clear_plugin_results(&conn, &record.id, plugin)?;
+
+                let prov = vol::run_provenance(
+                    &engine,
+                    plugin,
+                    &image,
+                    &plugin_opts,
+                    &[],
+                    version.as_deref(),
+                    None,
+                );
+
+                db::insert_run_provenance(
                     &conn,
                     &record.id,
                     plugin,
@@ -1594,7 +1755,9 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
                     0,
                     0,
                     false,
+                    false,
                     Some("stopped by user"),
+                    &prov,
                 )?;
 
                 let _ = db::audit(
@@ -1642,7 +1805,19 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
 
                 let conn = lock(&state)?;
 
-                db::insert_run(
+                db::clear_plugin_results(&conn, &record.id, plugin)?;
+
+                let prov = vol::run_provenance(
+                    &engine,
+                    plugin,
+                    &image,
+                    &plugin_opts,
+                    &[],
+                    version.as_deref(),
+                    None,
+                );
+
+                db::insert_run_provenance(
                     &conn,
                     &record.id,
                     plugin,
@@ -1652,7 +1827,9 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
                     0,
                     0,
                     false,
+                    false,
                     Some(&message),
+                    &prov,
                 )?;
 
                 db::audit(&conn, Some(&record.id), "plugin.failed", &message)?;
@@ -1721,7 +1898,7 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
         );
     }
 
-    let stopped = state.scan.should_stop();
+    let stopped = scan.should_stop();
 
     let status = if stopped {
         "scan_stopped"
@@ -1774,9 +1951,19 @@ pub fn run_scan_blocking<R: tauri::Runtime>(app: tauri::AppHandle<R>, input: Sca
 }
 
 #[tauri::command]
-pub fn stop_scan(state: State<'_, AppState>) -> Result<(), String> {
-    state.scan.cancel();
-
+pub fn stop_scan(state: State<'_, AppState>, case_id: Option<String>) -> Result<(), String> {
+    match case_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
+        Some(id) => {
+            state.scan.cancel_case(id);
+        }
+        None => {
+            state.scan.cancel_all();
+        }
+    }
     Ok(())
 }
 
@@ -1848,7 +2035,10 @@ pub fn audit_note(
     detail: String,
 ) -> Result<(), String> {
     let conn = lock(&state)?;
-
+    if db::get_case(&conn, &case_id)?.is_none() {
+        return Err(format!("القضية غير موجودة: {case_id}"));
+    }
+    db::ensure_open(&conn, &case_id)?;
     db::audit(&conn, Some(&case_id), &action, &detail).map(|_| ())
 }
 
@@ -1858,6 +2048,21 @@ pub fn audit_note(
 pub fn audit_chain(state: State<'_, AppState>) -> Result<db::AuditChain, String> {
     let conn = lock(&state)?;
     db::verify_chain(&conn)
+}
+
+/// Writes a signed external audit-head checkpoint for a case.
+#[tauri::command]
+pub fn export_audit_checkpoint_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    case_id: String,
+) -> Result<seal::AuditCheckpoint, String> {
+    let conn = lock(&state)?;
+    let data_dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("تعذر تحديد مجلد بيانات التطبيق: {e}"))?;
+    seal::export_audit_checkpoint(&conn, &case_id, &data_dir)
 }
 
 /// Seal state, chain health and whether the reports still match the seal.
@@ -1900,7 +2105,11 @@ pub async fn export_package(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let conn = lock(&state)?;
-        seal::package(&conn, &case_id)
+        let data_dir = app
+            .path()
+            .app_local_data_dir()
+            .map_err(|e| format!("تعذر تحديد مجلد بيانات التطبيق: {e}"))?;
+        seal::package(&conn, &case_id, &data_dir)
     })
     .await
     .map_err(|e| format!("فشل بناء حزمة القضية: {e}"))?
@@ -3274,6 +3483,7 @@ fn detect_os_blocking(app: AppHandle, input: DetectOsInput) -> Result<OsDetectio
         },
         timeout_secs: input.timeout_secs,
         raw_out: None,
+        raw_quota_bytes: None,
     };
     let image = std::path::PathBuf::from(&input.image_path);
     let out = vol::run_plugin(&engine, "banners.Banners", &image, &opts, None)?;
@@ -3318,7 +3528,10 @@ fn detect_os_blocking(app: AppHandle, input: DetectOsInput) -> Result<OsDetectio
 
 #[cfg(test)]
 mod tests {
-    use super::{advance_percent, progress_percent, resume_pending};
+    use super::{
+        advance_percent, plugin_has_typed_parser, progress_percent, resume_pending,
+        verify_create_image_hash, verify_image_matches,
+    };
 
     #[test]
     fn volatility_progress_lines_are_parsed() {
@@ -3341,6 +3554,59 @@ mod tests {
         assert_eq!(advance_percent(97, 3), None);
     }
 
+    #[test]
+    fn create_case_rejects_a_client_hash_that_does_not_match_the_image() {
+        let dir = std::env::temp_dir().join("fs-case-image-hash");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = dir.join("image.raw");
+        std::fs::write(&image, vec![7u8; 4096]).unwrap();
+        let good = crate::hash::sha256_file(&image, |_, _| {}).unwrap();
+
+        verify_create_image_hash(&image, &good).unwrap();
+        let err = verify_create_image_hash(&image, &"0".repeat(64)).unwrap_err();
+        assert!(err.contains("لا تطابق"), "unexpected error: {err}");
+        assert!(err.contains(&good), "the computed hash is missing: {err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn image_tampering_after_intake_is_rejected_before_analysis() {
+        let dir = std::env::temp_dir().join("fs-case-image-tamper");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = dir.join("image.raw");
+        std::fs::write(&image, b"original").unwrap();
+        let record = crate::db::CaseRecord {
+            id: "FS-TAMPER".into(),
+            image_path: image.to_string_lossy().to_string(),
+            image_name: "image.raw".into(),
+            image_size: 8,
+            sha256: crate::hash::sha256_hex(b"original"),
+            created_utc: "2026-12-18T00:00:00Z".into(),
+            analyst: "test".into(),
+            case_dir: dir.to_string_lossy().to_string(),
+            status: "created".into(),
+            vol_version: None,
+            os_name: None,
+            os_family: None,
+            acquired_utc: None,
+            acquisition_tool: None,
+            image_format: None,
+            sealed_utc: None,
+        };
+        verify_image_matches(&record).unwrap();
+
+        std::fs::write(&image, b"tampered").unwrap();
+        let err = verify_image_matches(&record).unwrap_err();
+        assert!(err.contains("لا تطابق"), "unexpected error: {err}");
+
+        std::fs::remove_file(&image).unwrap();
+        let err = verify_image_matches(&record).unwrap_err();
+        assert!(err.contains("غير موجودة"), "unexpected error: {err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// One row of `db::runs`; only the plugin and the verdict decide a resume.
     fn run_row(plugin: &str, ok: bool) -> crate::db::PluginRunRow {
         crate::db::PluginRunRow {
@@ -3352,12 +3618,67 @@ mod tests {
             rows: None,
             duration_ms: None,
             ok,
+            analyzed: ok,
             error: None,
+            argv: Vec::new(),
+            engine_path: None,
+            engine_sha256: None,
+            engine_label: None,
+            vol_version: None,
+            symbols_dir: None,
+            offline: false,
+            parallelism: None,
+            timeout_secs: None,
+            raw_files: Vec::new(),
+            rows_truncated: false,
+            kept_rows: None,
+            raw_truncated: false,
         }
     }
 
     fn names(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn only_plugins_with_typed_parsers_are_marked_analyzed() {
+        for plugin in [
+            "windows.info.Info",
+            "windows.pstree.PsTree",
+            "windows.pslist.PsList",
+            "linux.pslist.PsList",
+            "mac.pslist.PsList",
+            "windows.cmdline.CmdLine",
+            "windows.netscan.NetScan",
+            "windows.netstat.NetStat",
+            "linux.sockstat.Sockstat",
+            "mac.netstat.Netstat",
+            "windows.malware.malfind.Malfind",
+        ] {
+            assert!(plugin_has_typed_parser(plugin), "{plugin} has a parser");
+        }
+        for plugin in [
+            "windows.malware.psxview.PsXView",
+            "windows.malware.ldrmodules.LdrModules",
+            "windows.psscan.PsScan",
+            "windows.svcscan.SvcScan",
+            "windows.handles.Handles",
+            "windows.registry.userassist.UserAssist",
+            "windows.registry.scheduled_tasks.ScheduledTasks",
+            "windows.filescan.FileScan",
+            "timeliner.Timeliner",
+            "linux.pstree.PsTree",
+            "linux.bash.Bash",
+            "linux.lsof.Lsof",
+            "linux.lsmod.Lsmod",
+            "mac.pstree.PsTree",
+            "mac.bash.Bash",
+            "mac.list_files.List_Files",
+            "mac.lsmod.Lsmod",
+            "banners.Banners",
+        ] {
+            assert!(!plugin_has_typed_parser(plugin), "{plugin} is raw-only");
+        }
     }
 
     #[test]

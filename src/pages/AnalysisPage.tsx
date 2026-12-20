@@ -6,7 +6,7 @@ import { useStore } from "../state/store";
 import { formatNumber } from "../lib/fmt";
 import { useCases, type ScanSegment } from "../state/caseStore";
 import { shortPluginName, PLUGINS } from "../data/plugins";
-import type { CaseData, ProcRow } from "../types";
+import type { AttackCard, CaseData, ProcRow } from "../types";
 import type { CaseDetail } from "../lib/ipc";
 import * as ipc from "../lib/ipc";
 import { EmptyState } from "../components/Bits";
@@ -19,6 +19,18 @@ const INFO_KEYS = ["NtBuildLab", "Is64Bit", "Kernel Base", "NtSystemRoot"];
 
 const persistKey = (f: ipc.PersistenceFinding) => `${f.kind}::${f.path}`;
 const normPath = (p: string) => p.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+
+/** Names and tactics for the persistence findings, which carry only an ATT&CK id. */
+const PERSIST_ATTACK: Record<string, { name: string; tactic: string }> = {
+  "T1547.006": { name: "Kernel Modules and Extensions", tactic: "Persistence" },
+  "T1547.015": { name: "Login Items", tactic: "Persistence" },
+  "T1546.004": { name: "Unix Shell Configuration Modification", tactic: "Persistence" },
+  "T1543.001": { name: "Launch Agent", tactic: "Persistence" },
+  "T1543.002": { name: "Systemd Service", tactic: "Persistence" },
+  "T1053.003": { name: "Cron", tactic: "Execution / Persistence" },
+  "T1053.006": { name: "Systemd Timers", tactic: "Execution / Persistence" },
+  "T1037.004": { name: "RC Scripts", tactic: "Persistence" },
+};
 
 const TONE: Record<string, string> = {
   ok: "var(--accent-text)",
@@ -131,10 +143,10 @@ function ProcTree({
         {/* `stable` reserves the same scrollbar width the list loses, so the
             header columns stay on top of the row cells at every scroll offset. */}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 64px 64px 92px", padding: "0 10px", overflowY: "auto", scrollbarGutter: "stable", color: "var(--ink-4)", fontSize: 11 }}>
-          <span>PROCESS</span>
-          <span>PID</span>
-          <span>PPID</span>
-          <span>STATE</span>
+          <span>{t(lang, "col-process")}</span>
+          <span>{t(lang, "col-pid")}</span>
+          <span>{t(lang, "col-ppid")}</span>
+          <span>{t(lang, "col-state")}</span>
         </div>
         {procs.length === 0 ? (
           <div style={{ color: "var(--ink-3)", fontFamily: "var(--sans)", fontSize: 13, padding: "10px 2px", lineHeight: 1.7 }}>
@@ -304,7 +316,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
       const error = (run.error ?? "").toLowerCase();
       byPlugin.set(run.plugin, {
         plugin: run.plugin,
-        state: run.ok ? "ok" : error.includes("timeout") ? "timeout" : "failed",
+        state: !run.ok ? (error.includes("timeout") ? "timeout" : "failed") : run.analyzed ? "ok" : "raw",
       });
     }
     return [...byPlugin.values()];
@@ -318,7 +330,11 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
     s === "review" ? t(lang, "lead-observations") : t(lang, "lead-alerts");
   const runSet = new Set(data?.pluginsRun ?? []);
   const failedSet = new Set(data?.pluginsFailed ?? []);
-  const notRunPlugins = PLUGINS.map((p) => p.id).filter((id) => !runSet.has(id) && !failedSet.has(id));
+  const rawSet = new Set(data?.pluginsRawOnly ?? []);
+  const truncatedSet = new Set(data?.pluginsTruncated ?? []);
+  const notRunPlugins = PLUGINS.map((p) => p.id).filter(
+    (id) => !runSet.has(id) && !failedSet.has(id) && !rawSet.has(id),
+  );
 
   // Re-running failures costs the same as they did last time; say so before
   // the analyst starts, not after the scan blocks the window.
@@ -362,6 +378,16 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
       return map;
     }, new Map<string, number>()),
   ).sort((a, b) => b[1] - a[1]);
+  const persistCards: AttackCard[] = persistAttack.map(([id, n]) => ({
+    id,
+    name: PERSIST_ATTACK[id]?.name ?? id,
+    tactic: PERSIST_ATTACK[id]?.tactic ?? "Persistence",
+    tone: "warn",
+    status: "candidate",
+    evidence: [`${t(lang, "persistence-analysis")}: ${n}`],
+  }));
+  const attackCards: AttackCard[] = [...(data?.attack ?? []), ...persistCards];
+  const unmappedFindings = (detail?.findings ?? []).filter((f) => !f.attackId);
 
   return (
     <div className="fs-page tight">
@@ -517,7 +543,9 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
             </span>
           </span>
           <span style={{ color: "var(--ink-3)" }}>
-            {data ? `${data.pluginsRun.length} ${t(lang, "plugins")} · ${data.pluginsFailed.length} ${t(lang, "failed")}` : t(lang, "no-scan-running")}
+            {data
+              ? `${data.pluginsRun.length} ${t(lang, "plugins")} · ${data.pluginsFailed.length} ${t(lang, "failed")}${data.pluginsRawOnly.length ? ` · ${data.pluginsRawOnly.length} ${t(lang, "raw-only")}` : ""}`
+              : t(lang, "no-scan-running")}
           </span>
         </div>
         <div
@@ -608,7 +636,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
           <b>{t(lang, "coverage")}</b>
           <span style={{ color: "var(--ink-3)" }}>
             {data
-              ? `${data.pluginsRun.length} ${t(lang, "ran")} · ${data.pluginsFailed.length} ${t(lang, "failed-2")}`
+              ? `${data.pluginsRun.length} ${t(lang, "ran")} · ${data.pluginsFailed.length} ${t(lang, "failed-2")} · ${data.pluginsRawOnly.length} ${t(lang, "raw-only")} · ${data.pluginsTruncated.length} ${t(lang, "truncated")}`
               : t(lang, "no-open-case")}
           </span>
         </div>
@@ -639,6 +667,22 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
             {data.pluginsFailed.join(", ")}
           </div>
         ) : null}
+        {data && data.pluginsRawOnly.length > 0 ? (
+          <div style={{ fontSize: 12, color: "var(--amber-2)", lineHeight: 1.7 }}>
+            {t(lang, "raw-only-note")}
+            <span dir="ltr" style={{ display: "block", fontFamily: "var(--mono)", fontSize: 11 }}>
+              {data.pluginsRawOnly.join(", ")}
+            </span>
+          </div>
+        ) : null}
+        {data && data.pluginsTruncated.length > 0 ? (
+          <div style={{ fontSize: 12, color: "var(--amber-2)", lineHeight: 1.7 }}>
+            <b>{t(lang, "truncated-runs")}:</b> {t(lang, "truncated-note")}
+            <span dir="ltr" style={{ display: "block", fontFamily: "var(--mono)", fontSize: 11 }}>
+              {data.pluginsTruncated.join(", ")}
+            </span>
+          </div>
+        ) : null}
         {data && failedSet.size > 0 ? (
           <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
             <button type="button" className="btn soft" disabled={scanning} onClick={() => void rerunFailed()}>
@@ -656,7 +700,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
         ) : null}
         <details style={{ fontSize: 12, color: "var(--ink-2)" }}>
           <summary style={{ cursor: "pointer", color: "var(--ink-3)" }}>
-            {t(lang, "coverage-details")} · {runSet.size} {t(lang, "checked")} · {failedSet.size} {t(lang, "failed")} · {notRunPlugins.length} {t(lang, "not-run")}
+            {t(lang, "coverage-details")} · {runSet.size} {t(lang, "checked")} · {failedSet.size} {t(lang, "failed")} · {rawSet.size} {t(lang, "raw-only")} · {truncatedSet.size} {t(lang, "truncated")} · {notRunPlugins.length} {t(lang, "not-run")}
           </summary>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10, marginTop: 8 }}>
             <div>
@@ -673,6 +717,16 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
               <div style={{ color: "#FF9DA8", fontWeight: 600, marginBottom: 4 }}>{t(lang, "failed-4")} ({failedSet.size})</div>
               <ul style={{ margin: 0, paddingInlineStart: 16, lineHeight: 1.7 }}>
                 {[...failedSet].map((id) => (
+                  <li key={id} dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11 }}>
+                    {id}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <div style={{ color: "var(--amber-2)", fontWeight: 600, marginBottom: 4 }}>{t(lang, "raw-only-plugins")} ({rawSet.size})</div>
+              <ul style={{ margin: 0, paddingInlineStart: 16, lineHeight: 1.7 }}>
+                {[...rawSet].map((id) => (
                   <li key={id} dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11 }}>
                     {id}
                   </li>
@@ -1179,9 +1233,14 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
           <h2 className="fs-h2">{t(lang, "mitre-att-ck-map")}</h2>
           <span style={{ fontSize: 13, color: "var(--ink-3)" }}>{t(lang, "rule-based-mapping-needs-review")}</span>
         </div>
-        {data?.attack.length ? (
+        {unmappedFindings.length > 0 ? (
+          <div style={{ marginBottom: 10, fontSize: 12, color: "var(--amber-2)" }}>
+            {t(lang, "unmapped-findings-notice", { count: unmappedFindings.length })}
+          </div>
+        ) : null}
+        {attackCards.length ? (
           <div dir="ltr" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10, fontSize: 13 }}>
-            {data.attack.map((a) => (
+            {attackCards.map((a) => (
               <div
                 key={a.id}
                 style={{
@@ -1194,6 +1253,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
                 <div style={{ color: a.tone === "danger" ? "#FF9DA8" : a.tone === "warn" ? "#FFC76E" : "#C0B7FF", fontFamily: "var(--mono)" }}>{a.id}</div>
                 <b>{a.name}</b>
                 <div style={{ color: "#BDC8E5" }}>{a.tactic}</div>
+                <div style={{ marginTop: 4, fontSize: 11, color: "var(--ink-3)" }}>{t(lang, "needs-review")}</div>
               </div>
             ))}
           </div>
@@ -1213,11 +1273,11 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
             <table dir="ltr" style={{ width: "100%", minWidth: 460, borderCollapse: "collapse", fontFamily: "var(--mono)", fontSize: 12, textAlign: "left" }}>
               <thead>
                 <tr style={{ color: "var(--ink-4)" }}>
-                  <th className="th">OWNER</th>
-                  <th className="th">REMOTE</th>
-                  <th className="th">PORT</th>
-                  <th className="th">STATE</th>
-                  <th className="th">RAW</th>
+                  <th className="th">{t(lang, "col-owner")}</th>
+                  <th className="th">{t(lang, "col-remote")}</th>
+                  <th className="th">{t(lang, "col-port")}</th>
+                  <th className="th">{t(lang, "col-state")}</th>
+                  <th className="th">{t(lang, "col-raw")}</th>
                 </tr>
               </thead>
               <tbody>

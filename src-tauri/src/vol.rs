@@ -7,11 +7,12 @@
 //!   to `raw/` while it is parsed, so a huge plugin never has to fit in memory.
 
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Returned when the user stopped the scan mid-plugin.
 pub const CANCELLED: &str = "cancelled-by-user";
@@ -19,24 +20,32 @@ pub const CANCELLED: &str = "cancelled-by-user";
 /// Raw stream kept in memory for line citations; the rest goes to `raw_out`.
 const RAW_HEAD_LIMIT: usize = 8 * 1024 * 1024;
 
-/// Rows parsed per plugin. Past this the run is marked truncated, while the raw
-/// NDJSON on disk keeps every row.
+/// Rows parsed per plugin. Past this the run is marked truncated.
 const MAX_ROWS: usize = 100_000;
 
-/// Cooperative control for a running scan: a stop flag plus the live child pid.
+/// Default quota for the raw NDJSON stream written to disk. The stream is cut
+/// cleanly at a line boundary once it would exceed this, while parsing keeps
+/// going in memory (up to `MAX_ROWS`).
+const MAX_RAW_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Upper bound for stderr kept in memory for diagnostics. Progress callbacks
+/// still see every line, but a noisy or hostile plugin cannot exhaust memory.
+const MAX_STDERR_BYTES: usize = 64 * 1024;
+
+/// Upper bound for stdout captured from short helper invocations (`-h` probes).
+const MAX_CAPTURED_STDOUT_BYTES: usize = 1024 * 1024;
+
+/// Timeout for engine help/probe helpers so a hung launcher cannot block scans.
+const HELPER_TIMEOUT: Duration = Duration::from_secs(20);
+
 #[derive(Default)]
-pub struct ScanControl {
+struct ScanSlot {
     stop: AtomicBool,
     pid: Mutex<Option<u32>>,
 }
 
-impl ScanControl {
-    pub fn reset(&self) {
-        self.stop.store(false, Ordering::SeqCst);
-        *self.pid.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    }
-
-    pub fn should_stop(&self) -> bool {
+impl ScanSlot {
+    fn should_stop(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
     }
 
@@ -48,12 +57,116 @@ impl ScanControl {
         *self.pid.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
-    /// Stops the scan and terminates the running plugin's whole process tree.
-    pub fn cancel(&self) {
+    fn cancel(&self) {
         self.stop.store(true, Ordering::SeqCst);
-        if let Some(pid) = *self.pid.lock().unwrap_or_else(|e| e.into_inner()) {
+        let pid = *self.pid.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pid) = pid {
             kill_tree(pid);
         }
+    }
+}
+
+/// A lease for one running operation (scan, dump, YARA). Each lease owns its
+/// own stop flag and child pid, so scans of different cases never interfere.
+pub struct ScanLease<'a> {
+    registry: &'a ScanControl,
+    key: String,
+    slot: Arc<ScanSlot>,
+}
+
+impl ScanLease<'_> {
+    pub fn should_stop(&self) -> bool {
+        self.slot.should_stop()
+    }
+
+    pub fn cancel(&self) {
+        self.slot.cancel();
+    }
+
+    fn set_pid(&self, pid: u32) {
+        self.slot.set_pid(pid);
+    }
+
+    fn clear_pid(&self) {
+        self.slot.clear_pid();
+    }
+}
+
+impl Drop for ScanLease<'_> {
+    fn drop(&mut self) {
+        let mut active = self
+            .registry
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if active
+            .get(&self.key)
+            .is_some_and(|slot| Arc::ptr_eq(slot, &self.slot))
+        {
+            active.remove(&self.key);
+        }
+    }
+}
+
+/// Registry of active operations keyed by operation kind and case id.
+/// Starting a second scan for the same case is refused instead of silently
+/// resetting the first scan's cancel flag and pid.
+#[derive(Default)]
+pub struct ScanControl {
+    active: Mutex<HashMap<String, Arc<ScanSlot>>>,
+}
+
+impl ScanControl {
+    pub fn begin(&self, case_id: &str) -> Result<ScanLease<'_>, String> {
+        self.begin_kind("scan", case_id)
+    }
+
+    pub fn begin_aux(&self, kind: &str, case_id: &str) -> Result<ScanLease<'_>, String> {
+        self.begin_kind(kind, case_id)
+    }
+
+    fn begin_kind(&self, kind: &str, case_id: &str) -> Result<ScanLease<'_>, String> {
+        let key = format!("{kind}:{case_id}");
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        if active.contains_key(&key) {
+            return Err(if kind == "scan" {
+                "هذه القضية قيد الفحص بالفعل. أوقف الفحص الحالي قبل بدء فحص جديد.".to_string()
+            } else {
+                format!("العملية ({kind}) قيد التشغيل بالفعل لهذه القضية.")
+            });
+        }
+        let slot = Arc::new(ScanSlot::default());
+        active.insert(key.clone(), Arc::clone(&slot));
+        Ok(ScanLease {
+            registry: self,
+            key,
+            slot,
+        })
+    }
+
+    /// Cancels only the operations belonging to one case.
+    pub fn cancel_case(&self, case_id: &str) -> usize {
+        self.cancel_where(|key| key.ends_with(&format!(":{case_id}")))
+    }
+
+    /// Cancels every active operation (used when no case id is supplied).
+    pub fn cancel_all(&self) -> usize {
+        self.cancel_where(|_| true)
+    }
+
+    fn cancel_where(&self, wanted: impl Fn(&str) -> bool) -> usize {
+        let slots: Vec<Arc<ScanSlot>> = {
+            let active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+            active
+                .iter()
+                .filter(|(key, _)| wanted(key))
+                .map(|(_, slot)| Arc::clone(slot))
+                .collect()
+        };
+        for slot in &slots {
+            slot.cancel();
+        }
+        slots.len()
     }
 }
 
@@ -127,6 +240,8 @@ pub struct RunOpts {
     pub timeout_secs: Option<u64>,
     /// File that receives the raw NDJSON stream while it is being parsed.
     pub raw_out: Option<PathBuf>,
+    /// Byte quota for `raw_out`; defaults to `MAX_RAW_BYTES`.
+    pub raw_quota_bytes: Option<u64>,
 }
 
 pub struct RunOutput {
@@ -136,6 +251,8 @@ pub struct RunOutput {
     /// Rows the plugin produced, which can exceed `rows` when the cap is hit.
     pub total_rows: usize,
     pub truncated: bool,
+    /// True when the on-disk raw stream hit the byte quota.
+    pub raw_truncated: bool,
     pub timed_out: bool,
     pub code: i32,
     pub stderr: String,
@@ -144,18 +261,135 @@ pub struct RunOutput {
     pub duration_ms: u64,
 }
 
+/// Exact execution context recorded with every plugin run (info, scan, dump,
+/// YARA) so a report can be reproduced later.
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RunProvenance {
+    pub argv: Vec<String>,
+    pub engine_path: Option<String>,
+    pub engine_sha256: Option<String>,
+    pub engine_label: Option<String>,
+    pub vol_version: Option<String>,
+    pub symbols_dir: Option<String>,
+    pub offline: bool,
+    pub parallelism: Option<String>,
+    pub timeout_secs: Option<i64>,
+    pub raw_files: Vec<String>,
+    pub rows_truncated: bool,
+    /// Rows kept for typed parsing when the row cap was hit.
+    pub kept_rows: Option<i64>,
+    /// True when the raw NDJSON stream hit its disk quota.
+    pub raw_truncated: bool,
+}
+
+/// Builds the provenance record for one run. `out` is absent when the plugin
+/// never produced output (spawn error, timeout before exit, cancellation).
+pub fn run_provenance(
+    engine: &Engine,
+    plugin: &str,
+    image: &Path,
+    opts: &RunOpts,
+    extra: &[String],
+    vol_version: Option<&str>,
+    out: Option<&RunOutput>,
+) -> RunProvenance {
+    let target = engine
+        .prefix
+        .first()
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| engine.program.clone());
+    let raw_files = opts
+        .raw_out
+        .as_ref()
+        .filter(|p| p.exists())
+        .map(|p| vec![p.to_string_lossy().into_owned()])
+        .unwrap_or_default();
+    RunProvenance {
+        argv: command_args(plugin, image, opts, extra),
+        engine_path: Some(target.to_string_lossy().into_owned()),
+        engine_sha256: engine_sha256(engine).ok(),
+        engine_label: Some(engine.label.clone()),
+        vol_version: vol_version.map(str::to_string),
+        symbols_dir: symbols_dir(opts.symbols.as_deref()).map(|p| p.to_string_lossy().into_owned()),
+        offline: opts.offline,
+        parallelism: opts.parallelism.clone(),
+        timeout_secs: opts.timeout_secs.map(|t| t as i64),
+        raw_files,
+        rows_truncated: out.map(|o| o.truncated).unwrap_or(false),
+        kept_rows: out.map(|o| o.rows as i64),
+        raw_truncated: out.map(|o| o.raw_truncated).unwrap_or(false),
+    }
+}
+
 /// The `-s` folder for a run: the configured one when set, else the user's own
-/// app data — never the shipped engine, which must stay byte-identical.
+/// VEXORA app data - never the shipped engine, which must stay byte-identical.
 pub fn symbols_dir(configured: Option<&str>) -> Option<PathBuf> {
     if let Some(explicit) = configured.map(str::trim).filter(|s| !s.is_empty()) {
         return Some(PathBuf::from(explicit));
     }
-    // Deliberately the pre-rename path: it already holds downloaded symbols, and
-    // moving it would break offline scans until every symbol is fetched again.
+    symbol_base().map(|base| base.join("VEXORA").join("symbols"))
+}
+
+fn symbol_base() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA")
         .or_else(|| std::env::var_os("APPDATA"))
         .map(PathBuf::from)
-        .map(|base| base.join("Forensic Studio").join("symbols"))
+}
+
+/// The pre-rename location that may still hold downloaded symbol files.
+fn legacy_symbols_dir() -> Option<PathBuf> {
+    symbol_base().map(|base| base.join("Forensic Studio").join("symbols"))
+}
+
+/// Copies symbol files from the legacy folder into the current one without
+/// overwriting anything already there. Returns the number of files copied.
+pub fn migrate_legacy_symbols_from(legacy: &Path, current: &Path) -> Result<usize, String> {
+    if legacy == current || !legacy.is_dir() {
+        return Ok(0);
+    }
+    copy_missing_tree(legacy, current)
+}
+
+fn copy_missing_tree(from_dir: &Path, to_dir: &Path) -> Result<usize, String> {
+    std::fs::create_dir_all(to_dir)
+        .map_err(|e| format!("تعذر إنشاء مجلد الرموز {}: {e}", to_dir.display()))?;
+    let mut copied = 0usize;
+    let entries = std::fs::read_dir(from_dir)
+        .map_err(|e| format!("تعذر قراءة مجلد الرموز القديم {}: {e}", from_dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("تعذر قراءة مجلد الرموز القديم: {e}"))?;
+        let kind = entry
+            .file_type()
+            .map_err(|e| format!("تعذر قراءة نوع ملف الرموز: {e}"))?;
+        let from = entry.path();
+        let to = to_dir.join(entry.file_name());
+        if kind.is_dir() {
+            copied += copy_missing_tree(&from, &to)?;
+        } else if kind.is_file() && !to.exists() {
+            std::fs::copy(&from, &to).map_err(|e| {
+                format!(
+                    "تعذر ترحيل ملف الرموز {} إلى {}: {e}",
+                    from.display(),
+                    to.display()
+                )
+            })?;
+            copied += 1;
+        }
+    }
+    Ok(copied)
+}
+
+/// One-time startup migration of symbols saved under the old app name.
+pub fn migrate_legacy_symbols() -> Result<usize, String> {
+    let Some(legacy) = legacy_symbols_dir() else {
+        return Ok(0);
+    };
+    let Some(current) = symbols_dir(None) else {
+        return Ok(0);
+    };
+    migrate_legacy_symbols_from(&legacy, &current)
 }
 
 /// The engine arguments for one plugin run. The runner and the audit log both
@@ -320,6 +554,140 @@ fn kill_tree(pid: u32) {
     let _ = cmd.output();
 }
 
+fn wait_for_exit(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) if Instant::now() >= deadline => return None,
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(_) => return None,
+        }
+    }
+}
+
+/// Terminates a child and verifies it actually exited. Retries with taskkill
+/// (whole process tree) and `Child::kill` (TerminateProcess / SIGKILL), but
+/// never blocks forever if the OS refuses to end the process.
+fn terminate_child(child: &mut Child) -> Result<ExitStatus, String> {
+    let pid = child.id();
+    for attempt in 0..3 {
+        match attempt {
+            0 | 2 => kill_tree(pid),
+            _ => {
+                let _ = child.kill();
+            }
+        }
+        if let Some(status) = wait_for_exit(child, Duration::from_millis(700)) {
+            return Ok(status);
+        }
+    }
+    let _ = child.kill();
+    if let Some(status) = wait_for_exit(child, Duration::from_millis(700)) {
+        return Ok(status);
+    }
+    Err(format!(
+        "تعذر إيقاف عملية الإضافة (PID {pid}) بعد انتهاء المهلة أو طلب الإلغاء؛ قد تكون ما زالت تعمل."
+    ))
+}
+
+/// Runs a command while capturing bounded stdout/stderr, enforcing a deadline
+/// and observing the scan's stop flag. Terminates the process tree on timeout
+/// or cancellation so a hung helper can never block the caller.
+pub(crate) struct CapturedRun {
+    pub status: ExitStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub timed_out: bool,
+}
+
+pub(crate) fn run_captured(
+    cmd: &mut Command,
+    timeout: Duration,
+    control: Option<&ScanLease<'_>>,
+) -> Result<CapturedRun, String> {
+    if control.map(|c| c.should_stop()).unwrap_or(false) {
+        return Err(CANCELLED.to_string());
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("تعذر تشغيل العملية: {e}"))?;
+    let pid = child.id();
+    if let Some(lease) = control {
+        lease.set_pid(pid);
+    }
+    let result = (|| -> Result<CapturedRun, String> {
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "تعذر قراءة مخرجات العملية.".to_string())?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| "تعذر قراءة أخطاء العملية.".to_string())?;
+        let read_bounded = |mut reader: Box<dyn std::io::Read + Send>, limit: usize| {
+            std::thread::spawn(move || {
+                use std::io::Read;
+                let mut out: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 8192];
+                loop {
+                    match reader.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            if out.len() < limit {
+                                let take = (limit - out.len()).min(n);
+                                out.extend_from_slice(&chunk[..take]);
+                            }
+                        }
+                    }
+                }
+                out
+            })
+        };
+        let out_reader = read_bounded(Box::new(stdout), MAX_CAPTURED_STDOUT_BYTES);
+        let err_reader = read_bounded(Box::new(stderr), MAX_STDERR_BYTES);
+        let deadline = Instant::now() + timeout;
+        let mut timed_out = false;
+        let mut stopped = false;
+        let status = loop {
+            if control.map(|c| c.should_stop()).unwrap_or(false) {
+                stopped = true;
+                break terminate_child(&mut child)?;
+            }
+            if Instant::now() >= deadline {
+                timed_out = true;
+                break terminate_child(&mut child)?;
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                Err(e) => {
+                    let _ = terminate_child(&mut child);
+                    return Err(format!("تعذر متابعة العملية: {e}"));
+                }
+            }
+        };
+        let stdout = out_reader.join().unwrap_or_default();
+        let stderr = err_reader.join().unwrap_or_default();
+        if stopped {
+            return Err(CANCELLED.to_string());
+        }
+        Ok(CapturedRun {
+            status,
+            stdout,
+            stderr,
+            timed_out,
+        })
+    })();
+    if let Some(lease) = control {
+        lease.clear_pid();
+    }
+    result
+}
+
 fn hidden_command(engine: &Engine) -> Command {
     let mut cmd = Command::new(&engine.program);
     cmd.args(&engine.prefix)
@@ -330,8 +698,103 @@ fn hidden_command(engine: &Engine) -> Command {
     cmd
 }
 
-/// SHA-256 of the file the engine actually runs.
+/// Public key (hex) pinned in the binary for the bundled engine manifest. The
+/// matching private key is a release secret supplied to scripts/fetch-engine.ps1
+/// via `-SigningKey` or `VEXORA_ENGINE_SIGNING_KEY`; it is never committed.
+pub const ENGINE_MANIFEST_PUBKEY_HEX: &str =
+    "b7796567e49376e13008b51561c2693a987c5c807bba6ba5903c6596ef24f98d";
+const ENGINE_MANIFEST_DOMAIN: &str = "VEXORA-ENGINE-MANIFEST-V1";
+
+fn engine_manifest_message(aggregate: &str) -> String {
+    format!("{ENGINE_MANIFEST_DOMAIN}\n{aggregate}")
+}
+
+/// Checks the manifest signature against the pinned key and recomputes the
+/// aggregate root from the listed file hashes, so a locally rewritten manifest
+/// cannot make tampered files look authentic.
+fn read_signed_manifest(
+    dir: &Path,
+    pubkey_hex: &str,
+) -> Result<(String, String, std::collections::BTreeMap<String, String>), String> {
+    let manifest_path = dir.join("manifest.json");
+    let text = std::fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("لا يوجد بيان للمحرك ({}): {e}", manifest_path.display()))?;
+    let json: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+        .map_err(|e| format!("بيان المحرك غير صالح: {e}"))?;
+    let listed = json
+        .get("files")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| {
+            "بيان المحرك لا يذكر قائمة ملفات؛ أعد بناءه: scripts/fetch-engine.ps1 -RebuildManifest"
+                .to_string()
+        })?;
+    let mut expected: std::collections::BTreeMap<String, String> = Default::default();
+    for item in listed {
+        let path = item.get("path").and_then(|v| v.as_str());
+        let hash = item.get("sha256").and_then(|v| v.as_str());
+        if let (Some(path), Some(hash)) = (path, hash) {
+            if path.is_empty()
+                || path.starts_with('/')
+                || path.split('/').any(|part| part == ".." || part.is_empty())
+                || path.contains(':')
+            {
+                return Err(format!("بيان المحرك يذكر مساراً غير آمن: {path}"));
+            }
+            expected.insert(path.to_string(), hash.to_ascii_lowercase());
+        }
+    }
+    if expected.is_empty() {
+        return Err("بيان المحرك لا يذكر أي ملف.".to_string());
+    }
+    let signature_version = json
+        .get("signature_version")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    if signature_version != 1 {
+        return Err(
+            "بيان المحرك غير موقّع أو إصدار توقيعه غير مدعوم؛ أعد بناء المحرك عبر scripts/fetch-engine.ps1 بمفتاح التوقيع."
+                .to_string(),
+        );
+    }
+    let signature = json
+        .get("signature")
+        .and_then(|v| v.as_str())
+        .and_then(|s| hex::decode(s.trim()).ok())
+        .filter(|b| b.len() == 64)
+        .ok_or_else(|| "توقيع بيان المحرك مفقود أو تالف.".to_string())?;
+    let aggregate = json
+        .get("engine_sha256")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| s.len() == 64)
+        .ok_or_else(|| "بيان المحرك لا يذكر بصمة مجمعة صالحة.".to_string())?;
+    let lines: Vec<String> = expected
+        .iter()
+        .map(|(path, hash)| format!("{path}:{hash}"))
+        .collect();
+    let recomputed = crate::hash::sha256_hex(lines.join("\n").as_bytes());
+    if recomputed != aggregate {
+        return Err("بصمة بيان المحرك لا تطابق قائمة ملفاته؛ البيان معدّل أو تالف.".to_string());
+    }
+    let pubkey = hex::decode(pubkey_hex.trim())
+        .map_err(|_| "المفتاح المثبت لبيان المحرك غير صالح.".to_string())?;
+    let message = engine_manifest_message(&aggregate);
+    if !crate::sign::verify(message.as_bytes(), &signature, &pubkey) {
+        return Err("توقيع بيان المحرك غير صالح أو لا يطابق المفتاح المثبت في التطبيق.".to_string());
+    }
+    Ok((recomputed, crate::hash::sha256_hex(&signature), expected))
+}
+
+/// SHA-256 used to identify the engine in provenance and the audit trail.
+/// For the bundled engine it is the signed manifest's aggregate root over every
+/// shipped file (so a changed plugin, Python runtime or library changes it);
+/// for an external engine it is the digest of the executable that runs, since
+/// such an engine has no signed manifest.
 fn engine_sha256(engine: &Engine) -> Result<String, String> {
+    if is_bundled(engine) {
+        return read_signed_manifest(Path::new(&engine.label), ENGINE_MANIFEST_PUBKEY_HEX)
+            .map(|(aggregate, _, _)| aggregate);
+    }
     let target = engine
         .prefix
         .first()
@@ -382,34 +845,16 @@ fn collect_shipped(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<()
     Ok(())
 }
 
-/// Compares the engine folder against its `manifest.json`, which is written by
-/// `scripts/fetch-engine.ps1` and never by the app: a modified plugin, a removed
-/// file or an extra file all fail.
+/// Compares the engine folder against its signed `manifest.json`, which is
+/// written by `scripts/fetch-engine.ps1` and never by the app: an unsigned or
+/// badly signed manifest, a modified plugin, a removed file or an extra file
+/// all fail. The pinned key is compiled into the binary (`ENGINE_MANIFEST_PUBKEY_HEX`).
 pub fn verify_engine(dir: &Path) -> Result<IntegrityReport, String> {
-    let manifest_path = dir.join("manifest.json");
-    let text = std::fs::read_to_string(&manifest_path)
-        .map_err(|e| format!("لا يوجد بيان للمحرك ({}): {e}", manifest_path.display()))?;
-    let json: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
-        .map_err(|e| format!("بيان المحرك غير صالح: {e}"))?;
-    let listed = json
-        .get("files")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| {
-            "بيان المحرك لا يذكر قائمة ملفات؛ أعد بناءه: scripts/fetch-engine.ps1 -RebuildManifest"
-                .to_string()
-        })?;
+    verify_engine_with_key(dir, ENGINE_MANIFEST_PUBKEY_HEX)
+}
 
-    let mut expected: std::collections::BTreeMap<String, String> = Default::default();
-    for item in listed {
-        let path = item.get("path").and_then(|v| v.as_str());
-        let hash = item.get("sha256").and_then(|v| v.as_str());
-        if let (Some(path), Some(hash)) = (path, hash) {
-            expected.insert(path.to_string(), hash.to_ascii_lowercase());
-        }
-    }
-    if expected.is_empty() {
-        return Err("بيان المحرك لا يذكر أي ملف.".to_string());
-    }
+fn verify_engine_with_key(dir: &Path, pubkey_hex: &str) -> Result<IntegrityReport, String> {
+    let (_, _, expected) = read_signed_manifest(dir, pubkey_hex)?;
 
     let mut files = Vec::new();
     collect_shipped(dir, dir, &mut files)?;
@@ -451,11 +896,16 @@ pub fn verify_engine(dir: &Path) -> Result<IntegrityReport, String> {
     Ok(report)
 }
 
-/// Written once by the startup thread; empty until it finishes.
-static INTEGRITY: std::sync::OnceLock<IntegrityReport> = std::sync::OnceLock::new();
+/// Latest verification result, updated by the startup thread and by every
+/// on-demand gate check.
+static INTEGRITY: std::sync::Mutex<Option<IntegrityReport>> = std::sync::Mutex::new(None);
 
-fn integrity() -> Option<&'static IntegrityReport> {
-    INTEGRITY.get()
+fn integrity() -> Option<IntegrityReport> {
+    INTEGRITY.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn publish_integrity(report: IntegrityReport) {
+    *INTEGRITY.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
 }
 
 /// What the UI shows about the shipped engine. `pending` is the normal state
@@ -488,10 +938,10 @@ pub fn integrity_status() -> EngineIntegrity {
         Some(report) => EngineIntegrity {
             state: if report.ok { "verified" } else { "failed" }.to_string(),
             checked: report.checked,
-            modified: report.modified.clone(),
-            missing: report.missing.clone(),
-            added: report.added.clone(),
-            detail: report.detail.clone(),
+            modified: report.modified,
+            missing: report.missing,
+            added: report.added,
+            detail: report.detail,
         },
     }
 }
@@ -506,7 +956,7 @@ fn start_verification() {
             return;
         };
         std::thread::spawn(move || {
-            let _ = INTEGRITY.set(check_integrity(&engine));
+            publish_integrity(check_integrity(&engine));
         });
     });
 }
@@ -532,23 +982,9 @@ fn is_bundled(engine: &Engine) -> bool {
     bundled().is_some_and(|bundled| bundled.label == engine.label)
 }
 
-/// How long a scan waits for the startup verification before it is refused.
-const INTEGRITY_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// Anchored on the first scan, so a stuck verification costs one wait, not one
-/// wait per plugin.
-static GATE_DEADLINE: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-
-fn wait_for_integrity() -> Option<&'static IntegrityReport> {
-    let deadline = *GATE_DEADLINE.get_or_init(|| Instant::now() + INTEGRITY_WAIT);
-    while integrity().is_none() && Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    integrity()
-}
-
 /// The gate's verdict for a verification result. No result is a refusal, not a
 /// pass: waiting out the timeout must never let an unverified engine scan.
+#[cfg(test)]
 fn integrity_verdict(report: Option<&IntegrityReport>) -> Result<(), String> {
     let Some(report) = report else {
         return Err(
@@ -565,14 +1001,124 @@ fn integrity_verdict(report: Option<&IntegrityReport>) -> Result<(), String> {
     ))
 }
 
+type StatSnapshot = Vec<(String, u64, u64, u64)>;
+
+struct CachedGate {
+    dir: PathBuf,
+    signature: String,
+    aggregate: String,
+    snapshot: StatSnapshot,
+    verified_at: Instant,
+    report_ok: bool,
+}
+
+/// Verified gate result reused only while the directory's file metadata and
+/// the manifest signature are unchanged. A full hash pass is forced after
+/// `GATE_RECHECK_INTERVAL` so a same-size, same-mtime edit is still caught.
+static GATE_CACHE: std::sync::Mutex<Option<CachedGate>> = std::sync::Mutex::new(None);
+const GATE_RECHECK_INTERVAL: Duration = Duration::from_secs(60);
+
+fn stat_snapshot(dir: &Path) -> Result<StatSnapshot, String> {
+    let mut files = Vec::new();
+    collect_shipped(dir, dir, &mut files)?;
+    let mut out = Vec::with_capacity(files.len());
+    for path in files {
+        let rel = rel_of(dir, &path);
+        let meta = std::fs::metadata(&path).map_err(|e| format!("تعذر قراءة بيانات {rel}: {e}"))?;
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| (d.as_secs(), d.subsec_nanos() as u64))
+            .unwrap_or((0, 0));
+        out.push((rel, meta.len(), modified.0, modified.1));
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Verifies the bundled engine synchronously before a run. Cheap on repeated
+/// calls: the pinned-key signature and file metadata are checked every time,
+/// while full file hashing runs when anything changed or every 60 seconds.
+fn check_bundled_engine(engine: &Engine) -> Result<(), String> {
+    check_engine_dir(Path::new(&engine.label), ENGINE_MANIFEST_PUBKEY_HEX)
+}
+
+fn check_engine_dir(dir: &Path, pubkey_hex: &str) -> Result<(), String> {
+    let publish = |report: IntegrityReport| {
+        if bundled().is_some_and(|b| Path::new(&b.label) == dir) {
+            publish_integrity(report);
+        }
+    };
+    let (aggregate, signature, _) =
+        read_signed_manifest(dir, pubkey_hex).map_err(|e| format!("تم إيقاف الفحص: {e}"))?;
+    let snapshot = stat_snapshot(dir).map_err(|e| format!("تم إيقاف الفحص: {e}"))?;
+    let mut guard = GATE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(cache) = guard.as_ref() {
+        if cache.dir == dir
+            && cache.signature == signature
+            && cache.aggregate == aggregate
+            && cache.snapshot == snapshot
+            && cache.report_ok
+            && cache.verified_at.elapsed() < GATE_RECHECK_INTERVAL
+        {
+            return Ok(());
+        }
+    }
+    let report = match verify_engine_with_key(dir, pubkey_hex) {
+        Ok(report) => report,
+        Err(e) => {
+            publish(IntegrityReport {
+                ok: false,
+                detail: e.clone(),
+                ..Default::default()
+            });
+            return Err(format!("تم إيقاف الفحص: {e}"));
+        }
+    };
+    let after = stat_snapshot(dir).map_err(|e| format!("تم إيقاف الفحص: {e}"))?;
+    if after != snapshot {
+        let msg = "تغيّر مجلد المحرك أثناء التحقق منه.".to_string();
+        publish(IntegrityReport {
+            ok: false,
+            detail: msg.clone(),
+            ..Default::default()
+        });
+        return Err(format!("تم إيقاف الفحص: {msg}"));
+    }
+    let ok = report.ok;
+    let detail = report.detail.clone();
+    *guard = Some(CachedGate {
+        dir: dir.to_path_buf(),
+        signature,
+        aggregate,
+        snapshot,
+        verified_at: Instant::now(),
+        report_ok: ok,
+    });
+    publish(report);
+    if !ok {
+        return Err(format!(
+            "تم إيقاف الفحص: ملفات المحرك المضمّن لا تطابق البيان ({detail}). أعد بناء المحرك عبر scripts/fetch-engine.ps1."
+        ));
+    }
+    Ok(())
+}
+
 /// A tampered bundled engine must not run: its plugins decide what the report
 /// says about an image, so a changed file is treated as a broken install.
+/// The check runs before every plugin run, not only once at startup.
 fn integrity_gate(engine: &Engine) -> Result<(), String> {
     if !is_bundled(engine) {
         return Ok(());
     }
-    start_verification();
-    integrity_verdict(wait_for_integrity())
+    check_bundled_engine(engine)
+}
+
+/// Runs the same signed-manifest gate for helper processes that execute on
+/// the bundled engine (for example file-system YARA scanning).
+pub(crate) fn check_engine_integrity(engine: &Engine) -> Result<(), String> {
+    integrity_gate(engine)
 }
 
 /// Stable identity of an engine for the audit trail: the label plus the digest
@@ -585,14 +1131,34 @@ pub fn engine_id(engine: &Engine) -> String {
     }
 }
 
+/// Runs a short engine helper with bounded output and a hard timeout, killing
+/// its process tree if it hangs.
+fn capture_helper(
+    engine: &Engine,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<CapturedRun, String> {
+    let mut cmd = hidden_command(engine);
+    cmd.args(args);
+    let out = run_captured(&mut cmd, timeout, None)?;
+    if out.timed_out {
+        return Err(format!(
+            "انتهت مهلة تشغيل المحرك بعد {} ثانية وأُوقفت العملية.",
+            timeout.as_secs()
+        ));
+    }
+    Ok(out)
+}
+
 /// `vol -vv -h` merges stdout/stderr so plugin import failures (for example a
 /// missing YARA module) can be shown to the analyst.
 pub fn verbose_help(configured: &str) -> Result<String, String> {
     let engine = resolve_engine(configured)?;
-    let out = hidden_command(&engine)
-        .args(["-vv", "-h"])
-        .output()
-        .map_err(|e| format!("تعذر تشغيل المحرك: {e}"))?;
+    verbose_help_engine(&engine, HELPER_TIMEOUT)
+}
+
+fn verbose_help_engine(engine: &Engine, timeout: Duration) -> Result<String, String> {
+    let out = capture_helper(engine, &["-vv", "-h"], timeout)?;
     let mut text = String::from_utf8_lossy(&out.stdout).to_string();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
     Ok(text)
@@ -675,10 +1241,11 @@ pub fn vol_plugins(vol_path: String) -> Result<PluginDiscovery, String> {
 /// (`--version` is not a supported flag in 2.28.2.)
 pub fn probe(configured: &str) -> Result<VolProbe, String> {
     let engine = resolve_engine(configured)?;
-    let out = hidden_command(&engine)
-        .args(["-q", "-h"])
-        .output()
-        .map_err(|e| format!("تعذر تشغيل المحرك: {e}"))?;
+    probe_engine(&engine, HELPER_TIMEOUT)
+}
+
+fn probe_engine(engine: &Engine, timeout: Duration) -> Result<VolProbe, String> {
+    let out = capture_helper(engine, &["-q", "-h"], timeout)?;
 
     let text = String::from_utf8_lossy(&out.stdout);
     let first = text.lines().next().unwrap_or("").trim().to_string();
@@ -687,21 +1254,35 @@ pub fn probe(configured: &str) -> Result<VolProbe, String> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
-            let tail: String = text.chars().take(180).collect();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let detail = if text.trim().is_empty() {
+                stderr.trim()
+            } else {
+                text.trim()
+            };
+            let tail: String = detail.chars().take(180).collect();
             format!("مخرجات غير متوقعة من المحرك: {tail}")
         })?;
 
-    let sha256 = engine_sha256(&engine)?;
+    let sha256 = engine_sha256(engine)?;
     let supported = SUPPORTED_VERSIONS.contains(&version.as_str());
-    let warning = (!supported).then(|| {
-        format!(
+    let mut warnings = Vec::new();
+    if !supported {
+        warnings.push(format!(
             "نسخة المحرك {version} لم تُختبر مع هذا التطبيق (المختبرة: {}). قد تختلف أسماء الأعمدة أو تتغير المخرجات.",
             SUPPORTED_VERSIONS.join(", ")
-        )
-    });
+        ));
+    }
+    if !is_bundled(engine) {
+        warnings.push(
+            "تحذير: هذا محرك خارجي غير موثّق؛ لا يتحقق التطبيق من ملفاته مقابل بيان موقّع، وبصمة التشغيل تغطي الملف التنفيذي فقط. لا تستخدمه إلا إذا كنت تثق بمصدره."
+                .to_string(),
+        );
+    }
+    let warning = (!warnings.is_empty()).then(|| warnings.join(" "));
 
     Ok(VolProbe {
-        path: engine.label,
+        path: engine.label.clone(),
         version,
         sha256,
         supported,
@@ -757,7 +1338,7 @@ pub fn run_plugin(
     plugin: &str,
     image: &Path,
     opts: &RunOpts,
-    control: Option<&ScanControl>,
+    control: Option<&ScanLease<'_>>,
 ) -> Result<RunOutput, String> {
     run_plugin_with_args(engine, plugin, image, opts, &[], control)
 }
@@ -770,7 +1351,7 @@ pub fn run_plugin_with_args(
     image: &Path,
     opts: &RunOpts,
     extra: &[String],
-    control: Option<&ScanControl>,
+    control: Option<&ScanLease<'_>>,
 ) -> Result<RunOutput, String> {
     run_plugin_full(engine, plugin, image, opts, extra, None, None, control)
 }
@@ -785,7 +1366,7 @@ pub fn run_plugin_in_dir(
     opts: &RunOpts,
     extra: &[String],
     cwd: Option<&Path>,
-    control: Option<&ScanControl>,
+    control: Option<&ScanLease<'_>>,
 ) -> Result<RunOutput, String> {
     run_plugin_full(engine, plugin, image, opts, extra, cwd, None, control)
 }
@@ -802,7 +1383,7 @@ pub fn run_plugin_with_progress(
     image: &Path,
     opts: &RunOpts,
     extra: &[String],
-    control: Option<&ScanControl>,
+    control: Option<&ScanLease<'_>>,
     sink: LineSink,
 ) -> Result<RunOutput, String> {
     run_plugin_full(engine, plugin, image, opts, extra, None, sink, control)
@@ -817,7 +1398,7 @@ fn run_plugin_full(
     extra: &[String],
     cwd: Option<&Path>,
     sink: LineSink,
-    control: Option<&ScanControl>,
+    control: Option<&ScanLease<'_>>,
 ) -> Result<RunOutput, String> {
     if !plugin_allowed(plugin) {
         return Err(format!("الإضافة غير مسموحة: {plugin}"));
@@ -826,6 +1407,14 @@ fn run_plugin_full(
         return Err("صورة الذاكرة غير موجودة.".to_string());
     }
     integrity_gate(engine)?;
+
+    // A stop requested before spawn must not start a process that then runs to
+    // completion (or race with the spawn below).
+    if let Some(control) = control {
+        if control.should_stop() {
+            return Err(CANCELLED.to_string());
+        }
+    }
 
     let args = command_args(plugin, image, opts, extra);
 
@@ -858,138 +1447,179 @@ fn run_plugin_full(
         control.set_pid(child.id());
     }
 
-    // Drain both pipes on their own threads so a large stream cannot block.
-    let stdout_pipe = child
-        .stdout
-        .take()
-        .ok_or_else(|| "تعذر قراءة مخرج الإضافة.".to_string())?;
-    let mut stderr_pipe = child
-        .stderr
-        .take()
-        .ok_or_else(|| "تعذر قراءة أخطاء الإضافة.".to_string())?;
+    let result = (|| -> Result<RunOutput, String> {
+        // Close the race where Stop arrived between the pre-spawn check and
+        // registering the child pid: kill the freshly spawned process now.
+        if let Some(control) = control {
+            if control.should_stop() {
+                return match terminate_child(&mut child) {
+                    Ok(_) => Err(CANCELLED.to_string()),
+                    Err(message) => Err(message),
+                };
+            }
+        }
 
-    // Parse and persist the stream line by line as it arrives: the full NDJSON
-    // goes to disk, while memory holds a bounded head plus capped rows.
-    let out_thread = std::thread::spawn(move || {
-        use std::io::{BufRead, BufReader, Write};
-        let mut reader = BufReader::new(stdout_pipe);
-        let mut writer = raw_file.map(std::io::BufWriter::new);
-        let mut head = String::new();
-        let mut rows: Vec<serde_json::Value> = Vec::new();
-        let mut total = 0usize;
-        let mut truncated = false;
-        let mut line: Vec<u8> = Vec::new();
-        loop {
-            line.clear();
-            match reader.read_until(b'\n', &mut line) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-            if let Some(writer) = writer.as_mut() {
-                let _ = writer.write_all(&line);
-            }
-            if head.len() < RAW_HEAD_LIMIT {
-                head.push_str(&String::from_utf8_lossy(&line));
-            }
-            let text = String::from_utf8_lossy(&line);
-            let text = text.trim();
-            if text.is_empty() {
-                continue;
-            }
-            let Ok(row) = serde_json::from_str::<serde_json::Value>(text) else {
-                continue;
-            };
-            total += 1;
-            if rows.len() < MAX_ROWS {
-                rows.push(row);
-            } else {
-                truncated = true;
-            }
-        }
-        if let Some(mut writer) = writer {
-            let _ = writer.flush();
-        }
-        (head, rows, total, truncated)
-    });
-    let err_thread = std::thread::spawn(move || {
-        use std::io::Read;
-        let mut buf = Vec::new();
-        let mut chunk = [0u8; 8192];
-        let mut carry = String::new();
-        loop {
-            match stderr_pipe.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(n) => {
-                    buf.extend_from_slice(&chunk[..n]);
-                    if let Some(sink) = sink.as_ref() {
-                        carry.push_str(&String::from_utf8_lossy(&chunk[..n]));
-                        while let Some(pos) = carry.find(['\r', '\n']) {
-                            let line: String = carry.drain(..=pos).collect();
-                            let trimmed = line.trim();
-                            if !trimmed.is_empty() {
-                                sink(trimmed);
-                            }
+        // Drain both pipes on their own threads so a large stream cannot block.
+        let Some(stdout_pipe) = child.stdout.take() else {
+            let _ = terminate_child(&mut child);
+            return Err("تعذر قراءة مخرج الإضافة.".to_string());
+        };
+        let Some(mut stderr_pipe) = child.stderr.take() else {
+            let _ = terminate_child(&mut child);
+            return Err("تعذر قراءة أخطاء الإضافة.".to_string());
+        };
+
+        // Parse and persist the stream line by line as it arrives: the NDJSON
+        // goes to disk up to the byte quota, while memory holds a bounded head
+        // plus capped rows. Hitting the quota never stops parsing.
+        let raw_quota = opts.raw_quota_bytes.unwrap_or(MAX_RAW_BYTES);
+        let out_thread = std::thread::spawn(move || {
+            use std::io::{BufRead, BufReader, Write};
+            let mut reader = BufReader::new(stdout_pipe);
+            let mut writer = raw_file.map(std::io::BufWriter::new);
+            let mut raw_written: u64 = 0;
+            let mut raw_truncated = false;
+            let mut head = String::new();
+            let mut rows: Vec<serde_json::Value> = Vec::new();
+            let mut total = 0usize;
+            let mut truncated = false;
+            let mut line: Vec<u8> = Vec::new();
+            loop {
+                line.clear();
+                match reader.read_until(b'\n', &mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                if let Some(writer) = writer.as_mut() {
+                    if !raw_truncated {
+                        let next = raw_written.saturating_add(line.len() as u64);
+                        if next <= raw_quota {
+                            let _ = writer.write_all(&line);
+                            raw_written = next;
+                        } else {
+                            let _ = writer.flush();
+                            raw_truncated = true;
                         }
                     }
                 }
-                Err(_) => break,
-            }
-        }
-        if let Some(sink) = sink.as_ref() {
-            let rest = carry.trim();
-            if !rest.is_empty() {
-                sink(rest);
-            }
-        }
-        buf
-    });
-
-    // Poll instead of `wait()` so the plugin can be stopped at its deadline.
-    let mut kill_at = opts
-        .timeout_secs
-        .filter(|secs| *secs > 0)
-        .map(|secs| Instant::now() + std::time::Duration::from_secs(secs));
-    let mut timed_out = false;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {
-                if let Some(at) = kill_at {
-                    if Instant::now() >= at {
-                        timed_out = true;
-                        kill_at = None;
-                        kill_tree(child.id());
-                    }
+                if head.len() < RAW_HEAD_LIMIT {
+                    head.push_str(&String::from_utf8_lossy(&line));
                 }
-                std::thread::sleep(std::time::Duration::from_millis(100));
+                let text = String::from_utf8_lossy(&line);
+                let text = text.trim();
+                if text.is_empty() {
+                    continue;
+                }
+                let Ok(row) = serde_json::from_str::<serde_json::Value>(text) else {
+                    continue;
+                };
+                total += 1;
+                if rows.len() < MAX_ROWS {
+                    rows.push(row);
+                } else {
+                    truncated = true;
+                }
             }
-            Err(e) => return Err(format!("فشل انتظار الإضافة {plugin}: {e}")),
+            if let Some(mut writer) = writer {
+                let _ = writer.flush();
+            }
+            (head, rows, total, truncated, raw_truncated)
+        });
+        let err_thread = std::thread::spawn(move || {
+            use std::io::Read;
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 8192];
+            let mut carry = String::new();
+            loop {
+                match stderr_pipe.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if buf.len() < MAX_STDERR_BYTES {
+                            let take = (MAX_STDERR_BYTES - buf.len()).min(n);
+                            buf.extend_from_slice(&chunk[..take]);
+                        }
+                        if let Some(sink) = sink.as_ref() {
+                            carry.push_str(&String::from_utf8_lossy(&chunk[..n]));
+                            while let Some(pos) = carry.find(['\r', '\n']) {
+                                let line: String = carry.drain(..=pos).collect();
+                                let trimmed = line.trim();
+                                if !trimmed.is_empty() {
+                                    sink(trimmed);
+                                }
+                            }
+                            if carry.len() > MAX_STDERR_BYTES {
+                                carry.clear();
+                            }
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            if let Some(sink) = sink.as_ref() {
+                let rest = carry.trim();
+                if !rest.is_empty() {
+                    sink(rest);
+                }
+            }
+            buf
+        });
+
+        // Poll instead of `wait()` so stop and timeout are noticed inside a
+        // plugin, not only between plugins.
+        let kill_at = opts
+            .timeout_secs
+            .filter(|secs| *secs > 0)
+            .map(|secs| Instant::now() + Duration::from_secs(secs));
+        let mut timed_out = false;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => {
+                    let stop_requested = control.map(|c| c.should_stop()).unwrap_or(false);
+                    let deadline_hit = kill_at.map(|at| Instant::now() >= at).unwrap_or(false);
+                    if stop_requested || deadline_hit {
+                        if !stop_requested {
+                            timed_out = true;
+                        }
+                        break terminate_child(&mut child)?;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Err(e) => {
+                    let _ = terminate_child(&mut child);
+                    return Err(format!("فشل انتظار الإضافة {plugin}: {e}"));
+                }
+            }
+        };
+        let duration_ms = started.elapsed().as_millis() as u64;
+        let (stdout, rows_json, total_rows, truncated, raw_truncated) =
+            out_thread.join().unwrap_or_default();
+        let stderr_bytes = err_thread.join().unwrap_or_default();
+
+        if control.map(|c| c.should_stop()).unwrap_or(false) {
+            return Err(CANCELLED.to_string());
         }
-    };
-    let duration_ms = started.elapsed().as_millis() as u64;
-    let (stdout, rows_json, total_rows, truncated) = out_thread.join().unwrap_or_default();
-    let stderr_bytes = err_thread.join().unwrap_or_default();
+
+        let stderr = strip_progress(&String::from_utf8_lossy(&stderr_bytes));
+
+        Ok(RunOutput {
+            rows: rows_json.len(),
+            rows_json,
+            total_rows,
+            truncated,
+            raw_truncated,
+            timed_out,
+            code: status.code().unwrap_or(-1),
+            stderr,
+            stdout,
+            duration_ms,
+        })
+    })();
 
     if let Some(control) = control {
         control.clear_pid();
-        if control.should_stop() {
-            return Err(CANCELLED.to_string());
-        }
     }
-
-    let stderr = strip_progress(&String::from_utf8_lossy(&stderr_bytes));
-
-    Ok(RunOutput {
-        rows: rows_json.len(),
-        rows_json,
-        total_rows,
-        truncated,
-        timed_out,
-        code: status.code().unwrap_or(-1),
-        stderr,
-        stdout,
-        duration_ms,
-    })
+    result
 }
 
 #[cfg(test)]
@@ -1006,8 +1636,70 @@ mod tests {
         assert_eq!(symbols_dir(Some("   ")), symbols_dir(None));
         if let Some(dir) = symbols_dir(None) {
             assert_eq!(dir.file_name().and_then(|n| n.to_str()), Some("symbols"));
+            assert!(dir.components().any(|c| c.as_os_str() == "VEXORA"));
             assert!(!dir.starts_with(repo_engine()));
         }
+    }
+
+    #[test]
+    fn legacy_symbols_are_copied_without_overwriting_new_ones() {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = root.path().join("Forensic Studio").join("symbols");
+        let current = root.path().join("VEXORA").join("symbols");
+        let nested = legacy.join("windows").join("ntkrnlmp.pdb");
+        std::fs::create_dir_all(&nested).unwrap();
+        let old_file = nested.join("abc-1.json.xz");
+        std::fs::write(&old_file, b"symbols").unwrap();
+        let extra = legacy.join("windows").join("extra.json.xz");
+        std::fs::write(&extra, b"extra").unwrap();
+
+        assert_eq!(migrate_legacy_symbols_from(&legacy, &current).unwrap(), 2);
+        assert_eq!(
+            std::fs::read(
+                current
+                    .join("windows")
+                    .join("ntkrnlmp.pdb")
+                    .join("abc-1.json.xz")
+            )
+            .unwrap(),
+            b"symbols"
+        );
+        assert_eq!(
+            std::fs::read(current.join("windows").join("extra.json.xz")).unwrap(),
+            b"extra"
+        );
+        assert_eq!(migrate_legacy_symbols_from(&legacy, &current).unwrap(), 0);
+
+        // A newer cached file under VEXORA wins over the legacy copy.
+        std::fs::write(&old_file, b"legacy-changed").unwrap();
+        assert_eq!(migrate_legacy_symbols_from(&legacy, &current).unwrap(), 0);
+        assert_eq!(
+            std::fs::read(
+                current
+                    .join("windows")
+                    .join("ntkrnlmp.pdb")
+                    .join("abc-1.json.xz")
+            )
+            .unwrap(),
+            b"symbols"
+        );
+
+        let later = legacy.join("windows").join("later.json.xz");
+        std::fs::write(&later, b"later").unwrap();
+        assert_eq!(migrate_legacy_symbols_from(&legacy, &current).unwrap(), 1);
+        assert_eq!(
+            std::fs::read(current.join("windows").join("later.json.xz")).unwrap(),
+            b"later"
+        );
+    }
+
+    #[test]
+    fn missing_legacy_symbols_do_not_create_a_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = root.path().join("missing");
+        let current = root.path().join("VEXORA").join("symbols");
+        assert_eq!(migrate_legacy_symbols_from(&legacy, &current).unwrap(), 0);
+        assert!(!current.exists());
     }
 
     #[test]
@@ -1108,16 +1800,37 @@ mod tests {
         assert_eq!(probe.path, repo_engine().to_string_lossy());
     }
 
+    fn test_key() -> ed25519_dalek::SigningKey {
+        ed25519_dalek::SigningKey::from_bytes(&[7u8; 32])
+    }
+
+    fn test_pubkey_hex() -> String {
+        use ed25519_dalek::SigningKey;
+        let key: SigningKey = test_key();
+        hex::encode(key.verifying_key().to_bytes())
+    }
+
+    fn verify_fixture(dir: &Path) -> Result<IntegrityReport, String> {
+        verify_engine_with_key(dir, &test_pubkey_hex())
+    }
+
     fn write_fixture_manifest(dir: &Path) {
+        use ed25519_dalek::Signer;
         let mut entries = Vec::new();
+        let mut lines = Vec::new();
         for rel in ["a.txt", "sub/b.txt"] {
             let hash = crate::hash::sha256_file(&dir.join(rel), |_, _| {}).unwrap();
+            lines.push(format!("{rel}:{hash}"));
             entries.push(format!(
                 "{{\"path\":\"{rel}\",\"sha256\":\"{hash}\",\"size\":1}}"
             ));
         }
+        let aggregate = crate::hash::sha256_hex(lines.join("\n").as_bytes());
+        let message = engine_manifest_message(&aggregate);
+        let signature = test_key().sign(message.as_bytes());
         let body = format!(
-            "{{\"manifest_version\":2,\"files\":[{}]}}",
+            "{{\"manifest_version\":2,\"engine_sha256\":\"{aggregate}\",\"signature_version\":1,\"signature\":\"{}\",\"files\":[{}]}}",
+            hex::encode(signature.to_bytes()),
             entries.join(",")
         );
         std::fs::write(dir.join("manifest.json"), body).unwrap();
@@ -1137,25 +1850,25 @@ mod tests {
     fn integrity_detects_modified_missing_and_added_files() {
         let dir = fixture("fs-integrity-fixture");
 
-        let clean = verify_engine(&dir).unwrap();
+        let clean = verify_fixture(&dir).unwrap();
         assert!(clean.ok, "{}", clean.detail);
         assert_eq!(clean.checked, 2);
 
         std::fs::write(dir.join("a.txt"), "tampered").unwrap();
-        let report = verify_engine(&dir).unwrap();
+        let report = verify_fixture(&dir).unwrap();
         assert!(!report.ok);
         assert_eq!(report.modified, vec!["a.txt".to_string()]);
         assert!(report.missing.is_empty() && report.added.is_empty());
 
         std::fs::write(dir.join("a.txt"), "alpha").unwrap();
         std::fs::remove_file(dir.join("sub").join("b.txt")).unwrap();
-        let report = verify_engine(&dir).unwrap();
+        let report = verify_fixture(&dir).unwrap();
         assert!(!report.ok);
         assert_eq!(report.missing, vec!["sub/b.txt".to_string()]);
 
         std::fs::write(dir.join("sub").join("b.txt"), "beta").unwrap();
         std::fs::write(dir.join("c.txt"), "extra").unwrap();
-        let report = verify_engine(&dir).unwrap();
+        let report = verify_fixture(&dir).unwrap();
         assert!(!report.ok);
         assert_eq!(report.added, vec!["c.txt".to_string()]);
     }
@@ -1169,8 +1882,47 @@ mod tests {
             "bytecode",
         )
         .unwrap();
-        let report = verify_engine(&dir).unwrap();
+        let report = verify_fixture(&dir).unwrap();
         assert!(report.ok, "{}", report.detail);
+    }
+
+    #[test]
+    fn unsigned_or_rewritten_manifests_are_rejected() {
+        let dir = fixture("fs-integrity-unsigned");
+        let clean = verify_fixture(&dir).unwrap();
+        assert!(clean.ok);
+
+        // Remove the signature field entirely: an unsigned manifest must fail.
+        let text = std::fs::read_to_string(dir.join("manifest.json")).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut unsigned = json.clone();
+        unsigned.as_object_mut().unwrap().remove("signature");
+        std::fs::write(dir.join("manifest.json"), unsigned.to_string()).unwrap();
+        let err = verify_fixture(&dir).unwrap_err();
+        assert!(err.contains("غير موقّع") || err.contains("مفقود"), "{err}");
+
+        // Rewrite a file hash and the aggregate without the private key: the
+        // recomputed aggregate no longer matches the signed one.
+        std::fs::write(dir.join("a.txt"), "evil").unwrap();
+        let mut rewritten = json;
+        let new_hash = crate::hash::sha256_file(&dir.join("a.txt"), |_, _| {}).unwrap();
+        rewritten["files"][0]["sha256"] = serde_json::Value::String(new_hash);
+        std::fs::write(dir.join("manifest.json"), rewritten.to_string()).unwrap();
+        let err = verify_fixture(&dir).unwrap_err();
+        assert!(err.contains("لا تطابق") || err.contains("توقيع"), "{err}");
+    }
+
+    #[test]
+    fn gate_rechecks_after_a_verified_run_and_detects_tampering() {
+        let dir = fixture("fs-integrity-gate-recheck");
+        let key = test_pubkey_hex();
+        check_engine_dir(&dir, &key).unwrap();
+        // Unchanged directory is served from the metadata cache.
+        check_engine_dir(&dir, &key).unwrap();
+        // Tampering after the first check must fail before the next run.
+        std::fs::write(dir.join("a.txt"), "tampered").unwrap();
+        let err = check_engine_dir(&dir, &key).unwrap_err();
+        assert!(err.contains("لا تطابق"), "{err}");
     }
 
     #[test]
@@ -1262,7 +2014,7 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(!out.timed_out && !out.truncated);
+        assert!(!out.timed_out && !out.truncated && !out.raw_truncated);
         assert_eq!(out.code, 0);
         assert_eq!(out.total_rows, 3);
         assert_eq!(out.rows_json.len(), 3);
@@ -1285,6 +2037,206 @@ mod tests {
         assert_eq!(rows.len(), 2);
         let pretty = parse_rows("[\n  {\n    \"PID\": 1\n  }\n]").unwrap();
         assert_eq!(pretty.len(), 1);
+    }
+
+    #[test]
+    fn scan_registry_isolates_cases_and_refuses_duplicate_scans() {
+        let control = ScanControl::default();
+        let a = control.begin("case-a").unwrap();
+        assert!(control.begin("case-a").is_err());
+        let b = control.begin("case-b").unwrap();
+        let aux = control.begin_aux("dump", "case-a").unwrap();
+
+        assert_eq!(control.cancel_case("case-a"), 2);
+        assert!(a.should_stop() && aux.should_stop());
+        assert!(!b.should_stop());
+
+        drop(a);
+        let a2 = control.begin("case-a").unwrap();
+        assert!(!a2.should_stop());
+        assert_eq!(control.cancel_all(), 3);
+        assert!(a2.should_stop() && b.should_stop() && aux.should_stop());
+    }
+
+    #[test]
+    fn stop_before_spawn_returns_cancelled_without_waiting() {
+        let Some((engine, dir)) = script_engine("stop-before", "import time\ntime.sleep(5)\n")
+        else {
+            return;
+        };
+        let control = ScanControl::default();
+        let lease = control.begin("case-before").unwrap();
+        lease.cancel();
+        let started = Instant::now();
+        let result = run_plugin(
+            &engine,
+            "windows.info.Info",
+            &dir.join("image.raw"),
+            &RunOpts::default(),
+            Some(&lease),
+        );
+        assert_eq!(result.err(), Some(CANCELLED.to_string()));
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "a stopped scan still spawned and waited for the plugin"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_while_running_kills_plugin_and_returns_cancelled() {
+        let marker = std::env::temp_dir()
+            .join(format!(
+                "fs-script-engine-{}-stop-running",
+                std::process::id()
+            ))
+            .join("started");
+        let marker_str = marker.to_string_lossy().replace('\\', "/");
+        let body = format!(
+            "import pathlib, time\npathlib.Path({marker_str:?}).write_text('1')\ntime.sleep(60)\n"
+        );
+        let Some((engine, dir)) = script_engine("stop-running", &body) else {
+            return;
+        };
+        let control = ScanControl::default();
+        let lease = control.begin("case-running").unwrap();
+        let started = Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while !marker.exists() && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                control.cancel_case("case-running");
+            });
+            let result = run_plugin(
+                &engine,
+                "windows.info.Info",
+                &dir.join("image.raw"),
+                &RunOpts::default(),
+                Some(&lease),
+            );
+            assert!(marker.exists(), "the plugin never started");
+            assert_eq!(result.err(), Some(CANCELLED.to_string()));
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "stopping a running plugin took too long"
+            );
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stderr_is_capped_in_memory() {
+        let body = format!(
+            "import sys\nsys.stderr.write('x' * {})\nsys.stderr.flush()\n",
+            MAX_STDERR_BYTES * 3
+        );
+        let Some((engine, dir)) = script_engine("stderr-cap", &body) else {
+            return;
+        };
+        let out = run_plugin(
+            &engine,
+            "windows.info.Info",
+            &dir.join("image.raw"),
+            &RunOpts::default(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(out.code, 0);
+        assert!(
+            out.stderr.len() <= MAX_STDERR_BYTES,
+            "stderr kept {} bytes",
+            out.stderr.len()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn captured_run_times_out_and_terminates_helper() {
+        let Some((engine, dir)) = script_engine("capture-timeout", "import time\ntime.sleep(10)\n")
+        else {
+            return;
+        };
+        let started = Instant::now();
+        let mut cmd = hidden_command(&engine);
+        let out = run_captured(&mut cmd, Duration::from_secs(1), None).unwrap();
+        assert!(out.timed_out);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn raw_stream_stops_at_quota_but_parsing_continues() {
+        let body = "for pid in range(10):\n    print('{\"PID\": %d, \"Pad\": \"%s\"}' % (pid, 'x' * 30))\n";
+        let Some((engine, dir)) = script_engine("raw-quota", body) else {
+            return;
+        };
+        let raw = dir.join("raw").join("rows.ndjson");
+        let opts = RunOpts {
+            raw_out: Some(raw.clone()),
+            raw_quota_bytes: Some(120),
+            ..Default::default()
+        };
+        let out = run_plugin(
+            &engine,
+            "windows.info.Info",
+            &dir.join("image.raw"),
+            &opts,
+            None,
+        )
+        .unwrap();
+        assert!(out.raw_truncated, "raw quota was not reported");
+        assert!(!out.truncated, "row parsing should not be truncated");
+        assert_eq!(out.total_rows, 10);
+        assert_eq!(out.rows_json.len(), 10);
+        let written = std::fs::read_to_string(&raw).unwrap();
+        assert!(
+            written.len() <= 120,
+            "raw file kept {} bytes",
+            written.len()
+        );
+        assert!(written.lines().count() < 10);
+        assert!(written
+            .lines()
+            .all(|line| serde_json::from_str::<serde_json::Value>(line).is_ok()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn captured_stdout_is_bounded() {
+        let body = format!(
+            "import sys\nsys.stdout.write('x' * {})\nsys.stdout.flush()\n",
+            MAX_CAPTURED_STDOUT_BYTES * 2
+        );
+        let Some((engine, dir)) = script_engine("stdout-cap", &body) else {
+            return;
+        };
+        let mut cmd = hidden_command(&engine);
+        let out = run_captured(&mut cmd, Duration::from_secs(10), None).unwrap();
+        assert!(!out.timed_out);
+        assert!(out.stdout.len() <= MAX_CAPTURED_STDOUT_BYTES);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn probe_and_help_helpers_time_out_with_a_clear_reason() {
+        let Some((engine, dir)) = script_engine("helper-timeout", "import time\ntime.sleep(30)\n")
+        else {
+            return;
+        };
+        let started = Instant::now();
+        let probe_err = probe_engine(&engine, Duration::from_secs(1)).err().unwrap();
+        assert!(probe_err.contains("مهلة"), "{probe_err}");
+        let help_err = verbose_help_engine(&engine, Duration::from_secs(1))
+            .err()
+            .unwrap();
+        assert!(help_err.contains("مهلة"), "{help_err}");
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "helper timeout did not kill the process"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(windows)]

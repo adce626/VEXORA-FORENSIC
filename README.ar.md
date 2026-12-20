@@ -14,7 +14,7 @@
 
 [![CI](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml/badge.svg)](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml)
 ![version](https://img.shields.io/badge/version-2.1.1-6f2a8f)
-![tests](https://img.shields.io/badge/tests-174%20passing-3EF0C0)
+![tests](https://img.shields.io/badge/tests-230%20passing-3EF0C0)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0a7ea4)
 ![engine](https://img.shields.io/badge/engine-Volatility%203.2.28.2-111111)
 ![offline](https://img.shields.io/badge/network-offline%20by%20default-1a2443)
@@ -53,7 +53,7 @@ VEXORA يحفظ الأربعة أشياء التي يُسأل عنها المح�
 |---|---|
 | 🧾 **الأثر** | كل أمر يُسجَّل في `audit.log` بوسائطه الحقيقية ورمزه الزمني ونتيجته — **بما في ذلك أوامر الرفض**. |
 | 🔒 **التكامل** | بصمة SHA-256 للصورة عند الاستلام، وبوابة ترفض تشغيل المحرك إذا تغيّر بايت واحد من ملفاته (1,408 ملفاً). |
-| 🧪 **التحليل** | 34 إضافة من Volatility 3، فحص YARA للذاكرة كاملة، أسئلة تحقيق تجيبها القضية، ومختبر حقن، وربط سجلات EVTX بعمليات الصورة. |
+| 🧪 **التحليل** | 34 معرّف إضافة مسموحاً (32 إضافة مكتبة + ماسحا YARA)، فحص YARA للذاكرة كاملة، أسئلة تحقيق تجيبها القضية، ومختبر حقن، وربط سجلات EVTX بعمليات الصورة. |
 | 📦 **التسليم** | تقارير تنفيذي/تقني/سلسلة حفظ بصيغ DOCX وPDF وJSON وSTIX 2.1 وMISP، ثم **ختم** يجمّد القضية، و**حزمة** يفحصها الطرف الآخر بأداة مستقلة. |
 
 ---
@@ -71,7 +71,7 @@ VEXORA يحفظ الأربعة أشياء التي يُسأل عنها المح�
 
 **🔍 التحليل**
 
-- 34 إضافة مسموحة من Volatility 3 (عمليات، شبكة، خدمات، سجل، وحدات، …)
+- 34 معرّف إضافة مسموحاً (32 إضافة مكتبة + 2 YARA)؛ 13 إضافة مكتبة لها محلّل صفوف مُنمَّطة، والباقي خام فقط (raw only) ولا يُقرأ كنتيجة نظيفة
 - تشغيل متوازي أو تسلسلي، مهلة لكل إضافة، إيقاف قسري لشجرة العمليات
 - YARA على كامل فضاء العنوان (`VadYaraScan`) أو مقاطع خام (`Yarascan`)، محدودة و**مُعلَّمة** بدل التقطيع الصامت
 - تفريغ عمليات مع تجزئة تلقائية
@@ -146,7 +146,7 @@ flowchart LR
 ```text
 2026-12-02T10:16:48Z  FS-20261202-3129  plugin.run  windows.netscan.NetScan state=ok
 argv=[-r,jsonl,-f,C:/Users/…/Win11Dump.mem,--offline,
--s,C:\Users\…\AppData\Local\Forensic Studio\symbols,windows.netscan.NetScan]
+-s,C:\Users\…\AppData\Local\VEXORA\symbols,windows.netscan.NetScan]
 engine=\\?\D:\…\target\debug\engine sha256=ae5e5a63…1344e
 ```
 
@@ -166,7 +166,7 @@ engine=\\?\D:\…\target\debug\engine sha256=ae5e5a63…1344e
 
 | المسار | نتيجة حقيقية |
 |---|---|
-| البناء والاختبارات | **174** اختبار (129 مكتبة · 3 محرك · 2 حزمة · 3 قياس · 31 واجهة · 6 مدقق)، صفر تحذيرات |
+| البناء والاختبارات | **230** اختبار (171 مكتبة Rust · 12 تكامل · 38 واجهة · 9 مدقق)، صفر تحذيرات |
 | الفحص الأساسي | info / netscan / pstree / cmdline كلها ناجحة على الصورة |
 | YARA (kernel) | 1,311 تطابق في 33 ث |
 | YARA (VAD per process) | 15,694 تطابقاً في 4 د 5 ث |
@@ -214,7 +214,7 @@ npm run tauri build    # release bundle in src-tauri/target/release/bundle
 **المتطلبات:** Windows 10/11 x64 · Node.js 22+ · Rust stable (MSVC) للبناء · ~96 MB للمحرك
 بالإضافة إلى صورتك · Microsoft Edge لتصدير PDF (جزء من Windows).
 
-جهّز الرموز مرة واحدة (Analysis → *Prepare symbols*)، ثم افحص مع سلك مفصول. **Don't connect
+Symbols default to `%LOCALAPPDATA%\VEXORA\symbols`; on startup, symbols found in the legacy `%LOCALAPPDATA%\Forensic Studio\symbols` folder are copied there without overwriting newer files. جهّز الرموز مرة واحدة (Analysis → *Prepare symbols*)، ثم افحص مع سلك مفصول. **Don't connect
 is the default, not an option.**
 
 ---
@@ -223,8 +223,8 @@ is the default, not an option.**
 
 ```bash
 npm run build                                    # tsc --noEmit + vite build
-cd src-tauri && cargo test --locked              # 129 library + 3 engine + 2 package + 3 benchmark
-cargo test --manifest-path ../verify/Cargo.toml  # the independent verifier, 6 tests
+cd src-tauri && cargo test --locked              # 171 library + 12 integration tests
+cargo test --manifest-path ../verify/Cargo.toml  # the independent verifier, 9 tests
 npm run verify:build                             # builds verify/target/release/vexora-verify.exe
 ```
 
@@ -292,8 +292,7 @@ missing from the manifest، سلسلة التدقيق link by link (وأن رأ�
 
 ## وضع الأمان
 
-- **لا شبكة افتراضياً.** تشغيل الإضافات يمر `--offline`؛ الطلب الصادر الوحيد هو تنزيل الرموز
-  الذي تبدأه صراحة.
+- **لا شبكة افتراضياً.** تشغيل الإضافات يمر `--offline`؛ الطلبات الصادرة تحدث فقط عند بدء تنزيل الرموز، أو طلب إثراء (بصمات فقط إلى VirusTotal/MalwareBazaar/HashLookup)، أو فحص تحديث يدوياً من الإعدادات.
 - **لا سلسلة إضافة من UI تصل إلى shell.** الخلفية يقبل أسماء allow-listed exact.
 - **لا shell interpolation.** العمليات تُشغَّل بـ argument vector؛ nothing is concatenated into a
   command line.

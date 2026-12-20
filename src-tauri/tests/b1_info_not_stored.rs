@@ -69,7 +69,10 @@ fn the_plumbing_works_when_invoked_directly() {
     db::insert_info_rows(
         &mut conn,
         &record.id,
-        &[("NtBuildLab".into(), "22621.1.amd64fre.ni_release.220506-1250".into())],
+        &[(
+            "NtBuildLab".into(),
+            "22621.1.amd64fre.ni_release.220506-1250".into(),
+        )],
     )
     .unwrap();
     db::set_case_os_name(&conn, &record.id, "Windows 11").unwrap();

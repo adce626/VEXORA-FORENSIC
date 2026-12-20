@@ -31,6 +31,8 @@ export type Settings = {
   timezone: string;
 };
 
+// Shared theme constants live with the settings store.
+// eslint-disable-next-line react-refresh/only-export-components
 export const ACCENTS: { id: Accent; key: string; hex: string }[] = [
   { id: "mint", key: "accent-mint", hex: "#3EF0C0" },
   { id: "blue", key: "accent-blue", hex: "#6CC4FF" },
@@ -38,7 +40,7 @@ export const ACCENTS: { id: Accent; key: string; hex: string }[] = [
   { id: "amber", key: "accent-amber", hex: "#FFB547" },
 ];
 
-export const DEFAULT_SETTINGS: Settings = {
+const DEFAULT_SETTINGS: Settings = {
   volPath: "",
   symbolsPath: "",
   parallelism: "off",
@@ -134,6 +136,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }
 
+// The provider and its hook intentionally share one module.
+// eslint-disable-next-line react-refresh/only-export-components
 export function useStore(): Store {
   const ctx = useContext(StoreContext);
   if (!ctx) throw new Error("useStore outside StoreProvider");

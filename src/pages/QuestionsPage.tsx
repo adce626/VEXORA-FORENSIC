@@ -192,10 +192,10 @@ export function QuestionsPage() {
                     <table dir="ltr" style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--mono)", fontSize: 11 }}>
                       <thead>
                         <tr style={{ color: "var(--ink-4)" }}>
-                          <th className="th">Start</th>
-                          <th className="th">End</th>
-                          <th className="th">Size</th>
-                          <th className="th">Protection</th>
+                          <th className="th">{t(lang, "col-start")}</th>
+                          <th className="th">{t(lang, "col-end")}</th>
+                          <th className="th">{t(lang, "col-size")}</th>
+                          <th className="th">{t(lang, "col-protection")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -242,12 +242,12 @@ export function QuestionsPage() {
                   <table dir="ltr" style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--mono)", fontSize: 11 }}>
                     <thead>
                       <tr style={{ color: "var(--ink-4)" }}>
-                        <th className="th">Time (UTC)</th>
-                        <th className="th">Provider</th>
-                        <th className="th">ID</th>
-                        <th className="th">PID</th>
-                        <th className="th">Process</th>
-                        <th className="th">Link</th>
+                        <th className="th">{t(lang, "col-time-utc")}</th>
+                        <th className="th">{t(lang, "col-provider")}</th>
+                        <th className="th">{t(lang, "col-id")}</th>
+                        <th className="th">{t(lang, "col-pid")}</th>
+                        <th className="th">{t(lang, "col-process")}</th>
+                        <th className="th">{t(lang, "col-link")}</th>
                       </tr>
                     </thead>
                     <tbody>

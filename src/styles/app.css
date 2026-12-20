@@ -789,7 +789,7 @@ select.field {
 /* Accessibility: skip to main content */
 .fs-skip-link {
   position: absolute;
-  left: -9999px;
+  inset-inline-start: -9999px;
   top: 0;
   z-index: 9999;
   padding: 8px 12px;
@@ -800,7 +800,7 @@ select.field {
   text-decoration: none;
 }
 .fs-skip-link:focus {
-  left: 8px;
+  inset-inline-start: 8px;
 }
 
 /* ============================================================
@@ -907,7 +907,8 @@ select.field {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 12px 7px 8px;
+  padding-block: 7px;
+  padding-inline: 8px 12px;
   border-radius: 99px;
   border: 1px solid var(--line-2);
   background: var(--well);
@@ -928,12 +929,12 @@ select.field {
   content: "";
   position: absolute;
   top: 3px;
-  left: 3px;
+  inset-inline-start: 3px;
   width: 12px;
   height: 12px;
   border-radius: 50%;
   background: var(--ink-4);
-  transition: transform 0.15s, background 0.15s;
+  transition: inset-inline-start 0.15s, background 0.15s;
 }
 .ms-toggle[data-on="1"] {
   border-color: var(--accent-line);
@@ -944,7 +945,7 @@ select.field {
   background: var(--accent);
 }
 .ms-toggle[data-on="1"] .ms-knob::after {
-  transform: translateX(12px);
+  inset-inline-start: 15px;
   background: var(--accent-ink);
 }
 .ms-progress {
@@ -972,8 +973,7 @@ select.field {
 }
 .ms-scanline {
   position: absolute;
-  left: 0;
-  right: 0;
+  inset-inline: 0;
   height: 2px;
   background: linear-gradient(90deg, transparent, var(--accent), transparent);
   animation: scan 1.8s ease-in-out infinite;
@@ -1147,6 +1147,7 @@ select.field {
   animation: shimmer 1.6s infinite;
 }
 .fs-seg[data-state="ok"] { background: var(--accent-dim); }
+.fs-seg[data-state="raw"] { background: var(--amber-2); }
 .fs-seg[data-state="failed"],
 .fs-seg[data-state="timeout"] { background: var(--danger); }
 .fs-seg[data-state="stopped"] { background: var(--amber-2); }

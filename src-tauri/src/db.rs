@@ -66,7 +66,26 @@ pub struct PluginRunRow {
     pub rows: Option<i64>,
     pub duration_ms: Option<i64>,
     pub ok: bool,
+    /// True only when a typed parser produced rows for this plugin. Raw-only
+    /// runs stay false so questions never read silence as a clean result.
+    pub analyzed: bool,
     pub error: Option<String>,
+    /// Exact engine command line, including engine prefix arguments.
+    pub argv: Vec<String>,
+    pub engine_path: Option<String>,
+    pub engine_sha256: Option<String>,
+    pub engine_label: Option<String>,
+    pub vol_version: Option<String>,
+    pub symbols_dir: Option<String>,
+    pub offline: bool,
+    pub parallelism: Option<String>,
+    pub timeout_secs: Option<i64>,
+    pub raw_files: Vec<String>,
+    pub rows_truncated: bool,
+    /// Rows kept for typed parsing; rows holds the total produced.
+    pub kept_rows: Option<i64>,
+    /// True when the raw NDJSON stream hit its disk quota.
+    pub raw_truncated: bool,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -247,6 +266,7 @@ pub struct SealRow {
     /// JSON array of `{name, size, sha256}` for the exported reports.
     pub reports: String,
     pub seal_hash: String,
+    pub runs_sha256: String,
     pub signature: Option<String>,
     pub public_key: Option<String>,
     pub reopened_utc: Option<String>,
@@ -500,7 +520,7 @@ CREATE INDEX IF NOT EXISTS idx_flag_hits_case ON flag_hits(case_id);
 
 /// Schema version stored in `PRAGMA user_version`. Add a step to [`migrate`]
 /// and raise this together, never on its own.
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 14;
 
 /// The chain starts from a fixed, all-zero link so the first row is verifiable
 /// without a special case in the walker.
@@ -548,6 +568,29 @@ fn migrate(conn: &mut Connection) -> Result<(), String> {
         .map_err(|e| format!("تعذر قراءة إصدار المخطط: {e}"))?;
     if version >= SCHEMA_VERSION {
         return Ok(());
+    }
+
+    // Later migrations may rewrite rows of sealed cases (for example the
+    // analyzed backfill). Seal guards are reinstalled by `open` right after
+    // migration, so drop them for the duration of the schema upgrade.
+    {
+        let names: Vec<String> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT name FROM sqlite_master
+                     WHERE type = 'trigger' AND name LIKE 'seal_guard_%'",
+                )
+                .map_err(|e| format!("تعذر فحص حمايات الختم: {e}"))?;
+            let iter = stmt
+                .query_map([], |row| row.get(0))
+                .map_err(|e| e.to_string())?;
+            iter.collect::<Result<Vec<String>, _>>()
+                .map_err(|e| e.to_string())?
+        };
+        for name in names {
+            conn.execute_batch(&format!("DROP TRIGGER IF EXISTS \"{name}\";"))
+                .map_err(|e| format!("تعذر تحديث حمايات الختم: {e}"))?;
+        }
     }
 
     while version < SCHEMA_VERSION {
@@ -741,6 +784,28 @@ fn migrate(conn: &mut Connection) -> Result<(), String> {
                 )
                 .map_err(|e| format!("تعذر إنشاء جدول نتائج الأعلام: {e}"))?;
             }
+            12 => {
+                tx.execute_batch(
+                    "ALTER TABLE plugin_runs ADD COLUMN analyzed INTEGER NOT NULL DEFAULT 0;
+                     UPDATE plugin_runs SET analyzed = 1
+                     WHERE ok = 1 AND (
+                         plugin IN (
+                             'windows.pstree.PsTree', 'windows.pslist.PsList',
+                             'linux.pslist.PsList', 'mac.pslist.PsList',
+                             'windows.cmdline.CmdLine', 'windows.netscan.NetScan',
+                             'windows.netstat.NetStat', 'linux.sockstat.Sockstat',
+                             'mac.netstat.Netstat', 'windows.info.Info'
+                         ) OR lower(plugin) LIKE '%malfind%'
+                     );",
+                )
+                .map_err(|e| format!("تعذر تمييز نتائج المحللات: {e}"))?;
+            }
+            13 => {
+                add_columns_to(&tx, &PROVENANCE_COLUMNS)?;
+            }
+            14 => {
+                add_columns_to(&tx, &TRUNCATION_COLUMNS)?;
+            }
             other => return Err(format!("ترحيل غير معروف: {other}")),
         }
         tx.pragma_update(None, "user_version", step)
@@ -752,8 +817,39 @@ fn migrate(conn: &mut Connection) -> Result<(), String> {
     Ok(())
 }
 
+/// Run provenance columns (H-09) plus the seal's binding to the run set.
+const PROVENANCE_COLUMNS: [(&str, &str, &str); 12] = [
+    ("plugin_runs", "argv_json", "TEXT NOT NULL DEFAULT '[]'"),
+    ("plugin_runs", "engine_path", "TEXT"),
+    ("plugin_runs", "engine_sha256", "TEXT"),
+    ("plugin_runs", "engine_label", "TEXT"),
+    ("plugin_runs", "vol_version", "TEXT"),
+    ("plugin_runs", "symbols_dir", "TEXT"),
+    ("plugin_runs", "offline", "INTEGER NOT NULL DEFAULT 0"),
+    ("plugin_runs", "parallelism", "TEXT"),
+    ("plugin_runs", "timeout_secs", "INTEGER"),
+    ("plugin_runs", "raw_files", "TEXT NOT NULL DEFAULT '[]'"),
+    (
+        "plugin_runs",
+        "rows_truncated",
+        "INTEGER NOT NULL DEFAULT 0",
+    ),
+    ("case_seals", "runs_sha256", "TEXT NOT NULL DEFAULT ''"),
+];
+
+/// Truncation visibility columns (L-01): rows kept vs total, and raw stream
+/// quota flag.
+const TRUNCATION_COLUMNS: [(&str, &str, &str); 2] = [
+    ("plugin_runs", "kept_rows", "INTEGER"),
+    ("plugin_runs", "raw_truncated", "INTEGER NOT NULL DEFAULT 0"),
+];
+
 fn add_columns(conn: &Connection) -> Result<(), String> {
-    for (table, column, decl) in ADDED_COLUMNS {
+    add_columns_to(conn, &ADDED_COLUMNS)
+}
+
+fn add_columns_to(conn: &Connection, columns: &[(&str, &str, &str)]) -> Result<(), String> {
+    for (table, column, decl) in columns {
         let exists: bool = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
@@ -810,6 +906,92 @@ fn chain_existing_audit(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+/// Installs database-level guards that make a sealed case immutable even if a
+/// new command or write path forgets to call `ensure_open`.
+///
+/// The checks live in SQLite triggers rather than only in Rust so every
+/// INSERT/UPDATE/DELETE against a case-scoped table is covered. Reopening and
+/// restoring are the only audit actions allowed while a case is sealed.
+fn install_seal_guards(conn: &Connection) -> Result<(), String> {
+    const TABLES: [&str; 15] = [
+        "assessments",
+        "evtx_events",
+        "file_hashes",
+        "findings",
+        "flag_hits",
+        "info_rows",
+        "mem",
+        "net",
+        "notes",
+        "persistence_findings",
+        "plugin_runs",
+        "procs",
+        "scan_plans",
+        "timeline",
+        "yara_matches",
+    ];
+    let locked = "القضية مختومة؛ أعد فتحها بسبب مكتوب قبل أي تعديل.";
+    let mut sql = String::from(
+        r#"
+        DROP TRIGGER IF EXISTS seal_guard_cases_update;
+        CREATE TRIGGER seal_guard_cases_update
+        BEFORE UPDATE OF status, os_name, os_family ON cases
+        WHEN OLD.sealed_utc IS NOT NULL
+        BEGIN
+            SELECT RAISE(ABORT, 'القضية مختومة؛ أعد فتحها بسبب مكتوب قبل أي تعديل.');
+        END;
+
+        DROP TRIGGER IF EXISTS seal_guard_audit_insert;
+        CREATE TRIGGER seal_guard_audit_insert
+        BEFORE INSERT ON audit
+        WHEN NEW.case_id IS NOT NULL
+         AND NEW.action NOT IN ('case.reopen', 'case.restored', 'package.export')
+         AND EXISTS (
+             SELECT 1 FROM cases
+             WHERE id = NEW.case_id AND sealed_utc IS NOT NULL
+         )
+        BEGIN
+            SELECT RAISE(ABORT, 'القضية مختومة؛ أعد فتحها بسبب مكتوب قبل أي تعديل.');
+        END;
+        "#,
+    );
+    // Keep the trigger definitions in one place: dropping and recreating on
+    // open applies wording or coverage changes to existing databases.
+    for table in TABLES {
+        for (op, old_ref, new_ref) in [
+            ("INSERT", "", "NEW"),
+            ("UPDATE", "OLD", "NEW"),
+            ("DELETE", "OLD", ""),
+        ] {
+            let name = format!("seal_guard_{table}_{}", op.to_ascii_lowercase());
+            let sealed = |row: &str| {
+                format!(
+                    "({row}.case_id IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM cases
+                        WHERE id = {row}.case_id AND sealed_utc IS NOT NULL
+                    ))"
+                )
+            };
+            let condition = match (old_ref.is_empty(), new_ref.is_empty()) {
+                (true, false) => sealed(new_ref),
+                (false, true) => sealed(old_ref),
+                _ => format!("{} OR {}", sealed(old_ref), sealed(new_ref)),
+            };
+            sql.push_str(&format!(
+                "DROP TRIGGER IF EXISTS {name};
+                 CREATE TRIGGER {name}
+                 BEFORE {op} ON {table}
+                 WHEN {condition}
+                 BEGIN
+                     SELECT RAISE(ABORT, '{locked}');
+                 END;\n"
+            ));
+        }
+    }
+    conn.execute_batch(&sql)
+        .map_err(|e| format!("تعذر تثبيت حماية القضايا المختومة: {e}"))
+}
+
 pub fn open(path: &Path) -> Result<Connection, String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("تعذر إنشاء مجلد قاعدة البيانات: {e}"))?;
@@ -818,6 +1000,7 @@ pub fn open(path: &Path) -> Result<Connection, String> {
     conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
         .map_err(|e| format!("تعذر تهيئة قاعدة البيانات: {e}"))?;
     migrate(&mut conn)?;
+    install_seal_guards(&conn)?;
     // Databases written before the index existed get it filled on first open;
     // an interrupted pass is harmless because every rebuild is idempotent.
     ensure_search_index(&conn)?;
@@ -1075,10 +1258,139 @@ pub fn insert_run(
     ok: bool,
     error: Option<&str>,
 ) -> Result<i64, String> {
+    insert_run_with_analysis(
+        conn,
+        case_id,
+        plugin,
+        started_utc,
+        finished_utc,
+        exit_code,
+        rows,
+        duration_ms,
+        ok,
+        error,
+        ok,
+    )
+}
+
+/// Records a run whose output was stored but not parsed into typed rows.
+#[allow(clippy::too_many_arguments)]
+pub fn insert_unparsed_run(
+    conn: &Connection,
+    case_id: &str,
+    plugin: &str,
+    started_utc: &str,
+    finished_utc: &str,
+    exit_code: i64,
+    rows: i64,
+    duration_ms: i64,
+    ok: bool,
+    error: Option<&str>,
+) -> Result<i64, String> {
+    insert_run_with_analysis(
+        conn,
+        case_id,
+        plugin,
+        started_utc,
+        finished_utc,
+        exit_code,
+        rows,
+        duration_ms,
+        ok,
+        error,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn insert_run_with_analysis(
+    conn: &Connection,
+    case_id: &str,
+    plugin: &str,
+    started_utc: &str,
+    finished_utc: &str,
+    exit_code: i64,
+    rows: i64,
+    duration_ms: i64,
+    ok: bool,
+    error: Option<&str>,
+    analyzed: bool,
+) -> Result<i64, String> {
     conn.execute(
-        "INSERT INTO plugin_runs (case_id, plugin, started_utc, finished_utc, exit_code, rows, duration_ms, ok, error)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![case_id, plugin, started_utc, finished_utc, exit_code, rows, duration_ms, if ok { 1 } else { 0 }, error],
+        "INSERT INTO plugin_runs (case_id, plugin, started_utc, finished_utc, exit_code, rows, duration_ms, ok, analyzed, error)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            case_id,
+            plugin,
+            started_utc,
+            finished_utc,
+            exit_code,
+            rows,
+            duration_ms,
+            if ok { 1 } else { 0 },
+            if analyzed { 1 } else { 0 },
+            error
+        ],
+    )
+    .map_err(|e| format!("تعذر حفظ نتيجة الإضافة: {e}"))?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Inserts a run with full provenance. Unlike [`insert_run`], every real
+/// plugin invocation (info, scan, dump, YARA) must call this so the report and
+/// the seal can bind the exact argv, engine and raw files that produced rows.
+#[allow(clippy::too_many_arguments)]
+pub fn insert_run_provenance(
+    conn: &Connection,
+    case_id: &str,
+    plugin: &str,
+    started_utc: &str,
+    finished_utc: &str,
+    exit_code: i64,
+    rows: i64,
+    duration_ms: i64,
+    ok: bool,
+    analyzed: bool,
+    error: Option<&str>,
+    prov: &crate::vol::RunProvenance,
+) -> Result<i64, String> {
+    let argv_json = serde_json::to_string(&prov.argv).unwrap_or_else(|_| "[]".to_string());
+    let raw_files = serde_json::to_string(&prov.raw_files).unwrap_or_else(|_| "[]".to_string());
+    conn.execute(
+        "INSERT INTO plugin_runs (
+            case_id, plugin, started_utc, finished_utc, exit_code, rows, duration_ms,
+            ok, analyzed, error, argv_json, engine_path, engine_sha256, engine_label,
+            vol_version, symbols_dir, offline, parallelism, timeout_secs, raw_files,
+            rows_truncated, kept_rows, raw_truncated
+         ) VALUES (
+            ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+            ?17, ?18, ?19, ?20, ?21, ?22, ?23
+         )",
+        params![
+            case_id,
+            plugin,
+            started_utc,
+            finished_utc,
+            exit_code,
+            rows,
+            duration_ms,
+            if ok { 1 } else { 0 },
+            if analyzed { 1 } else { 0 },
+            error,
+            argv_json,
+            prov.engine_path,
+            prov.engine_sha256,
+            prov.engine_label,
+            prov.vol_version,
+            prov.symbols_dir,
+            if prov.offline { 1 } else { 0 },
+            prov.parallelism,
+            prov.timeout_secs,
+            raw_files,
+            if prov.rows_truncated { 1 } else { 0 },
+            prov.kept_rows,
+            if prov.raw_truncated { 1 } else { 0 },
+        ],
     )
     .map_err(|e| format!("تعذر حفظ نتيجة الإضافة: {e}"))?;
     Ok(conn.last_insert_rowid())
@@ -1087,12 +1399,17 @@ pub fn insert_run(
 pub fn runs(conn: &Connection, case_id: &str) -> Result<Vec<PluginRunRow>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, plugin, started_utc, finished_utc, exit_code, rows, duration_ms, ok, error
+            "SELECT id, plugin, started_utc, finished_utc, exit_code, rows, duration_ms, ok,
+                    analyzed, error, argv_json, engine_path, engine_sha256, engine_label,
+                    vol_version, symbols_dir, offline, parallelism, timeout_secs, raw_files,
+                    rows_truncated, kept_rows, raw_truncated
              FROM plugin_runs WHERE case_id = ?1 ORDER BY id ASC",
         )
         .map_err(|e| e.to_string())?;
     let items = stmt
         .query_map(params![case_id], |row| {
+            let argv_json: Option<String> = row.get(10)?;
+            let raw_json: Option<String> = row.get(19)?;
             Ok(PluginRunRow {
                 id: row.get(0)?,
                 plugin: row.get(1)?,
@@ -1102,13 +1419,73 @@ pub fn runs(conn: &Connection, case_id: &str) -> Result<Vec<PluginRunRow>, Strin
                 rows: row.get(5)?,
                 duration_ms: row.get(6)?,
                 ok: row.get::<_, i64>(7)? != 0,
-                error: row.get(8)?,
+                analyzed: row.get::<_, i64>(8)? != 0,
+                error: row.get(9)?,
+                argv: argv_json
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str(s).ok())
+                    .unwrap_or_default(),
+                engine_path: row.get(11)?,
+                engine_sha256: row.get(12)?,
+                engine_label: row.get(13)?,
+                vol_version: row.get(14)?,
+                symbols_dir: row.get(15)?,
+                offline: row.get::<_, i64>(16)? != 0,
+                parallelism: row.get(17)?,
+                timeout_secs: row.get(18)?,
+                raw_files: raw_json
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str(s).ok())
+                    .unwrap_or_default(),
+                rows_truncated: row.get::<_, i64>(20)? != 0,
+                kept_rows: row.get(21)?,
+                raw_truncated: row.get::<_, i64>(22)? != 0,
             })
         })
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
     Ok(items)
+}
+
+/// Removes typed results previously produced by a plugin after a rerun fails.
+/// Leaving them would make a failed run look like it still backs the data.
+pub fn clear_plugin_results(conn: &Connection, case_id: &str, plugin: &str) -> Result<(), String> {
+    let lower = plugin.to_ascii_lowercase();
+    if lower.contains("pslist") || lower.contains("pstree") {
+        conn.execute(
+            "DELETE FROM procs WHERE case_id = ?1 AND source_plugin = ?2",
+            params![case_id, plugin],
+        )
+        .map_err(|e| format!("تعذر مسح نتائج العمليات القديمة: {e}"))?;
+        conn.execute(
+            "DELETE FROM timeline WHERE case_id = ?1 AND kind != 'event'",
+            params![case_id],
+        )
+        .map_err(|e| format!("تعذر مسح الخط الزمني القديم: {e}"))?;
+    } else if lower.contains("cmdline") {
+        conn.execute(
+            "UPDATE procs SET cmd = NULL WHERE case_id = ?1",
+            params![case_id],
+        )
+        .map_err(|e| format!("تعذر مسح سطور الأوامر القديمة: {e}"))?;
+    } else if lower.contains("netscan") || lower.contains("netstat") || lower.contains("sockstat") {
+        conn.execute(
+            "DELETE FROM net WHERE case_id = ?1 AND source_plugin = ?2",
+            params![case_id, plugin],
+        )
+        .map_err(|e| format!("تعذر مسح نتائج الشبكة القديمة: {e}"))?;
+    } else if lower.contains("malfind") {
+        conn.execute(
+            "DELETE FROM mem WHERE case_id = ?1 AND source_plugin = ?2",
+            params![case_id, plugin],
+        )
+        .map_err(|e| format!("تعذر مسح نتائج الذاكرة القديمة: {e}"))?;
+    } else if lower == "windows.info.info" {
+        conn.execute("DELETE FROM info_rows WHERE case_id = ?1", params![case_id])
+            .map_err(|e| format!("تعذر مسح معلومات النظام القديمة: {e}"))?;
+    }
+    Ok(())
 }
 
 pub fn replace_procs(conn: &mut Connection, case_id: &str, rows: &[ProcRow]) -> Result<(), String> {
@@ -1494,6 +1871,47 @@ pub fn audit_chain_rows(conn: &Connection) -> Result<Vec<ChainRow>, String> {
     Ok(rows)
 }
 
+/// Audit rows for one case, re-linked as a self-contained chain rooted at
+/// CHAIN_SEED. The stored hash columns belong to the global chain, so a package
+/// can carry a verifiable per-case subchain without exporting other cases.
+pub fn audit_case_chain_rows(conn: &Connection, case_id: &str) -> Result<Vec<ChainRow>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, utc, action, detail FROM audit
+             WHERE case_id = ?1 ORDER BY id ASC",
+        )
+        .map_err(|e| format!("تعذر قراءة سلسلة القضية: {e}"))?;
+    let raw = stmt
+        .query_map([case_id], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })
+        .map_err(|e| format!("تعذر قراءة سلسلة القضية: {e}"))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| format!("تعذر قراءة سلسلة القضية: {e}"))?;
+
+    let mut prev = CHAIN_SEED.to_string();
+    let mut rows = Vec::with_capacity(raw.len());
+    for (id, utc, action, detail) in raw {
+        let hash = audit_hash(&prev, id, &utc, case_id, &action, &detail);
+        rows.push(ChainRow {
+            id,
+            case_id: case_id.to_string(),
+            utc,
+            action,
+            detail,
+            prev_hash: prev.clone(),
+            hash: hash.clone(),
+        });
+        prev = hash;
+    }
+    Ok(rows)
+}
+
 pub fn audit(
     conn: &Connection,
     case_id: Option<&str>,
@@ -1627,13 +2045,14 @@ pub fn insert_seal(
     chain_head: &str,
     reports: &str,
     seal_hash: &str,
+    runs_sha256: &str,
     signature: Option<&str>,
     public_key: Option<&str>,
 ) -> Result<i64, String> {
     conn.execute(
-        "INSERT INTO case_seals (case_id, sealed_utc, chain_head, reports, seal_hash, signature, public_key)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![case_id, sealed_utc, chain_head, reports, seal_hash, signature, public_key],
+        "INSERT INTO case_seals (case_id, sealed_utc, chain_head, reports, seal_hash, runs_sha256, signature, public_key)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![case_id, sealed_utc, chain_head, reports, seal_hash, runs_sha256, signature, public_key],
     )
     .map_err(|e| format!("تعذر حفظ ختم القضية: {e}"))?;
     Ok(conn.last_insert_rowid())
@@ -1642,7 +2061,7 @@ pub fn insert_seal(
 /// The seal that is still in force (not reopened), if any.
 pub fn open_seal(conn: &Connection, case_id: &str) -> Result<Option<SealRow>, String> {
     conn.query_row(
-        "SELECT id, case_id, sealed_utc, chain_head, reports, seal_hash, signature, public_key, reopened_utc, reopen_reason
+        "SELECT id, case_id, sealed_utc, chain_head, reports, seal_hash, runs_sha256, signature, public_key, reopened_utc, reopen_reason
          FROM case_seals WHERE case_id = ?1 AND reopened_utc IS NULL
          ORDER BY id DESC LIMIT 1",
         params![case_id],
@@ -1654,10 +2073,11 @@ pub fn open_seal(conn: &Connection, case_id: &str) -> Result<Option<SealRow>, St
                 chain_head: row.get(3)?,
                 reports: row.get(4)?,
                 seal_hash: row.get(5)?,
-                signature: row.get(6)?,
-                public_key: row.get(7)?,
-                reopened_utc: row.get(8)?,
-                reopen_reason: row.get(9)?,
+                runs_sha256: row.get(6)?,
+                signature: row.get(7)?,
+                public_key: row.get(8)?,
+                reopened_utc: row.get(9)?,
+                reopen_reason: row.get(10)?,
             })
         },
     )
@@ -2952,6 +3372,235 @@ mod tests {
         // Reopening must not re-run anything or reset the version.
         drop(conn);
         assert_eq!(version(&open(&db).unwrap()), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn runs_record_whether_the_output_was_analyzed() {
+        let (conn, _dir) = tmp_db("analyzed-flag");
+        insert_case(&conn, &sample("FS-ANALYZED")).unwrap();
+        insert_run(
+            &conn,
+            "FS-ANALYZED",
+            "windows.pslist.PsList",
+            "t0",
+            "t1",
+            0,
+            10,
+            100,
+            true,
+            None,
+        )
+        .unwrap();
+        insert_unparsed_run(
+            &conn,
+            "FS-ANALYZED",
+            "windows.malware.psxview.PsXView",
+            "t0",
+            "t1",
+            0,
+            4,
+            100,
+            true,
+            None,
+        )
+        .unwrap();
+        insert_run(
+            &conn,
+            "FS-ANALYZED",
+            "windows.netscan.NetScan",
+            "t0",
+            "t1",
+            1,
+            0,
+            100,
+            false,
+            Some("failed"),
+        )
+        .unwrap();
+
+        let rows = runs(&conn, "FS-ANALYZED").unwrap();
+        let find = |plugin: &str| rows.iter().find(|r| r.plugin == plugin).unwrap();
+        assert!(find("windows.pslist.PsList").analyzed);
+        let raw = find("windows.malware.psxview.PsXView");
+        assert!(raw.ok && !raw.analyzed);
+        assert!(!find("windows.netscan.NetScan").analyzed);
+    }
+
+    #[test]
+    fn clear_plugin_results_removes_stale_rows_of_a_failed_plugin() {
+        let (conn, _dir) = tmp_db("clear-results");
+        insert_case(&conn, &sample("FS-CLEAR")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO procs (case_id, seq, pid, ppid, name, cmd, source_plugin) VALUES
+               ('FS-CLEAR', 0, 4, 0, 'System', 'x', 'windows.pslist.PsList'),
+               ('FS-CLEAR', 1, 8, 4, 'evil.exe', 'y', 'windows.pstree.PsTree');
+             INSERT INTO timeline (case_id, seq, utc, kind, label, source, tone) VALUES
+               ('FS-CLEAR', 0, 't', 'process', 'p', 's', 'info'),
+               ('FS-CLEAR', 1, 't', 'event', 'e', 's', 'info');
+             INSERT INTO net (case_id, seq, owner, pid, proto, local_addr, local_port, foreign_addr, foreign_port, state, source_plugin) VALUES
+               ('FS-CLEAR', 0, 'evil.exe', 8, 'tcp', '127.0.0.1', 1, '8.8.8.8', 53, 'est', 'windows.netscan.NetScan');
+             INSERT INTO mem (case_id, seq, pid, process, protection, start_vpn, end_vpn, source_plugin) VALUES
+               ('FS-CLEAR', 0, 8, 'evil.exe', 'RWX', '0', '1', 'windows.malware.malfind.Malfind');
+             INSERT INTO info_rows (case_id, key, value) VALUES ('FS-CLEAR', 'NtBuildLab', '1');",
+        )
+        .unwrap();
+
+        clear_plugin_results(&conn, "FS-CLEAR", "windows.pslist.PsList").unwrap();
+        assert_eq!(procs(&conn, "FS-CLEAR").unwrap().len(), 1);
+        assert_eq!(timeline(&conn, "FS-CLEAR").unwrap().len(), 1);
+        assert_eq!(timeline(&conn, "FS-CLEAR").unwrap()[0].kind, "event");
+
+        clear_plugin_results(&conn, "FS-CLEAR", "windows.netscan.NetScan").unwrap();
+        assert!(net(&conn, "FS-CLEAR").unwrap().is_empty());
+        clear_plugin_results(&conn, "FS-CLEAR", "windows.malware.malfind.Malfind").unwrap();
+        assert!(mem(&conn, "FS-CLEAR").unwrap().is_empty());
+        clear_plugin_results(&conn, "FS-CLEAR", "windows.cmdline.CmdLine").unwrap();
+        assert!(procs(&conn, "FS-CLEAR").unwrap()[0].cmd.is_none());
+        clear_plugin_results(&conn, "FS-CLEAR", "windows.info.Info").unwrap();
+        assert!(info_rows(&conn, "FS-CLEAR").unwrap().is_empty());
+    }
+
+    #[test]
+    fn migration_twelve_backfills_only_analyzed_plugins() {
+        let (conn, dir) = tmp_db("v11-analyzed");
+        insert_case(&conn, &sample("FS-V11")).unwrap();
+        for (plugin, ok) in [
+            ("windows.pslist.PsList", true),
+            ("windows.malware.malfind.Malfind", true),
+            ("windows.malware.psxview.PsXView", true),
+            ("windows.malware.ldrmodules.LdrModules", true),
+            ("windows.netscan.NetScan", false),
+        ] {
+            insert_run(
+                &conn,
+                "FS-V11",
+                plugin,
+                "t0",
+                "t1",
+                if ok { 0 } else { 1 },
+                0,
+                10,
+                ok,
+                None,
+            )
+            .unwrap();
+        }
+        // Reshape it into the version-11 database: no analyzed column yet.
+        conn.execute_batch("ALTER TABLE plugin_runs DROP COLUMN analyzed;")
+            .unwrap();
+        conn.pragma_update(None, "user_version", 11).unwrap();
+        drop(conn);
+
+        let conn = open(&dir.join("test.db")).unwrap();
+        assert_eq!(version(&conn), SCHEMA_VERSION);
+        let rows = runs(&conn, "FS-V11").unwrap();
+        let analyzed = |plugin: &str| rows.iter().find(|r| r.plugin == plugin).unwrap().analyzed;
+        assert!(analyzed("windows.pslist.PsList"));
+        assert!(analyzed("windows.malware.malfind.Malfind"));
+        assert!(!analyzed("windows.malware.psxview.PsXView"));
+        assert!(!analyzed("windows.malware.ldrmodules.LdrModules"));
+        assert!(!analyzed("windows.netscan.NetScan"));
+    }
+
+    #[test]
+    fn provenance_round_trips_through_runs() {
+        let (conn, _dir) = tmp_db("provenance");
+        insert_case(&conn, &sample("FS-PROV")).unwrap();
+        let prov = crate::vol::RunProvenance {
+            argv: vec!["-r".into(), "jsonl".into(), "windows.pslist.PsList".into()],
+            engine_path: Some("C:\\vol\\vol.exe".into()),
+            engine_sha256: Some("a".repeat(64)),
+            engine_label: Some("external".into()),
+            vol_version: Some("2.28.2".into()),
+            symbols_dir: Some("C:\\sym".into()),
+            offline: true,
+            parallelism: Some("threads=2".into()),
+            timeout_secs: Some(900),
+            raw_files: vec!["raw/windows.pslist.PsList.jsonl".into()],
+            rows_truncated: true,
+            kept_rows: Some(10),
+            raw_truncated: true,
+        };
+        insert_run_provenance(
+            &conn,
+            "FS-PROV",
+            "windows.pslist.PsList",
+            "t0",
+            "t1",
+            0,
+            12,
+            340,
+            true,
+            true,
+            None,
+            &prov,
+        )
+        .unwrap();
+        let rows = runs(&conn, "FS-PROV").unwrap();
+        assert_eq!(rows.len(), 1);
+        let run = &rows[0];
+        assert_eq!(run.argv, prov.argv);
+        assert_eq!(run.engine_path, prov.engine_path);
+        assert_eq!(run.engine_sha256, prov.engine_sha256);
+        assert_eq!(run.engine_label, prov.engine_label);
+        assert_eq!(run.vol_version, prov.vol_version);
+        assert_eq!(run.symbols_dir, prov.symbols_dir);
+        assert!(run.offline);
+        assert_eq!(run.parallelism, prov.parallelism);
+        assert_eq!(run.timeout_secs, Some(900));
+        assert_eq!(run.raw_files, prov.raw_files);
+        assert!(run.rows_truncated);
+        assert_eq!(run.kept_rows, Some(10));
+        assert!(run.raw_truncated);
+        assert_eq!(run.rows, Some(12));
+    }
+
+    #[test]
+    fn migration_thirteen_adds_provenance_with_safe_defaults() {
+        let (conn, dir) = tmp_db("v12-provenance");
+        insert_case(&conn, &sample("FS-V12")).unwrap();
+        // Reshape it into the version-12 database: no provenance columns yet.
+        for column in [
+            "argv_json",
+            "engine_path",
+            "engine_sha256",
+            "engine_label",
+            "vol_version",
+            "symbols_dir",
+            "offline",
+            "parallelism",
+            "timeout_secs",
+            "raw_files",
+            "rows_truncated",
+            "kept_rows",
+            "raw_truncated",
+        ] {
+            conn.execute_batch(&format!("ALTER TABLE plugin_runs DROP COLUMN {column};"))
+                .unwrap();
+        }
+        conn.execute_batch("ALTER TABLE case_seals DROP COLUMN runs_sha256;")
+            .unwrap();
+        conn.execute(
+            "INSERT INTO plugin_runs (case_id, plugin, started_utc, finished_utc, exit_code, rows, duration_ms, ok, analyzed, error)
+             VALUES ('FS-V12', 'windows.pslist.PsList', 't0', 't1', 0, 2, 10, 1, 1, NULL)",
+            [],
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 12).unwrap();
+        drop(conn);
+
+        let conn = open(&dir.join("test.db")).unwrap();
+        assert_eq!(version(&conn), SCHEMA_VERSION);
+        let rows = runs(&conn, "FS-V12").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].argv.is_empty());
+        assert!(rows[0].raw_files.is_empty());
+        assert!(!rows[0].offline);
+        assert!(!rows[0].rows_truncated);
+        assert!(rows[0].kept_rows.is_none());
+        assert!(!rows[0].raw_truncated);
+        assert!(rows[0].engine_sha256.is_none());
+        assert!(has_column(&conn, "case_seals", "runs_sha256"));
     }
 
     #[test]

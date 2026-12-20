@@ -72,7 +72,6 @@ function StoredMatchRow({ index, style, rows, ariaAttributes }: RowComponentProp
 export function YaraPanel() {
   const { lang, settings } = useStore();
   const { cases, refreshCases } = useCases();
-  const ar = lang === "ar";
   const [status, setStatus] = useState<ipc.YaraStatus | null>(null);
   const [statusBusy, setStatusBusy] = useState(false);
   const [rulesPath, setRulesPath] = useState("");
@@ -166,7 +165,7 @@ export function YaraPanel() {
     } finally {
       setStatusBusy(false);
     }
-  }, [ar, settings.volPath]);
+  }, [lang, settings.volPath]);
 
   useEffect(() => {
     void checkStatus();
@@ -452,11 +451,11 @@ export function YaraPanel() {
                   background: "var(--well)",
                 }}
               >
-                <span>Rule</span>
-                <span>Offset</span>
-                <span>PID</span>
-                <span>Process</span>
-                <span>Value</span>
+                <span>{t(lang, "col-rule")}</span>
+                <span>{t(lang, "col-offset")}</span>
+                <span>{t(lang, "col-pid")}</span>
+                <span>{t(lang, "col-process")}</span>
+                <span>{t(lang, "col-value")}</span>
               </div>
               {/* Only the visible rows are mounted: 15k+ matches keep the panel responsive. */}
               {storedRows.length === 0 ? (
@@ -511,12 +510,12 @@ export function YaraPanel() {
               <table dir="ltr" style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--mono)", fontSize: 11.5, textAlign: "left" }}>
                 <thead>
                   <tr style={{ color: "var(--ink-4)" }}>
-                    <th className="th">Offset</th>
-                    <th className="th">Rule</th>
-                    <th className="th">Component</th>
-                    <th className="th">PID</th>
-                    <th className="th">ImageFileName</th>
-                    <th className="th">Value</th>
+                    <th className="th">{t(lang, "col-offset")}</th>
+                    <th className="th">{t(lang, "col-rule")}</th>
+                    <th className="th">{t(lang, "col-component")}</th>
+                    <th className="th">{t(lang, "col-pid")}</th>
+                    <th className="th">{t(lang, "col-image-file-name")}</th>
+                    <th className="th">{t(lang, "col-value")}</th>
                   </tr>
                 </thead>
                 <tbody>

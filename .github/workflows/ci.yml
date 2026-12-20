@@ -50,6 +50,8 @@ jobs:
       # installs with --require-hashes, and writes engine/manifest.json.
       - name: Build the bundled engine
         shell: powershell
+        env:
+          VEXORA_ENGINE_SIGNING_KEY: ${{ secrets.VEXORA_ENGINE_SIGNING_KEY }}
         run: ./scripts/fetch-engine.ps1
 
       - name: Engine sanity
@@ -176,6 +178,8 @@ jobs:
 
       - name: Build the bundled engine
         shell: powershell
+        env:
+          VEXORA_ENGINE_SIGNING_KEY: ${{ secrets.VEXORA_ENGINE_SIGNING_KEY }}
         run: ./scripts/fetch-engine.ps1
 
       - name: Download the test image and check its hash

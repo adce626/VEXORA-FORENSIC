@@ -1,5 +1,6 @@
 //! YARA scans: engine diagnosis, analyst-chosen rules, and stored matches.
 use crate::case::{lock, AppState};
+use crate::csv::csv_cell;
 use crate::db;
 use crate::{hash, timefmt, vol};
 use serde::{Deserialize, Serialize};
@@ -162,7 +163,7 @@ pub fn yara_export_csv(
         out.push('\n');
     }
 
-    let path = std::path::PathBuf::from(path.trim().trim_matches('"'));
+    let path = crate::fs_scope::ensure_export_path(&path, &conn)?;
 
     std::fs::write(&path, out.as_bytes()).map_err(|e| format!("تعذر كتابة ملف CSV: {e}"))?;
 
@@ -208,6 +209,9 @@ pub struct YaraFileScanInput {
     pub paths: Option<Vec<String>>,
     #[serde(default)]
     pub max_files: Option<usize>,
+    /// Timeout in seconds for the file scan helper (default 300, clamped 5..3600).
+    #[serde(default)]
+    pub timeout_secs: Option<u64>,
 }
 
 #[derive(Serialize, Clone)]
@@ -233,18 +237,12 @@ pub struct YaraFileScanResult {
     pub note: String,
 }
 
-static YARA_TMP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-fn yara_tmp(ext: &str) -> PathBuf {
-    let n = YARA_TMP.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    std::env::temp_dir().join(format!("vexora-yara-{}-{}.{}", std::process::id(), n, ext))
-}
-
 /// The bundled engine runs on its own Python; a user-supplied `vol.exe` may not,
 /// so fall back to `python` on PATH when the bundled interpreter is unavailable.
 fn yara_python(vol_path: &str) -> Result<PathBuf, String> {
     if let Ok(engine) = vol::resolve_engine(vol_path) {
         if !engine.prefix.is_empty() {
+            vol::check_engine_integrity(&engine)?;
             return Ok(engine.program);
         }
         if let Some(dir) = PathBuf::from(&engine.label).parent() {
@@ -290,15 +288,19 @@ pub async fn yara_scan_files(
         db::get_case(&conn, &input.case_id)?
             .ok_or_else(|| format!("القضية غير موجودة: {}", input.case_id))?;
     }
-
+    let control = state.scan.begin_aux("yara_files", &input.case_id)?;
     let python = yara_python(&input.vol_path)?;
-    let script = yara_tmp("py");
-    let out = yara_tmp("json");
+    let temp = tempfile::Builder::new()
+        .prefix("vexora-yara-")
+        .tempdir()
+        .map_err(|e| format!("تعذر إنشاء مجلد مؤقت لفحص YARA: {e}"))?;
+    let script = temp.path().join("scan.py");
+    let out = temp.path().join("out.json");
     let paths_file = input
         .paths
         .as_ref()
         .filter(|p| !p.is_empty())
-        .map(|_| yara_tmp("json"));
+        .map(|_| temp.path().join("paths.json"));
     std::fs::write(&script, YARA_FILE_SCAN_PY)
         .map_err(|e| format!("تعذر كتابة سكربت YARA: {e}"))?;
     if let (Some(file), Some(list)) = (&paths_file, &input.paths) {
@@ -340,12 +342,16 @@ pub async fn yara_scan_files(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let output = cmd
-        .output()
-        .map_err(|e| format!("تعذر تشغيل YARA-X: {e}"))?;
-    let _ = std::fs::remove_file(&script);
-    if let Some(p) = &paths_file {
-        let _ = std::fs::remove_file(p);
+    let timeout_secs = input.timeout_secs.unwrap_or(300).clamp(5, 3600);
+    let output = vol::run_captured(
+        &mut cmd,
+        std::time::Duration::from_secs(timeout_secs),
+        Some(&control),
+    )?;
+    if output.timed_out {
+        return Err(format!(
+            "انتهت مهلة فحص YARA للملفات بعد {timeout_secs} ثانية."
+        ));
     }
     if !output.status.success() {
         let tail: String = String::from_utf8_lossy(&output.stderr)
@@ -356,11 +362,9 @@ pub async fn yara_scan_files(
             .into_iter()
             .rev()
             .collect();
-        let _ = std::fs::remove_file(&out);
         return Err(format!("فشل فحص YARA للملفات: {tail}"));
     }
     let text = std::fs::read_to_string(&out).map_err(|e| format!("تعذر قراءة نتيجة YARA: {e}"))?;
-    let _ = std::fs::remove_file(&out);
     let parsed: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("نتيجة YARA غير صالحة: {e}"))?;
     let scanned = parsed["scanned"].as_u64().unwrap_or(0) as usize;
@@ -511,14 +515,6 @@ mod tests {
     }
 }
 
-fn csv_cell(value: &str) -> String {
-    if value.contains(',') || value.contains('"') || value.contains('\n') {
-        format!("\"{}\"", value.replace('"', "\"\""))
-    } else {
-        value.to_string()
-    }
-}
-
 /// Progress event sent to the UI while a scan runs.
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -648,6 +644,10 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
             .ok_or_else(|| format!("القضية غير موجودة: {}", input.case_id))?
     };
 
+    crate::case::verify_image_matches(&record)?;
+
+    let control = state.scan.begin_aux("yara", &record.id)?;
+
     // Refuse early with the exact `vol -vv -h` diagnosis instead of a bare import error.
 
     let help = vol::verbose_help(&input.vol_path)?;
@@ -660,6 +660,8 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
     }
 
     let engine = vol::resolve_engine(&input.vol_path)?;
+
+    let version = vol::probe(&input.vol_path).ok().map(|p| p.version);
 
     let case_dir = PathBuf::from(&record.case_dir);
 
@@ -677,6 +679,7 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
         timeout_secs: input.timeout_secs,
 
         raw_out: Some(raw_path.clone()),
+        raw_quota_bytes: None,
     };
 
     let image = PathBuf::from(&record.image_path);
@@ -727,7 +730,7 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
         &image,
         &opts,
         &extra,
-        Some(&state.scan),
+        Some(&control),
         sink,
     )?;
 
@@ -741,7 +744,17 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
 
         let conn = lock(&state)?;
 
-        let _ = db::insert_run(
+        let prov = vol::run_provenance(
+            &engine,
+            plugin,
+            &image,
+            &opts,
+            &extra,
+            version.as_deref(),
+            Some(&out),
+        );
+
+        let _ = db::insert_run_provenance(
             &conn,
             &record.id,
             plugin,
@@ -751,7 +764,9 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
             out.total_rows as i64,
             out.duration_ms as i64,
             false,
+            false,
             Some(&message),
+            &prov,
         );
 
         db::audit(&conn, Some(&record.id), "plugin.timeout", &message)?;
@@ -770,8 +785,44 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
             .rev()
             .collect();
 
-        return Err(format!("فشل تشغيل YARA (exit={}): {tail}", out.code));
+        let message = format!("فشل تشغيل YARA (exit={}): {tail}", out.code);
+        let conn = lock(&state)?;
+        let prov = vol::run_provenance(
+            &engine,
+            plugin,
+            &image,
+            &opts,
+            &extra,
+            version.as_deref(),
+            Some(&out),
+        );
+        let _ = db::insert_run_provenance(
+            &conn,
+            &record.id,
+            plugin,
+            &started,
+            &finished,
+            out.code as i64,
+            0,
+            out.duration_ms as i64,
+            false,
+            false,
+            Some(&message),
+            &prov,
+        );
+        db::audit(&conn, Some(&record.id), "plugin.failed", &message)?;
+        return Err(message);
     }
+
+    let prov = vol::run_provenance(
+        &engine,
+        plugin,
+        &image,
+        &opts,
+        &extra,
+        version.as_deref(),
+        Some(&out),
+    );
 
     let rows = out.rows_json;
 
@@ -844,7 +895,7 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
 
         let _ = db::rebuild_search(&conn, &record.id);
 
-        db::insert_run(
+        db::insert_run_provenance(
             &conn,
             &record.id,
             plugin,
@@ -854,7 +905,9 @@ fn yara_scan_blocking(app: AppHandle, input: YaraScanInput) -> Result<YaraScanRe
             rows.len() as i64,
             out.duration_ms as i64,
             true,
+            true,
             None,
+            &prov,
         )?;
 
         db::audit(

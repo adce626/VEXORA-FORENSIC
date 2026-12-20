@@ -4,7 +4,7 @@ import { useStore } from "../state/store";
 import { t } from "../i18n";
 
 /** True only inside the Tauri shell; the same UI also runs in a plain browser for reviews. */
-export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 type WinApi = {
   minimize: () => Promise<void>;

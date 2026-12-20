@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { duration, messages, pick, t } from "./i18n";
+import settingsSource from "./pages/SettingsPage.tsx?raw";
+import analysisSource from "./pages/AnalysisPage.tsx?raw";
+import questionsSource from "./pages/QuestionsPage.tsx?raw";
+import yaraSource from "./components/YaraPanel.tsx?raw";
 
 const placeholders = (text: string) =>
   [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
@@ -41,6 +45,43 @@ describe("i18n", () => {
     expect(duration("en", 45)).toBe("45 s");
     expect(duration("ar", 45)).toBe("45 ث");
     expect(duration("en", 0)).toBe("—");
+  });
+
+it("references only message keys that exist", () => {
+    const sources = {
+      settings: settingsSource,
+      analysis: analysisSource,
+      questions: questionsSource,
+      yara: yaraSource,
+    };
+    const missing = Object.entries(sources).flatMap(([name, source]) =>
+      [...source.matchAll(/\bt\(lang,\s*"([^"]+)"/g)]
+        .map((m) => m[1])
+        .filter((key) => !(key in messages))
+        .map((key) => `${name}:${key}`),
+    );
+    expect(missing).toEqual([]);
+  });
+
+  it("has no hardcoded English fields in the localized sections", () => {
+    const sources = [settingsSource, analysisSource, questionsSource, yaraSource].join("\n");
+    for (const literal of [
+      "Enrichment API keys",
+      "Save keys",
+      "Clear all",
+      ">OWNER<",
+      ">REMOTE<",
+      ">Start<",
+      ">End<",
+      ">Size<",
+      ">Protection<",
+      ">Time (UTC)<",
+      ">Provider<",
+      ">ImageFileName<",
+      ">PROCESS<",
+    ]) {
+      expect(sources).not.toContain(literal);
+    }
   });
 
   it("message catalogue snapshot", () => {

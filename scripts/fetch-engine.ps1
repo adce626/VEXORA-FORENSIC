@@ -10,7 +10,8 @@
 param(
     [string]$PyVersion = "3.12.10",
     [string]$Out = (Join-Path $PSScriptRoot "..\engine"),
-    [switch]$RebuildManifest
+    [switch]$RebuildManifest,
+    [string]$SigningKey = $env:VEXORA_ENGINE_SIGNING_KEY
 )
 
 $ErrorActionPreference = "Stop"
@@ -81,6 +82,29 @@ function Write-EngineManifest([string]$Root) {
         files            = $files
         created_utc      = (Get-Date).ToUniversalTime().ToString("o")
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifest -Encoding utf8
+
+    if ([string]::IsNullOrWhiteSpace($SigningKey)) {
+        throw "engine signing key required: pass -SigningKey <file> or set VEXORA_ENGINE_SIGNING_KEY (file path or 64 hex chars)"
+    }
+    $tempKey = $null
+    if ($SigningKey.Trim() -match '^[0-9a-fA-F]{64}$') {
+        $tempKey = Join-Path $env:TEMP "vexora-engine-signing-key.txt"
+        Set-Content -LiteralPath $tempKey -Value $SigningKey.Trim() -Encoding ascii -NoNewline
+        $keyPath = $tempKey
+    } else {
+        $keyPath = [System.IO.Path]::GetFullPath($SigningKey)
+        if (-not (Test-Path -LiteralPath $keyPath)) { throw "signing key not found: $keyPath" }
+    }
+    $verifyManifest = Join-Path $PSScriptRoot "..\verify\Cargo.toml"
+    try {
+        & cargo run --quiet --manifest-path $verifyManifest --bin sign-engine-manifest -- sign $manifest $keyPath
+        if ($LASTEXITCODE -ne 0) { throw "engine manifest signing failed (exit $LASTEXITCODE)" }
+    } finally {
+        if ($tempKey -and (Test-Path -LiteralPath $tempKey)) { Remove-Item -LiteralPath $tempKey -Force -ErrorAction SilentlyContinue }
+    }
+    $signed = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+    if (-not $signed.signature -or -not $signed.engine_sha256) { throw "signed manifest is missing signature fields" }
+    $aggregate = $signed.engine_sha256
 
     Write-Host ("manifest: {0} files, aggregate {1}" -f $files.Count, $aggregate)
     return $aggregate
