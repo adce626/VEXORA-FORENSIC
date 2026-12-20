@@ -9,6 +9,10 @@ target/
 node_modules/
 dist/
 
+# Local secrets, tokens and env files (keep the example template tracked)
+.env
+.env.local
+.env.*.local
 # Evidence files never belong in Git
 *.raw
 *.vmem
