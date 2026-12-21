@@ -146,7 +146,20 @@ if ($RebuildManifest) {
 }
 
 if (Test-Path (Join-Path $Out "python\python.exe")) {
-    Write-Host "engine already present: $Out"
+    # A cached engine is only reusable when its files match the manifest and
+    # the manifest carries the signed format the app pins. Otherwise an old
+    # unsigned cache would silently break the bundled-engine test and every
+    # runtime integrity check with a confusing failure far from the cause.
+    try {
+        $stored = Get-Content -LiteralPath $manifest -Raw -ErrorAction Stop | ConvertFrom-Json
+        if ($stored.signature_version -ne 1 -or [string]::IsNullOrWhiteSpace($stored.signature)) {
+            throw "manifest is unsigned or predates signature_version 1"
+        }
+        Test-EngineManifest $Out | Out-Null
+    } catch {
+        throw "engine already present at $Out but its manifest is not usable: $($_.Exception.Message). Delete engine/ and rebuild, or refresh it deliberately with -RebuildManifest and VEXORA_ENGINE_SIGNING_KEY."
+    }
+    Write-Host "engine already present and manifest verified: $Out"
     Write-Host "run with -RebuildManifest to refresh manifest.json after a change"
     exit 0
 }

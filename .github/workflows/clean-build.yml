@@ -26,7 +26,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: engine
-          key: vexora-engine-${{ runner.os }}-py3.12.10
+          key: vexora-engine-${{ runner.os }}-py3.12.10-${{ hashFiles('scripts/engine-requirements.txt') }}-${{ hashFiles('scripts/fetch-engine.ps1') }}
 
       - name: Fetch bundled Volatility engine
         env:
