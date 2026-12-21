@@ -7,6 +7,7 @@
 // or `tauri build` with TAURI_SIGNING_PRIVATE_KEY set). The manifest is uploaded
 // to the release as `latest.json` alongside the installer and .sig.
 import { readFileSync, writeFileSync } from "node:fs";
+import { basename } from "node:path";
 
 const [version, installer, sigPath, out] = process.argv.slice(2);
 if (!version || !installer || !sigPath || !out) {
@@ -15,7 +16,9 @@ if (!version || !installer || !sigPath || !out) {
 }
 
 const signature = readFileSync(sigPath, "utf8").trim();
-const installerName = installer.split(/[\/]/).pop();
+// CI runs on Windows and passes a full path with backslashes; basename()
+// normalises both separators so the download URL never embeds a local path.
+const installerName = basename(installer);
 const manifest = {
   version,
   notes: `VEXORA ${version}`,
