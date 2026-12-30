@@ -56,12 +56,23 @@ const EXPECTED_PARENT: Record<string, string[]> = {
   "svchost.exe": ["services.exe"],
   "spoolsv.exe": ["services.exe"],
   "explorer.exe": ["userinit.exe"],
-  "dwm.exe": ["winlogon.exe"],
   "logonui.exe": ["winlogon.exe"],
   "taskhostw.exe": ["svchost.exe", "services.exe"],
   "sihost.exe": ["svchost.exe"],
   "runtimebroker.exe": ["svchost.exe", "explorer.exe"],
 };
+
+/** dwm.exe moved from a service in svchost.exe to winlogon.exe in Windows 8. */
+function dwmParents(os: string | null | undefined): string[] {
+  const nt = /NT (\d+)(?:\.(\d+))?/.exec(os ?? "");
+  // The engine can also give the build text, such as "7601.24214.x86fre…".
+  const build = /^(\d{4,5})\./.exec(os ?? "");
+  if (!nt && !build) return ["winlogon.exe", "svchost.exe"];
+  const old = nt
+    ? Number(nt[1]) < 6 || (Number(nt[1]) === 6 && Number(nt[2] ?? 0) < 2)
+    : Number(build?.[1]) < 9200;
+  return old ? ["svchost.exe"] : ["winlogon.exe"];
+}
 
 /** Kernel and pseudo processes: not spawned by a user-mode parent. */
 const KERNEL_NAMES = new Set(["system", "registry", "memcompression", "idle", "secure system"]);
@@ -124,9 +135,10 @@ const fmt = (ms: number) => new Date(ms).toISOString().replace(".000", "");
 
 /**
  * Reads one case's process rows and returns the lineage anomalies. The input
- * is the stored data only; nothing is fetched and nothing is guessed.
+ * is the stored data only; nothing is fetched and nothing is guessed. `os` is
+ * the stored system name; without it, a parent that depends on it is not judged.
  */
-export function buildLineage(procs: ProcRow[]): LineageReport {
+export function buildLineage(procs: ProcRow[], os?: string | null): LineageReport {
   const byPid = new Map<number, ProcRow>();
   for (const p of procs) if (!byPid.has(p.pid)) byPid.set(p.pid, p);
 
@@ -150,7 +162,7 @@ export function buildLineage(procs: ProcRow[]): LineageReport {
       continue;
     }
 
-    const expected = EXPECTED_PARENT[name];
+    const expected = name === "dwm.exe" ? dwmParents(os) : EXPECTED_PARENT[name];
     const parent = byPid.get(proc.ppid);
     if (!expected) continue;
     checked += 1;

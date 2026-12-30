@@ -311,7 +311,7 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
   const shownLeads = allLeads ? leads : leads.slice(0, 5);
   // Parents are checked against the table Windows starts each binary under;
   // the corpus and the false-positive count live in docs/LINEAGE-BENCHMARK.md.
-  const lineage = buildLineage(data?.procs ?? []);
+  const lineage = buildLineage(data?.procs ?? [], detail?.record.osName);
   const shownLineage = allLineage ? lineage.rows : lineage.rows.slice(0, 5);
 
   // Live segments while a scan runs; a finished case falls back to the stored

@@ -15,7 +15,8 @@
 | `services.exe`, `lsass.exe` | `wininit.exe` |
 | `svchost.exe`, `spoolsv.exe` | `services.exe` |
 | `explorer.exe` | `userinit.exe` |
-| `dwm.exe`, `LogonUI.exe` | `winlogon.exe` |
+| `LogonUI.exe` | `winlogon.exe` |
+| `dwm.exe` | `svchost.exe` حتى Windows 7، و`winlogon.exe` من Windows 8. إن لم يُعرف الإصدار فكلاهما مقبول |
 | `taskhostw.exe` | `svchost.exe` أو `services.exe` |
 | `sihost.exe` | `svchost.exe` |
 | `RuntimeBroker.exe` | `svchost.exe` أو `explorer.exe` |
