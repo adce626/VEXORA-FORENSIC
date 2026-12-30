@@ -664,15 +664,21 @@ fn report_html(data: &ReportData) -> String {
     } else {
         body.push_str("<section><h2>حالة التغطية</h2>");
     }
-    let failed_runs = data.runs.iter().filter(|r| !r.ok).count();
-    let raw_runs: Vec<&PluginRunRow> = data.runs.iter().filter(|r| r.ok && !r.analyzed).collect();
-    let truncated_runs: Vec<&PluginRunRow> = data
-        .runs
+    // Coverage is where each plugin stands now; every run is in the provenance table.
+    let latest = db::latest_runs(&data.runs);
+    let failed_runs = latest.iter().filter(|r| !r.ok).count();
+    let raw_runs: Vec<&PluginRunRow> = latest
         .iter()
+        .copied()
+        .filter(|r| r.ok && !r.analyzed)
+        .collect();
+    let truncated_runs: Vec<&PluginRunRow> = latest
+        .iter()
+        .copied()
         .filter(|r| r.rows_truncated || r.raw_truncated)
         .collect();
     let run_ids: std::collections::HashSet<&str> =
-        data.runs.iter().map(|r| r.plugin.as_str()).collect();
+        latest.iter().map(|r| r.plugin.as_str()).collect();
     const KNOWN_PLUGINS: &[&str] = &[
         "windows.info.Info",
         "windows.svcscan.SvcScan",
@@ -704,7 +710,7 @@ fn report_html(data: &ReportData) -> String {
     if data.report_lang == "en" {
         body.push_str(&format!(
             "<p>Ran <b>{}</b> plugins, <b>{}</b> failed, <b>{}</b> raw-only (stored but not parsed), <b>{}</b> not run (of {} in the library). \"No indicators\" means: within what was analyzed only - absence of evidence is not evidence of absence.</p>",
-            data.runs.len(),
+            latest.len(),
             failed_runs,
             raw_runs.len(),
             not_run.len(),
@@ -713,7 +719,7 @@ fn report_html(data: &ReportData) -> String {
     } else {
         body.push_str(&format!(
             "<p>شُغّلت <b>{}</b> إضافة، فشلت <b>{}</b>، خام فقط بلا تحليل <b>{}</b>، لم تُشغّل <b>{}</b> (من {} إضافة في المكتبة). «لا مؤشرات» تعني: ضمن ما فُحص فقط — غياب الدليل ليس دليلاً على سلامة الجهاز.</p>",
-            data.runs.len(),
+            latest.len(),
             failed_runs,
             raw_runs.len(),
             not_run.len(),
@@ -764,7 +770,7 @@ fn report_html(data: &ReportData) -> String {
         } else {
             body.push_str("<p style=\"font-size:12px\"><b>فشلت:</b></p><ul class=\"mono\" style=\"font-size:11px\">");
         }
-        for run in data.runs.iter().filter(|r| !r.ok) {
+        for run in latest.iter().filter(|r| !r.ok) {
             body.push_str(&format!(
                 "<li>{} · {}</li>",
                 esc(&run.plugin),
@@ -2232,9 +2238,8 @@ fn docx_document(data: &ReportData) -> String {
                 "إثباتات التشغيل"
             },
         );
-        let truncated_runs: Vec<&PluginRunRow> = data
-            .runs
-            .iter()
+        let truncated_runs: Vec<&PluginRunRow> = db::latest_runs(&data.runs)
+            .into_iter()
             .filter(|r| r.rows_truncated || r.raw_truncated)
             .collect();
         if !truncated_runs.is_empty() {
@@ -3651,6 +3656,61 @@ mod export_tests {
         assert!(document.contains("نتائج مقصوصة"));
         assert!(document.contains("rows=truncated kept=2 total=12"));
         assert!(document.contains("raw=truncated"));
+    }
+
+    #[test]
+    fn coverage_counts_only_the_latest_run_of_each_plugin() {
+        let (conn, _dir) = fixture("latest-coverage");
+        let case_id = "FS-20261202-0001";
+        conn.execute("DELETE FROM plugin_runs", []).unwrap();
+        let run = |plugin: &str, ok: bool, analyzed: bool, truncated: bool| {
+            let prov = crate::vol::RunProvenance {
+                argv: Vec::new(),
+                engine_path: None,
+                engine_sha256: None,
+                engine_label: None,
+                vol_version: None,
+                symbols_dir: None,
+                offline: true,
+                parallelism: None,
+                timeout_secs: None,
+                raw_files: Vec::new(),
+                rows_truncated: truncated,
+                kept_rows: None,
+                raw_truncated: false,
+            };
+            let error = (!ok).then_some("boom");
+            db::insert_run_provenance(
+                &conn, case_id, plugin, "t0", "t1", 0, 1, 1, ok, analyzed, error, &prov,
+            )
+            .unwrap();
+        };
+        run("windows.pstree.PsTree", false, false, false);
+        run("windows.cmdline.CmdLine", true, false, false);
+        run("windows.netscan.NetScan", true, true, true);
+        run("windows.pslist.PsList", true, true, false);
+        run("windows.pstree.PsTree", true, true, false);
+        run("windows.cmdline.CmdLine", true, true, false);
+        run("windows.netscan.NetScan", true, true, false);
+        run("windows.pslist.PsList", false, false, false);
+
+        let data = collect(&conn, &request("docx", "tech"), &mut |_, _| {}).unwrap();
+        let html = report_html(&data);
+        let start = html.find("<h2>حالة التغطية</h2>").unwrap();
+        let end = start + html[start..].find("</section>").unwrap();
+        let coverage = &html[start..end];
+        assert!(
+            coverage.contains("شُغّلت <b>4</b> إضافة، فشلت <b>1</b>، خام فقط بلا تحليل <b>0</b>"),
+            "{coverage}"
+        );
+        assert!(coverage.contains("windows.pslist.PsList · boom"));
+        assert!(!coverage.contains("windows.pstree.PsTree · boom"));
+        assert!(!coverage.contains("خام فقط (غير محلل)"));
+        assert!(!coverage.contains("نتائج مقصوصة"));
+        assert!(!docx_document(&data).contains("نتائج مقصوصة"));
+
+        // The provenance table still lists every run, the failed ones included.
+        assert_eq!(html[end..].matches("<td>failed</td>").count(), 2);
     }
 
     #[test]

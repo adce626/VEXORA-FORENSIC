@@ -5,6 +5,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { useStore } from "../state/store";
 import { useCases } from "../state/caseStore";
 import * as ipc from "../lib/ipc";
+import { latestOnly } from "../lib/latest";
 
 function cell(value: unknown): string {
   if (value === null || value === undefined) return "—";
@@ -108,8 +109,10 @@ export function YaraPanel() {
 
   // Saved matches load lazily: one row on mount carries the rules path, hash
   // and timestamp plus the totals, and the rows arrive only when asked for.
+  const [beginStored] = useState(latestOnly);
   const loadStored = useCallback(
     async (limit: number) => {
+      const isLatest = beginStored();
       if (!caseId || !ipc.isDesktop()) {
         setStored(null);
         setStoredLoaded(0);
@@ -117,14 +120,16 @@ export function YaraPanel() {
       }
       try {
         const page = await ipc.yaraMatches(caseId, limit);
+        if (!isLatest()) return;
         setStored(page);
         setStoredLoaded(page.rows.length);
       } catch {
+        if (!isLatest()) return;
         setStored(null);
         setStoredLoaded(0);
       }
     },
-    [caseId],
+    [caseId, beginStored],
   );
 
   useEffect(() => {
@@ -134,17 +139,20 @@ export function YaraPanel() {
 
   // One row per rule, graded by how many scanners agree, so 15k rows become a
   // handful of decisions instead of a wall of matches.
+  const [beginMerged] = useState(latestOnly);
   const loadMerged = useCallback(async () => {
+    const isLatest = beginMerged();
     if (!caseId || !ipc.isDesktop()) {
       setMerged(null);
       return;
     }
     try {
-      setMerged(await ipc.yaraMerged(caseId));
+      const rules = await ipc.yaraMerged(caseId);
+      if (isLatest()) setMerged(rules);
     } catch {
-      setMerged(null);
+      if (isLatest()) setMerged(null);
     }
-  }, [caseId]);
+  }, [caseId, beginMerged]);
 
   useEffect(() => {
     void loadMerged();

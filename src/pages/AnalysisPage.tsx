@@ -9,6 +9,7 @@ import { shortPluginName, PLUGINS } from "../data/plugins";
 import type { AttackCard, CaseData, ProcRow } from "../types";
 import type { CaseDetail } from "../lib/ipc";
 import * as ipc from "../lib/ipc";
+import { latestOnly } from "../lib/latest";
 import { EmptyState } from "../components/Bits";
 import { RelationshipGraph } from "../components/RelationshipGraph";
 import { buildLeads, countAlerts } from "../lib/leads";
@@ -210,12 +211,15 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
   const [enrichHits, setEnrichHits] = useState<Record<string, ipc.EnrichmentHit>>({});
   const [enrichRefresh, setEnrichRefresh] = useState(false);
 
+  const [beginNotes] = useState(latestOnly);
   const refreshNotes = async () => {
     if (!data?.id || !ipc.isDesktop()) return;
+    const isLatest = beginNotes();
     try {
-      setNotes(await ipc.listNotes(data.id));
+      const rows = await ipc.listNotes(data.id);
+      if (isLatest()) setNotes(rows);
     } catch {
-      setNotes([]);
+      if (isLatest()) setNotes([]);
     }
   };
 

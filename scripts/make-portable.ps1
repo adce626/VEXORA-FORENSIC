@@ -57,6 +57,10 @@ if (-not (Test-Path -LiteralPath $webviewLoader)) {
 }
 Copy-Item -Path $webviewLoader -Destination (Join-Path $stage "WebView2Loader.dll") -Force
 Copy-Item -Path "engine" -Destination (Join-Path $stage "engine") -Recurse -Force
+# The portable folder may sit on read-only media, where the app could not delete
+# Python caches before a run and would refuse the engine.
+Get-ChildItem -LiteralPath (Join-Path $stage "engine") -Recurse -Directory -Force -Filter "__pycache__" |
+    ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
 Copy-Item -Path "legal" -Destination (Join-Path $stage "legal") -Recurse -Force
 if (Test-Path "LICENSE") { Copy-Item -Path "LICENSE" -Destination $stage -Force }
 

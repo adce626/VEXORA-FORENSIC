@@ -96,17 +96,27 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
     return () => unlisten?.();
   }, []);
 
-  // Chain health and seal state are read from the case itself, not cached.
+  // Chain health and seal state are read from the case itself, not cached. The
+  // app rebuilds `data` on every render, so the effect follows the case id and
+  // the exports made here, which add reports and chain entries.
+  const caseId = data?.id;
   useEffect(() => {
-    if (!data) {
+    if (!caseId) {
       setSealInfo(null);
       return;
     }
-    const id = data.id;
-    void sealState(id)
-      .then(setSealInfo)
-      .catch(() => setSealInfo(null));
-  }, [data]);
+    let cancelled = false;
+    void sealState(caseId)
+      .then((info) => {
+        if (!cancelled) setSealInfo(info);
+      })
+      .catch(() => {
+        if (!cancelled) setSealInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [caseId, exported, pkg, checkpoint]);
 
   const refreshChain = async () => {
     if (!data) return;

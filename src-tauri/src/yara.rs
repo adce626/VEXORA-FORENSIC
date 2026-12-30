@@ -23,7 +23,13 @@ pub struct YaraStatus {
 
 /// Runs `vol -vv -h` and reports whether the YARA plugins could be imported.
 #[tauri::command]
-pub fn yara_status(vol_path: String) -> Result<YaraStatus, String> {
+pub async fn yara_status(vol_path: String) -> Result<YaraStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || yara_status_blocking(vol_path))
+        .await
+        .map_err(|e| format!("فشل فحص حالة YARA: {e}"))?
+}
+
+fn yara_status_blocking(vol_path: String) -> Result<YaraStatus, String> {
     let text = vol::verbose_help(&vol_path)?;
 
     let missing = text.contains("Neither yara-x nor yara-python")
@@ -111,7 +117,7 @@ pub struct YaraExport {
 
 /// Writes every stored match of a case to a CSV file the analyst picked,
 /// so YARA evidence can be cited outside the app.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn yara_export_csv(
     state: State<'_, AppState>,
 
@@ -323,7 +329,9 @@ pub async fn yara_scan_files(
     }
     let max_files = input.max_files.unwrap_or(5000).clamp(1, 20_000);
     let mut cmd = std::process::Command::new(&python);
-    cmd.arg(&script)
+    // `-B`: bytecode written into the engine folder is not in its manifest.
+    cmd.arg("-B")
+        .arg(&script)
         .arg(&rules)
         .arg(&root)
         .arg(&out)
@@ -558,7 +566,7 @@ pub struct YaraStored {
 
 /// Stored YARA matches for a case, so a scan stays available after the panel closes
 /// and can be cited by the exported report.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn yara_matches(
     state: State<'_, AppState>,
 
@@ -590,7 +598,7 @@ pub struct YaraMerged {
 }
 
 /// Folded matches for a case, graded by how many independent scanners agree.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn yara_merged(
     state: State<'_, AppState>,
 

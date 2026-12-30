@@ -11,6 +11,8 @@ import {
 import { useStore } from "./store";
 import { t } from "../i18n";
 import * as ipc from "../lib/ipc";
+import { latestOnly } from "../lib/latest";
+import { pluginStatus } from "../lib/runs";
 
 type Busy = null | "hash" | "case" | "info" | "scan";
 
@@ -70,6 +72,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
   const [osDetection, setOsDetection] = useState<ipc.OsDetection | null>(null);
   const [verifying, setVerifying] = useState(false);
   const verdictCase = useRef<string | null>(null);
+  const [beginOpen] = useState(latestOnly);
   const hiddenInput = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -321,7 +324,7 @@ export function CaseProvider({ children }: { children: ReactNode }) {
 
   const rerunFailed = useCallback(async () => {
     if (!detail || !ipc.isDesktop()) return;
-    const failed = detail.runs.filter((run) => !run.ok).map((run) => run.plugin);
+    const { failed } = pluginStatus(detail.runs);
     if (failed.length === 0) return;
     setError(null);
     setScanSegments([]);
@@ -374,18 +377,20 @@ export function CaseProvider({ children }: { children: ReactNode }) {
     async (id: string) => {
       if (!ipc.isDesktop()) return;
       setError(null);
+      const isLatest = beginOpen();
       try {
         const found = await ipc.getCase(id);
+        if (!isLatest()) return;
         setDetail(found);
         setImage({ path: found.record.imagePath, name: found.record.imageName, size: found.record.imageSize });
         setSha256(found.record.sha256);
         void verifyOpenedCase(found.record.id);
         go("analysis");
       } catch (e) {
-        setError(String(e));
+        if (isLatest()) setError(String(e));
       }
     },
-    [go, verifyOpenedCase],
+    [go, verifyOpenedCase, beginOpen],
   );
 
   const value = useMemo<CaseStore>(

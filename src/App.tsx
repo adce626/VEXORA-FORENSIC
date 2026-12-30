@@ -17,6 +17,7 @@ import { t } from "./i18n";
 import { CaseProvider, useCases } from "./state/caseStore";
 import type { AttackCard, CaseData, CaseSummary } from "./types";
 import type { FindingRow } from "./lib/ipc";
+import { pluginStatus } from "./lib/runs";
 
 const LEVEL_LABEL: Record<string, string> = {
   high: "level-high",
@@ -82,6 +83,7 @@ function Shell() {
   );
 
   const level = detail?.assessment?.level ?? null;
+  const plugins = pluginStatus(detail?.runs ?? []);
   const data: CaseData | null = detail
     ? {
         id: detail.record.id,
@@ -94,12 +96,10 @@ function Shell() {
         matched: detail.assessment?.matched ?? null,
         rulesCount: detail.assessment?.rulesCount ?? null,
         findingsCount: detail.findings.length,
-        pluginsRun: Array.from(new Set(detail.runs.filter((r) => r.ok && r.analyzed).map((r) => r.plugin))),
-        pluginsFailed: Array.from(new Set(detail.runs.filter((r) => !r.ok).map((r) => r.plugin))),
-        pluginsRawOnly: Array.from(new Set(detail.runs.filter((r) => r.ok && !r.analyzed).map((r) => r.plugin))),
-        pluginsTruncated: Array.from(
-          new Set(detail.runs.filter((r) => r.rowsTruncated || r.rawTruncated).map((r) => r.plugin)),
-        ),
+        pluginsRun: plugins.run,
+        pluginsFailed: plugins.failed,
+        pluginsRawOnly: plugins.rawOnly,
+        pluginsTruncated: plugins.truncated,
         procs: detail.procs.map((p) => ({
           pid: p.pid,
           ppid: p.ppid,

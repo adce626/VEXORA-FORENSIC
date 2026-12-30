@@ -42,6 +42,13 @@ function Get-Sha256([string]$Path) {
     (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLower()
 }
 
+# pip and any engine start leave __pycache__ behind. The app deletes those caches
+# before every run, which fails in a read-only install, so none may ship.
+function Remove-BytecodeCaches([string]$Root) {
+    Get-ChildItem -LiteralPath $Root -Recurse -Directory -Force -Filter "__pycache__" |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
+}
+
 # Everything shipped under engine/ except the manifest, byte-compiled caches
 # and pip metadata churn, so the digest describes stable engine code only.
 function Get-ManifestFiles([string]$Root) {
@@ -141,6 +148,7 @@ if ($RebuildManifest) {
     if (-not (Test-Path (Join-Path $Out "python\python.exe"))) { throw "no engine at $Out" }
     $hash = Write-EngineManifest $Out
     Test-EngineManifest $Out | Out-Null
+    Remove-BytecodeCaches $Out
     Write-Host "manifest rebuilt and verified: $hash"
     exit 0
 }
@@ -159,6 +167,7 @@ if (Test-Path (Join-Path $Out "python\python.exe")) {
     } catch {
         throw "engine already present at $Out but its manifest is not usable: $($_.Exception.Message). Delete engine/ and rebuild, or refresh it deliberately with -RebuildManifest and VEXORA_ENGINE_SIGNING_KEY."
     }
+    Remove-BytecodeCaches $Out
     Write-Host "engine already present and manifest verified: $Out"
     Write-Host "run with -RebuildManifest to refresh manifest.json after a change"
     exit 0
@@ -241,7 +250,8 @@ Test-EngineManifest $Out | Out-Null
 
 # Capture the banner into a variable: piping into Select-Object -First 1 would
 # close the pipe early and make $LASTEXITCODE report a false failure (-1).
-$banner = & $py (Join-Path $Out "vol.py") -q -h
+$banner = & $py -B (Join-Path $Out "vol.py") -q -h
 if ($LASTEXITCODE -ne 0) { throw "the built engine did not start (exit $LASTEXITCODE)" }
 Write-Host ($banner | Select-Object -First 1)
+Remove-BytecodeCaches $Out
 Write-Host "engine ready: $Out (aggregate sha256 $hash)"

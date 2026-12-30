@@ -84,17 +84,31 @@ fn hex(value: &str) -> Option<u64> {
     u64::from_str_radix(&clean, 16).ok()
 }
 
-/// True when a plugin ran successfully and its output was parsed into typed
+/// True when a plugin's latest run succeeded and its output was parsed into typed
 /// rows. A raw-only run does not make a question clear.
-fn ran(runs: &[db::PluginRunRow], needle: &str) -> bool {
+fn ran(runs: &[&db::PluginRunRow], needle: &str) -> bool {
     runs.iter()
         .any(|r| r.ok && r.analyzed && r.plugin.to_lowercase().contains(needle))
 }
 
-/// True when a plugin ran successfully, whether or not its output was parsed.
-fn was_run(runs: &[db::PluginRunRow], needle: &str) -> bool {
+/// True when a plugin's latest run succeeded, whether or not its output was parsed.
+fn was_run(runs: &[&db::PluginRunRow], needle: &str) -> bool {
     runs.iter()
         .any(|r| r.ok && r.plugin.to_lowercase().contains(needle))
+}
+
+/// Why a question has no answer: the plugin never ran, or its latest run failed.
+fn no_result(runs: &[&db::PluginRunRow], needles: &[&str]) -> String {
+    let names = needles.join(" أو ");
+    let failed = runs.iter().any(|r| {
+        let plugin = r.plugin.to_lowercase();
+        !r.ok && needles.iter().any(|n| plugin.contains(n))
+    });
+    if failed {
+        format!("فشل آخر تشغيل لإضافة {names} في هذه القضية")
+    } else {
+        format!("لم تُشغَّل {names} في هذه القضية")
+    }
 }
 
 fn unique_pids(items: impl Iterator<Item = i64>) -> Vec<i64> {
@@ -134,7 +148,8 @@ fn build_questions(conn: &Connection, case_id: &str) -> Result<Vec<Question>, St
     let net = db::net(conn, case_id)?;
     let mem = db::mem(conn, case_id)?;
     let findings = db::findings(conn, case_id)?;
-    let runs = db::runs(conn, case_id)?;
+    let history = db::runs(conn, case_id)?;
+    let runs = db::latest_runs(&history);
     let evtx = db::evtx_count(conn, case_id)?;
 
     let mut out: Vec<Question> = Vec::new();
@@ -147,7 +162,10 @@ fn build_questions(conn: &Connection, case_id: &str) -> Result<Vec<Question>, St
     let (status, answer) = if !ran(&runs, "malfind") {
         (
             "unknown",
-            "لم تُشغَّل malfind في هذه القضية، فلا يمكن نفي وجود شيفرة محقونة.".to_string(),
+            format!(
+                "{}، فلا يمكن نفي وجود شيفرة محقونة.",
+                no_result(&runs, &["malfind"])
+            ),
         )
     } else if rwx.is_empty() {
         (
@@ -209,7 +227,7 @@ fn build_questions(conn: &Connection, case_id: &str) -> Result<Vec<Question>, St
                 "شُغِّل psxview لكن إخراجه الخام لم يُحلَّل إلى نتائج؛ لا يمكن الجزم بعدم وجود عملية مخفية."
                     .into()
             } else {
-                "لم تُشغَّل psxview في هذه القضية.".into()
+                format!("{}.", no_result(&runs, &["psxview"]))
             }
         } else if hidden.is_empty() {
             "طرق سرد العمليات تتفق: لا عملية مخفية ضمن ما فُحص.".into()
@@ -254,7 +272,7 @@ fn build_questions(conn: &Connection, case_id: &str) -> Result<Vec<Question>, St
                 "شُغِّل ldrmodules لكن إخراجه الخام لم يُحلَّل إلى نتائج؛ لا يمكن الجزم بعدم وجود وحدات غير مرتبطة."
                     .into()
             } else {
-                "لم تُشغَّل ldrmodules في هذه القضية.".into()
+                format!("{}.", no_result(&runs, &["ldrmodules"]))
             }
         } else if unlinked.is_empty() {
             "كل وحدة معروفة ظهرت في قوائم التحميل الثلاث.".into()
@@ -286,7 +304,7 @@ fn build_questions(conn: &Connection, case_id: &str) -> Result<Vec<Question>, St
             "flagged".into()
         },
         answer: if !ran(&runs, "netscan") && !ran(&runs, "netstat") {
-            "لم تُشغَّل netscan أو netstat في هذه القضية.".into()
+            format!("{}.", no_result(&runs, &["netscan", "netstat"]))
         } else if external.is_empty() {
             "لا اتصال قائم بوجهة عامة خارجية.".into()
         } else {
@@ -310,15 +328,17 @@ fn build_questions(conn: &Connection, case_id: &str) -> Result<Vec<Question>, St
         needs: "windows.netscan.NetScan".into(),
     });
 
-    // 5 — processes with no path or command line.
+    // 5 — processes with no path or command line. When no process at all has
+    // either, they were never collected, which says nothing about any process.
+    let is_bare = |p: &db::ProcRow| {
+        let path = p.path.as_deref().unwrap_or("").trim();
+        let cmd = p.cmd.as_deref().unwrap_or("").trim();
+        path.is_empty() && cmd.is_empty()
+    };
+    let collected = !procs.iter().all(is_bare);
     let bare: Vec<&db::ProcRow> = procs
         .iter()
-        .filter(|p| p.pid > 4)
-        .filter(|p| {
-            let path = p.path.as_deref().unwrap_or("").trim();
-            let cmd = p.cmd.as_deref().unwrap_or("").trim();
-            path.is_empty() && cmd.is_empty()
-        })
+        .filter(|p| collected && p.pid > 4 && is_bare(p))
         .filter(|p| {
             !matches!(
                 p.name.as_str(),
@@ -329,7 +349,7 @@ fn build_questions(conn: &Connection, case_id: &str) -> Result<Vec<Question>, St
     out.push(Question {
         id: "bare-processes".into(),
         prompt: "هل توجد عملية بلا مسار صورة ولا سطر أوامر؟".into(),
-        status: if procs.is_empty() {
+        status: if !collected {
             "unknown".into()
         } else if bare.is_empty() {
             "clear".into()
@@ -338,6 +358,8 @@ fn build_questions(conn: &Connection, case_id: &str) -> Result<Vec<Question>, St
         },
         answer: if procs.is_empty() {
             "لا عمليات مخزّنة لهذه القضية.".into()
+        } else if !collected {
+            "لا توجد مسارات ولا أسطر أوامر مخزّنة لأي عملية، فلا يمكن الإجابة.".into()
         } else if bare.is_empty() {
             "كل عملية مخزّنة تحمل مساراً أو سطر أوامر.".into()
         } else {
@@ -597,7 +619,7 @@ pub struct LabReport {
     pub note: String,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn investigation_questions(
     state: State<'_, AppState>,
     case_id: String,
@@ -606,7 +628,7 @@ pub fn investigation_questions(
     build_questions(&conn, &case_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn injection_lab(state: State<'_, AppState>, case_id: String) -> Result<LabReport, String> {
     let conn = lock(&state)?;
     let processes = build_lab(&conn, &case_id)?;
@@ -713,7 +735,7 @@ mod tests {
             source_plugin: Some("windows.netscan.NetScan".into()),
             source_line: Some(4),
         }];
-        db::replace_net(&mut conn, &case.id, &net).unwrap();
+        db::replace_net(&mut conn, &case.id, "windows.netscan.NetScan", &net).unwrap();
         (conn, case.id)
     }
 
@@ -796,6 +818,65 @@ mod tests {
         let list = build_questions(&conn, &case_id).unwrap();
         assert_eq!(question(&list, "hidden-processes").status, "clear");
         assert_eq!(question(&list, "unlinked-modules").status, "clear");
+    }
+
+    #[test]
+    fn processes_without_any_stored_path_or_command_line_are_not_accused() {
+        let (mut conn, case_id) = fixture("bare-unknown");
+        let mut procs = db::procs(&conn, &case_id).unwrap();
+        procs[0].path = None;
+        procs[0].cmd = None;
+        db::replace_procs(&mut conn, &case_id, &procs).unwrap();
+        let list = build_questions(&conn, &case_id).unwrap();
+        assert_eq!(question(&list, "bare-processes").status, "flagged");
+
+        // No process has either: they were not collected, not hidden.
+        for p in &mut procs {
+            p.path = None;
+            p.cmd = None;
+        }
+        db::replace_procs(&mut conn, &case_id, &procs).unwrap();
+        let list = build_questions(&conn, &case_id).unwrap();
+        let q = question(&list, "bare-processes");
+        assert_eq!(q.status, "unknown");
+        assert!(q.evidence.is_empty() && q.pids.is_empty());
+    }
+
+    #[test]
+    fn a_failed_rerun_is_not_a_clear_answer() {
+        let (mut conn, case_id) = fixture("failed-rerun");
+        let questions = [
+            ("injected-code", "windows.malware.malfind.Malfind"),
+            ("hidden-processes", "windows.malware.psxview.PsXView"),
+            ("unlinked-modules", "windows.malware.ldrmodules.LdrModules"),
+            ("external-connections", "windows.netscan.NetScan"),
+        ];
+        for (_, plugin) in questions {
+            db::insert_run(&conn, &case_id, plugin, "t0", "t1", 0, 2, 900, true, None).unwrap();
+        }
+        // The failed re-run drops what the earlier run had stored.
+        for (_, plugin) in questions {
+            let error = Some("crashed");
+            db::insert_run(&conn, &case_id, plugin, "t2", "t3", 1, 0, 900, false, error).unwrap();
+        }
+        db::replace_mem(&mut conn, &case_id, &[]).unwrap();
+        db::replace_net(&mut conn, &case_id, "windows.netscan.NetScan", &[]).unwrap();
+
+        let list = build_questions(&conn, &case_id).unwrap();
+        for (id, _) in questions {
+            let q = question(&list, id);
+            assert_eq!(q.status, "unknown", "{id}");
+            assert!(q.answer.contains("فشل آخر تشغيل"), "{id}: {}", q.answer);
+        }
+
+        // Succeeding again answers the question again.
+        for (_, plugin) in questions {
+            db::insert_run(&conn, &case_id, plugin, "t4", "t5", 0, 0, 900, true, None).unwrap();
+        }
+        let list = build_questions(&conn, &case_id).unwrap();
+        for (id, _) in questions {
+            assert_eq!(question(&list, id).status, "clear", "{id}");
+        }
     }
 
     #[test]

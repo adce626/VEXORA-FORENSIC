@@ -87,7 +87,7 @@ Memory forensics is often a folder of shell history, screenshots and a hand-buil
 
 <img src="docs/brand/flow.svg" width="100%" alt="Case flow from image to third-party verification" />
 
-The gate is enforced before every plugin run, not only once at startup. The engine manifest is signed with a release key pinned in the binary; an unsigned or rewritten manifest is refused before its file list is trusted. If one byte of `engine/` changes, verification names the file and every run is refused until the engine is rebuilt and signed with the release key.
+The gate is enforced before every engine start, not only once at startup. The engine manifest is signed with a release key pinned in the binary; an unsigned or rewritten manifest is refused before its file list is trusted. If one byte of `engine/` changes, verification names the file and every run is refused until the engine is rebuilt and signed with the release key. Python bytecode is not trusted either: `__pycache__` folders are deleted before every run, none are written, and any other `.pyc` is refused.
 
 ```text
 Scan stopped: bundled engine files do not match the manifest (modified 1 · missing 0 · extra 0).

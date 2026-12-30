@@ -1396,6 +1396,20 @@ pub fn insert_run_provenance(
     Ok(conn.last_insert_rowid())
 }
 
+/// The run that decides where each plugin stands now. `runs` is the history as
+/// [`runs`] returns it, oldest first; an earlier success does not outlive a
+/// later failure, whose re-run dropped the stored rows, nor the other way round.
+pub fn latest_runs(runs: &[PluginRunRow]) -> Vec<&PluginRunRow> {
+    let mut seen = std::collections::HashSet::new();
+    let mut latest: Vec<&PluginRunRow> = runs
+        .iter()
+        .rev()
+        .filter(|r| seen.insert(r.plugin.as_str()))
+        .collect();
+    latest.reverse();
+    latest
+}
+
 pub fn runs(conn: &Connection, case_id: &str) -> Result<Vec<PluginRunRow>, String> {
     let mut stmt = conn
         .prepare(
@@ -1548,9 +1562,27 @@ pub fn procs(conn: &Connection, case_id: &str) -> Result<Vec<ProcRow>, String> {
     Ok(rows)
 }
 
-pub fn replace_net(conn: &mut Connection, case_id: &str, rows: &[NetRow]) -> Result<(), String> {
+/// Replaces the sockets one plugin reported. Rows of other plugins stay: NetScan
+/// finds closed connections that NetStat never lists, so neither may overwrite
+/// the other. Rows with no recorded source predate that column and are replaced.
+pub fn replace_net(
+    conn: &mut Connection,
+    case_id: &str,
+    plugin: &str,
+    rows: &[NetRow],
+) -> Result<(), String> {
     let tx = conn.transaction().map_err(|e| e.to_string())?;
-    tx.execute("DELETE FROM net WHERE case_id = ?1", params![case_id])
+    tx.execute(
+        "DELETE FROM net WHERE case_id = ?1 AND (source_plugin = ?2 OR source_plugin IS NULL)",
+        params![case_id, plugin],
+    )
+    .map_err(|e| e.to_string())?;
+    let first: i64 = tx
+        .query_row(
+            "SELECT COALESCE(MAX(seq) + 1, 0) FROM net WHERE case_id = ?1",
+            params![case_id],
+            |row| row.get(0),
+        )
         .map_err(|e| e.to_string())?;
     {
         let mut stmt = tx
@@ -1562,7 +1594,7 @@ pub fn replace_net(conn: &mut Connection, case_id: &str, rows: &[NetRow]) -> Res
         for (i, r) in rows.iter().enumerate() {
             stmt.execute(params![
                 case_id,
-                i as i64,
+                first + i as i64,
                 r.owner,
                 r.pid,
                 r.proto,
@@ -1572,7 +1604,7 @@ pub fn replace_net(conn: &mut Connection, case_id: &str, rows: &[NetRow]) -> Res
                 r.foreign_port,
                 r.state,
                 r.created_utc,
-                r.source_plugin,
+                plugin,
                 r.source_line
             ])
             .map_err(|e| format!("تعذر حفظ اتصالات الشبكة: {e}"))?;
@@ -1581,6 +1613,9 @@ pub fn replace_net(conn: &mut Connection, case_id: &str, rows: &[NetRow]) -> Res
     tx.commit().map_err(|e| e.to_string())
 }
 
+/// The case's sockets. One reported identically by two plugins is returned once
+/// so it is not counted or scored twice; both rows stay stored, and repeats
+/// within a single plugin's output are kept as reported.
 pub fn net(conn: &Connection, case_id: &str) -> Result<Vec<NetRow>, String> {
     let mut stmt = conn
         .prepare(
@@ -1607,9 +1642,31 @@ pub fn net(conn: &Connection, case_id: &str) -> Result<Vec<NetRow>, String> {
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
-    Ok(rows)
+    let mut first_source: std::collections::HashMap<_, Option<String>> = Default::default();
+    Ok(rows
+        .into_iter()
+        .filter(|r: &NetRow| {
+            let socket = (
+                r.pid,
+                r.proto.clone(),
+                r.local_addr.clone(),
+                r.local_port,
+                r.foreign_addr.clone(),
+                r.foreign_port,
+                r.state.clone(),
+                r.created_utc.clone(),
+            );
+            let source = first_source
+                .entry(socket)
+                .or_insert_with(|| r.source_plugin.clone());
+            *source == r.source_plugin
+        })
+        .collect())
 }
 
+/// Replaces the process rows of the timeline. Imported event log rows are put
+/// back from `evtx_events` in the same transaction: a rescan of the image says
+/// nothing about them.
 pub fn replace_timeline(
     conn: &mut Connection,
     case_id: &str,
@@ -1631,6 +1688,7 @@ pub fn replace_timeline(
             .map_err(|e| format!("تعذر حفظ الخط الزمني: {e}"))?;
         }
     }
+    write_evtx_timeline(&tx, case_id)?;
     tx.commit().map_err(|e| e.to_string())
 }
 
@@ -2996,6 +3054,15 @@ pub fn merge_evtx_timeline(conn: &Connection, case_id: &str) -> Result<i64, Stri
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| format!("تعذر بدء دمج الأحداث: {e}"))?;
+    let events = write_evtx_timeline(&tx, case_id)?;
+    tx.commit()
+        .map_err(|e| format!("تعذر إنهاء دمج الأحداث: {e}"))?;
+    Ok(events)
+}
+
+/// Rewrites the timeline's event rows from `evtx_events`, after its other rows.
+/// Runs inside the caller's transaction.
+fn write_evtx_timeline(tx: &rusqlite::Transaction<'_>, case_id: &str) -> Result<i64, String> {
     tx.execute(
         "DELETE FROM timeline WHERE case_id = ?1 AND kind = 'event'",
         params![case_id],
@@ -3055,8 +3122,6 @@ pub fn merge_evtx_timeline(conn: &Connection, case_id: &str) -> Result<i64, Stri
                 .map_err(|e| format!("تعذر حفظ حدث في الخط الزمني: {e}"))?;
         }
     }
-    tx.commit()
-        .map_err(|e| format!("تعذر إنهاء دمج الأحداث: {e}"))?;
     Ok(events.len() as i64)
 }
 

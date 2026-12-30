@@ -74,10 +74,25 @@ pub struct ImageMeta {
 pub(crate) fn lock(
     state: &AppState,
 ) -> Result<std::sync::MutexGuard<'_, rusqlite::Connection>, String> {
-    state
-        .conn
-        .lock()
-        .map_err(|_| "تعذر الوصول إلى قاعدة البيانات.".to_string())
+    let conn = match state.conn.try_lock() {
+        Err(std::sync::TryLockError::WouldBlock) => wait_off_worker(|| state.conn.lock()),
+        Ok(conn) => Ok(conn),
+        Err(std::sync::TryLockError::Poisoned(e)) => Err(e),
+    };
+    conn.map_err(|_| "تعذر الوصول إلى قاعدة البيانات.".to_string())
+}
+
+/// Runs a wait that can last as long as a report export. On a runtime worker it
+/// hands the worker's queue to another thread first; otherwise a few waiting
+/// commands would stop every other command.
+fn wait_off_worker<T>(wait: impl FnOnce() -> T) -> T {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    match Handle::try_current() {
+        Ok(rt) if rt.runtime_flavor() == RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(wait)
+        }
+        _ => wait(),
+    }
 }
 
 fn detail(conn: &rusqlite::Connection, id: &str) -> Result<CaseDetail, String> {
@@ -338,7 +353,9 @@ fn timeline_rows(events: &[parse::TimelineEvent]) -> Vec<TimelineRow> {
         .collect()
 }
 
-#[tauri::command]
+/// Commands marked `(async)` run off the window's thread: they read files or
+/// wait for the database, which an export can hold for minutes.
+#[tauri::command(async)]
 pub fn image_meta(path: String) -> Result<ImageMeta, String> {
     let p = PathBuf::from(&path);
 
@@ -644,14 +661,14 @@ fn create_case_blocking(app: AppHandle, input: CreateCaseInput) -> Result<CaseRe
     Ok(record)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_cases(state: State<'_, AppState>) -> Result<Vec<CaseListItem>, String> {
     let conn = lock(&state)?;
 
     db::list_cases(&conn)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_case(
     app: AppHandle,
 
@@ -1118,6 +1135,49 @@ fn resume_pending(requested: &[String], runs: &[db::PluginRunRow]) -> (Vec<Strin
     (pending, skipped)
 }
 
+fn stored_procs(
+    conn: &rusqlite::Connection,
+    case_id: &str,
+) -> Result<Vec<parse::ProcNode>, String> {
+    Ok(db::procs(conn, case_id)?.iter().map(to_node).collect())
+}
+
+/// Drops the rows of a plugin that did not finish and returns the processes
+/// still stored, so a later plugin cannot write the dropped ones back.
+fn clear_failed_plugin(
+    conn: &rusqlite::Connection,
+    case_id: &str,
+    plugin: &str,
+) -> Result<Vec<parse::ProcNode>, String> {
+    db::clear_plugin_results(conn, case_id, plugin)?;
+    stored_procs(conn, case_id)
+}
+
+/// Puts back the command lines CmdLine reported when a new process list replaces
+/// the one that held them, as long as CmdLine still counts as analyzed. The
+/// image is the same, so a process with the same PID and start time is too.
+fn keep_cmdlines(
+    conn: &rusqlite::Connection,
+    case_id: &str,
+    previous: &[parse::ProcNode],
+    procs: &mut [parse::ProcNode],
+) -> Result<(), String> {
+    let history = db::runs(conn, case_id)?;
+    if !db::latest_runs(&history)
+        .iter()
+        .any(|r| r.plugin == "windows.cmdline.CmdLine" && r.ok && r.analyzed)
+    {
+        return Ok(());
+    }
+    for proc in procs.iter_mut().filter(|p| p.cmd.is_none()) {
+        proc.cmd = previous
+            .iter()
+            .find(|old| old.pid == proc.pid && old.created == proc.created)
+            .and_then(|old| old.cmd.clone());
+    }
+    Ok(())
+}
+
 /// Runs a list of allow-listed plugins in order, storing typed rows.
 /// Progress is streamed as `fs://scan`; `stop_scan` cancels it.
 #[tauri::command]
@@ -1169,6 +1229,10 @@ pub fn run_scan_blocking<R: tauri::Runtime>(
         }
     }
 
+    // Resolved before the status changes: a bad engine path must not leave the
+    // case marked as scanning.
+    let engine = vol::resolve_engine(&input.vol_path)?;
+
     // One lease per case: a second scan of the same case is refused instead of
     // resetting the first scan's cancel flag and child pid.
     let scan = state.scan.begin(&record.id)?;
@@ -1182,8 +1246,6 @@ pub fn run_scan_blocking<R: tauri::Runtime>(
         // is what turns the UI's Resume button on after a restart.
         db::set_case_status(&conn, &record.id, "scanning", None, None)?;
     }
-
-    let engine = vol::resolve_engine(&input.vol_path)?;
 
     let version = vol::probe(&input.vol_path).ok().map(|p| p.version);
 
@@ -1250,7 +1312,7 @@ pub fn run_scan_blocking<R: tauri::Runtime>(
     let mut procs: Vec<parse::ProcNode> = {
         let conn = lock(&state)?;
 
-        db::procs(&conn, &record.id)?.iter().map(to_node).collect()
+        stored_procs(&conn, &record.id)?
     };
 
     let mut failed = 0usize;
@@ -1416,7 +1478,7 @@ pub fn run_scan_blocking<R: tauri::Runtime>(
 
                 let conn = lock(&state)?;
 
-                db::clear_plugin_results(&conn, &record.id, plugin)?;
+                procs = clear_failed_plugin(&conn, &record.id, plugin)?;
 
                 let prov = vol::run_provenance(
                     &engine,
@@ -1468,7 +1530,9 @@ pub fn run_scan_blocking<R: tauri::Runtime>(
 
                 match plugin.as_str() {
                     "windows.pstree.PsTree" => {
-                        procs = parse::parse_pstree(&rows);
+                        let previous = std::mem::replace(&mut procs, parse::parse_pstree(&rows));
+
+                        keep_cmdlines(&conn, &record.id, &previous, &mut procs)?;
 
                         for p in &mut procs {
                             p.source = Some(plugin.clone());
@@ -1488,8 +1552,19 @@ pub fn run_scan_blocking<R: tauri::Runtime>(
                     }
 
                     "windows.pslist.PsList" => {
-                        if procs.is_empty() {
-                            procs = parse::parse_pslist(&rows);
+                        // A tree stored by an earlier scan is richer, so it is
+                        // kept unless this scan rebuilds it; if that rebuild
+                        // fails, these fresh rows are what remains.
+                        let tree_pending = plan
+                            .iter()
+                            .skip(index + 1)
+                            .any(|p| p == "windows.pstree.PsTree");
+
+                        if procs.is_empty() || tree_pending {
+                            let previous =
+                                std::mem::replace(&mut procs, parse::parse_pslist(&rows));
+
+                            keep_cmdlines(&conn, &record.id, &previous, &mut procs)?;
 
                             for p in &mut procs {
                                 p.source = Some(plugin.clone());
@@ -1568,7 +1643,7 @@ pub fn run_scan_blocking<R: tauri::Runtime>(
 
                         parse::annotate_net_lines(&out.stdout, &mut conns);
 
-                        db::replace_net(&mut conn, &record.id, &net_rows(&conns))?;
+                        db::replace_net(&mut conn, &record.id, plugin, &net_rows(&conns))?;
                     }
 
                     "linux.sockstat.Sockstat" => {
@@ -1578,7 +1653,7 @@ pub fn run_scan_blocking<R: tauri::Runtime>(
                             c.source = Some(plugin.clone());
                         }
 
-                        db::replace_net(&mut conn, &record.id, &net_rows(&conns))?;
+                        db::replace_net(&mut conn, &record.id, plugin, &net_rows(&conns))?;
                     }
 
                     "mac.netstat.Netstat" => {
@@ -1588,7 +1663,7 @@ pub fn run_scan_blocking<R: tauri::Runtime>(
                             c.source = Some(plugin.clone());
                         }
 
-                        db::replace_net(&mut conn, &record.id, &net_rows(&conns))?;
+                        db::replace_net(&mut conn, &record.id, plugin, &net_rows(&conns))?;
                     }
 
                     // The shipped plugin id is windows.malware.malfind.Malfind;
@@ -1649,7 +1724,10 @@ pub fn run_scan_blocking<R: tauri::Runtime>(
                     _ => {}
                 }
 
-                let analyzed = plugin_has_typed_parser(plugin);
+                // Command lines are stored on process rows; with none to hold
+                // them the output stays raw evidence only.
+                let analyzed = plugin_has_typed_parser(plugin)
+                    && !(plugin == "windows.cmdline.CmdLine" && procs.is_empty());
                 db::insert_run_provenance(
                     &conn,
                     &record.id,
@@ -1695,7 +1773,7 @@ pub fn run_scan_blocking<R: tauri::Runtime>(
 
                 let conn = lock(&state)?;
 
-                db::clear_plugin_results(&conn, &record.id, plugin)?;
+                procs = clear_failed_plugin(&conn, &record.id, plugin)?;
 
                 let prov = vol::run_provenance(
                     &engine,
@@ -1805,7 +1883,7 @@ pub fn run_scan_blocking<R: tauri::Runtime>(
 
                 let conn = lock(&state)?;
 
-                db::clear_plugin_results(&conn, &record.id, plugin)?;
+                procs = clear_failed_plugin(&conn, &record.id, plugin)?;
 
                 let prov = vol::run_provenance(
                     &engine,
@@ -1983,7 +2061,7 @@ pub struct ScanEstimate {
 
 /// Estimated duration of a plugin list, averaged from this machine's own
 /// finished runs. A planning aid only: the UI says so beside the number.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn scan_estimate(
     state: State<'_, AppState>,
 
@@ -2024,7 +2102,7 @@ pub fn scan_estimate(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn audit_note(
     state: State<'_, AppState>,
 
@@ -2044,14 +2122,14 @@ pub fn audit_note(
 
 /// Walks the audit hash chain. A single edited or removed row is reported,
 /// which is what makes the trail evidence rather than a log file.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn audit_chain(state: State<'_, AppState>) -> Result<db::AuditChain, String> {
     let conn = lock(&state)?;
     db::verify_chain(&conn)
 }
 
 /// Writes a signed external audit-head checkpoint for a case.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_audit_checkpoint_cmd(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -2066,14 +2144,14 @@ pub fn export_audit_checkpoint_cmd(
 }
 
 /// Seal state, chain health and whether the reports still match the seal.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn seal_state(state: State<'_, AppState>, case_id: String) -> Result<seal::SealInfo, String> {
     let conn = lock(&state)?;
     seal::state(&conn, &case_id)
 }
 
 /// Freezes a case that already has an exported report.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn seal_case(
     state: State<'_, AppState>,
     app: AppHandle,
@@ -2085,7 +2163,7 @@ pub fn seal_case(
 }
 
 /// Reopens a sealed case; the reason is mandatory and enters the chain.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reopen_case(
     state: State<'_, AppState>,
     case_id: String,
@@ -2132,7 +2210,7 @@ pub struct AddNoteInput {
     pub status: String,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn add_note(state: State<'_, AppState>, input: AddNoteInput) -> Result<i64, String> {
     let conn = lock(&state)?;
 
@@ -2158,14 +2236,14 @@ pub fn add_note(state: State<'_, AppState>, input: AddNoteInput) -> Result<i64, 
     Ok(id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_notes(state: State<'_, AppState>, case_id: String) -> Result<Vec<db::NoteRow>, String> {
     let conn = lock(&state)?;
 
     db::notes(&conn, &case_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_note_status(state: State<'_, AppState>, id: i64, status: String) -> Result<(), String> {
     let conn = lock(&state)?;
 
@@ -2176,7 +2254,7 @@ pub fn set_note_status(state: State<'_, AppState>, id: i64, status: String) -> R
     db::set_note_status(&conn, id, &status)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_note(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = lock(&state)?;
 
@@ -2188,7 +2266,7 @@ pub fn delete_note(state: State<'_, AppState>, id: i64) -> Result<(), String> {
 }
 
 /// Re-runs contradiction detection for a case from its stored raw plugin output.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn detect_contradictions(
     state: State<'_, AppState>,
 
@@ -2219,7 +2297,7 @@ pub struct SearchHit {
 /// Cross-case search: the FTS5 index answers ordinary words, while the old
 /// substring scan is kept as a fallback for input the tokenizer cannot match
 /// (a fragment in the middle of a hash, for example), so no query regresses.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn global_search(
     state: State<'_, AppState>,
 
@@ -2610,7 +2688,7 @@ fn basename(value: &str) -> String {
 }
 
 /// Builds an evidence-backed relationship graph for a case.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn graph_data(state: State<'_, AppState>, case_id: String) -> Result<GraphData, String> {
     let conn = lock(&state)?;
 
@@ -2983,7 +3061,7 @@ fn net_key(c: &db::NetRow) -> String {
 
 /// Compares two cases by process path/command line, connections and scheduled tasks.
 /// PIDs are never used as identity; matching relies on path/cmd and remote endpoint.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn compare_cases(
     state: State<'_, AppState>,
     baseline_case_id: String,
@@ -3196,7 +3274,7 @@ pub fn compare_cases(
 
 /// Hit cap for one IOC search; hitting it marks the result as truncated.
 /// Reads a raw plugin output file for a case (for traceability / line view).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_raw_output(
     state: State<'_, AppState>,
 
@@ -3274,7 +3352,7 @@ fn storage_of(conn: &rusqlite::Connection, record: &db::CaseRecord) -> Result<Ca
 }
 
 /// Disk usage of a case (raw output, extracted files, reports) plus stored result counts.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn case_storage(state: State<'_, AppState>, case_id: String) -> Result<CaseStorage, String> {
     let conn = lock(&state)?;
     let record =
@@ -3284,7 +3362,7 @@ pub fn case_storage(state: State<'_, AppState>, case_id: String) -> Result<CaseS
 
 /// Removes the extracted files of a case and the hashes computed from them.
 /// `raw/` and `reports/` are kept, and the image itself is never touched.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn clear_dumps(state: State<'_, AppState>, case_id: String) -> Result<CaseStorage, String> {
     let conn = lock(&state)?;
     let record =
@@ -3341,7 +3419,7 @@ pub async fn analyze_persistence(
 
 /// Deletes a case row (cascading to its results) and its case folder.
 /// `confirm_id` must repeat the case id, and the image must live outside the folder.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_case(
     state: State<'_, AppState>,
     case_id: String,
@@ -3421,8 +3499,10 @@ pub async fn export_report(
 }
 
 #[tauri::command]
-pub fn verify_package_cmd(path: String) -> Result<seal::PackageVerifyResult, String> {
-    seal::verify_package(&path)
+pub async fn verify_package_cmd(path: String) -> Result<seal::PackageVerifyResult, String> {
+    tauri::async_runtime::spawn_blocking(move || seal::verify_package(&path))
+        .await
+        .map_err(|e| format!("فشل التحقق من الحزمة: {e}"))?
 }
 
 #[tauri::command]

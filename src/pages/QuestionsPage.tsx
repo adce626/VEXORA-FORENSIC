@@ -5,6 +5,7 @@ import { useStore } from "../state/store";
 import { formatBytes } from "../lib/fmt";
 import { useCases } from "../state/caseStore";
 import * as ipc from "../lib/ipc";
+import { latestOnly } from "../lib/latest";
 
 const STATUS_TINT: Record<string, string> = {
   flagged: "#FF9DA8",
@@ -47,7 +48,9 @@ export function QuestionsPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [path, setPath] = useState("");
 
+  const [beginLoad] = useState(latestOnly);
   const load = useCallback(async () => {
+    const isLatest = beginLoad();
     if (!caseId || !ipc.isDesktop()) {
       setQuestions([]);
       setLab(null);
@@ -60,14 +63,15 @@ export function QuestionsPage() {
         ipc.injectionLab(caseId),
         ipc.evtxEvents(caseId, 300),
       ]);
+      if (!isLatest()) return;
       setQuestions(answers);
       setLab(report);
       setLedger(events);
       setError(null);
     } catch (e) {
-      setError(String(e));
+      if (isLatest()) setError(String(e));
     }
-  }, [caseId]);
+  }, [caseId, beginLoad]);
 
   useEffect(() => {
     void load();
