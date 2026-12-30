@@ -100,6 +100,12 @@ jobs:
         working-directory: src-tauri
         run: cargo audit --color never
 
+      # vexora-verify has its own lockfile and opens packages from other people,
+      # so its libraries are checked too.
+      - name: Verifier dependency audit (cargo)
+        working-directory: verify
+        run: cargo audit --color never
+
       # i18n and the IPC bridge; no Tauri runtime needed.
       - name: Frontend tests (Vitest)
         run: npm test

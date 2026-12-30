@@ -13,6 +13,16 @@ cargo audit
 - `sha2` 0.11.2 -> 0.11.3 (was yanked; the direct 0.10.9 dependency is unchanged)
 - `chrono` 0.4.45 -> 0.4.46 (latest compatible)
 
+## Verifier (2026-12-30)
+
+`verify/` has its own `Cargo.lock`, which CI did not audit until now. Fixed there:
+
+- `serde_json` 1.0.154 -> 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659)
+- `curve25519-dalek` 4.1.3 -> 4.1.4 (RUSTSEC-2026-0620)
+- `serde`, `serde_core`, `serde_derive` 1.0.229 -> 1.0.230 (were yanked)
+
+No advisory is ignored for the verifier.
+
 ## Accepted transitive advisories
 
 These are ignored in `src-tauri/.cargo/audit.toml`. None has a fixed upgrade
