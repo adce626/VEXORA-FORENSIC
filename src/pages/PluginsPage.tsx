@@ -89,7 +89,7 @@ export function PluginsPage() {
         </span>
       </header>
 
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", fontSize: 12, color: "var(--ink-3)" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>
         {estimate && estimate.perPlugin.length > 0 ? (
           <span>
             {t(lang, "estimated-duration")}: <b style={{ color: "var(--accent-text)" }}>{duration(lang, estimate.totalSecs)}</b> ·{" "}
@@ -114,7 +114,7 @@ export function PluginsPage() {
       </div>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-        <span style={{ fontSize: 13, color: "var(--ink-3)" }}>{t(lang, "profile")}</span>
+        <span style={{ fontSize: "var(--fs-md)", color: "var(--ink-3)" }}>{t(lang, "profile")}</span>
         {PROFILES.map((p) => {
           const on = profile === p.id;
           return (
@@ -184,26 +184,26 @@ export function PluginsPage() {
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                 <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  <span style={{ fontSize: 12, padding: "3px 10px", borderRadius: 99, background: "#1A2443", color: meta.tint }}>
+                  <span style={{ fontSize: "var(--fs-sm)", padding: "3px 10px", borderRadius: 99, background: "#1A2443", color: meta.tint }}>
                     {t(lang, meta.key)}
                   </span>
                   {p.symbols ? (
                     <span
                       title={t(lang, "symbols-note")}
-                      style={{ fontSize: 12, padding: "3px 10px", borderRadius: 99, background: "#211A0D", color: "var(--amber-2)" }}
+                      style={{ fontSize: "var(--fs-sm)", padding: "3px 10px", borderRadius: 99, background: "#211A0D", color: "var(--amber-2)" }}
                     >
                       {t(lang, "needs-symbols")}
                     </span>
                   ) : null}
                   {p.heavy ? (
-                    <span style={{ fontSize: 12, padding: "3px 10px", borderRadius: 99, background: "var(--warn-bg)", color: "var(--amber-2)" }}>
+                    <span style={{ fontSize: "var(--fs-sm)", padding: "3px 10px", borderRadius: 99, background: "var(--warn-bg)", color: "var(--amber-2)" }}>
                       {t(lang, "heavy")}
                     </span>
                   ) : null}
                   {p.rawOnly ? (
                     <span
                       title={t(lang, "raw-only-note")}
-                      style={{ fontSize: 12, padding: "3px 10px", borderRadius: 99, background: "var(--warn-bg)", color: "var(--amber-2)" }}
+                      style={{ fontSize: "var(--fs-sm)", padding: "3px 10px", borderRadius: 99, background: "var(--warn-bg)", color: "var(--amber-2)" }}
                     >
                       {t(lang, "raw-only")}
                     </span>
@@ -211,7 +211,7 @@ export function PluginsPage() {
                   {missing ? (
                     <span
                       title={t(lang, "missing-not-listed")}
-                      style={{ fontSize: 12, padding: "3px 10px", borderRadius: 99, background: "#2A1218", color: "#FF9DA8" }}
+                      style={{ fontSize: "var(--fs-sm)", padding: "3px 10px", borderRadius: 99, background: "#2A1218", color: "var(--danger-2)" }}
                     >
                       {t(lang, "missing")}
                     </span>
@@ -219,11 +219,11 @@ export function PluginsPage() {
                 </span>
                 <span style={{ width: 9, height: 9, borderRadius: "50%", background: meta.tint, animation: "blink 2.4s infinite" }} />
               </div>
-              <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 13, fontWeight: 600, textAlign: lang === "ar" ? "right" : "left", overflowWrap: "anywhere" }}>
+              <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-md)", fontWeight: 600, textAlign: lang === "ar" ? "right" : "left", overflowWrap: "anywhere" }}>
                 {p.id}
               </div>
-              <div style={{ fontSize: 14, color: "#BDC8E5", flexGrow: 1 }}>{t(lang, p.key)}</div>
-              <div style={{ fontSize: 11, color: "var(--ink-4)" }}>
+              <div style={{ fontSize: "var(--fs-md)", color: "#BDC8E5", flexGrow: 1 }}>{t(lang, p.key)}</div>
+              <div style={{ fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}>
                 {timingFor(p.id) ? `~${duration(lang, timingFor(p.id)!.secs)}` : t(lang, "no-timing-yet")}
               </div>
               <button

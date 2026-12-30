@@ -117,15 +117,15 @@ export function IocPage() {
 
   const sourceLabel = (h: IocHit) => (h.sourcePlugin ? `${h.sourcePlugin}${h.sourceLine ? `:${h.sourceLine}` : ""}` : "—");
 
-  const selectStyle = { padding: "6px 10px", borderRadius: 8, border: "1px solid var(--line-3)", background: "var(--well)", color: "var(--ink)", fontSize: 12, minWidth: 220 };
-  const inputStyle = { padding: "6px 10px", borderRadius: 8, border: "1px solid var(--line-3)", background: "var(--well)", color: "var(--ink)", fontSize: 12, width: 180 };
+  const selectStyle = { padding: "6px 10px", borderRadius: 8, border: "1px solid var(--line-3)", background: "var(--well)", color: "var(--ink)", fontSize: "var(--fs-sm)", minWidth: 220 };
+  const inputStyle = { padding: "6px 10px", borderRadius: 8, border: "1px solid var(--line-3)", background: "var(--well)", color: "var(--ink)", fontSize: "var(--fs-sm)", width: 180 };
 
   return (
     <div className="fs-page tight">
       <header className="fs-between" style={{ gap: 14 }}>
         <div>
           <h1 className="fs-h1 sm">{t(lang, "ioc-search")}</h1>
-          <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
+          <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>
             {t(lang, "import-a-list-of-ips-domains-filenames-and-hashe")}
           </div>
         </div>
@@ -133,7 +133,7 @@ export function IocPage() {
 
       <section style={{ padding: 16, borderRadius: "var(--r-xl)", background: "var(--card)", border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-          <label style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "scope")}</label>
+          <label style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>{t(lang, "scope")}</label>
           <select value={caseId} onChange={(e) => setCaseId(e.target.value)} style={selectStyle}>
             <option value="__all__">{t(lang, "all-cases")}</option>
             {cases.map((c) => (
@@ -151,15 +151,15 @@ export function IocPage() {
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder={t(lang, "enter-indicators-ip-domain-filename-hash-one-per")}
-          style={{ width: "100%", minHeight: 120, borderRadius: 10, border: "1px solid var(--line-3)", background: "var(--well)", color: "var(--ink)", fontSize: 12, padding: 10, fontFamily: "var(--mono)" }}
+          style={{ width: "100%", minHeight: 120, borderRadius: 10, border: "1px solid var(--line-3)", background: "var(--well)", color: "var(--ink)", fontSize: "var(--fs-sm)", padding: 10, fontFamily: "var(--mono)" }}
         />
-        {error ? <div style={{ color: "#FF9DA8", fontSize: 12 }}>{error}</div> : null}
+        {error ? <div style={{ color: "var(--danger-2)", fontSize: "var(--fs-sm)" }}>{error}</div> : null}
       </section>
 
       <section style={{ padding: 16, borderRadius: "var(--r-xl)", background: "var(--card)", border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
         <div>
           <h2 className="fs-h2" style={{ margin: 0 }}>{t(lang, "extract-files-and-hash-them")}</h2>
-          <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
+          <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>
             {t(lang, "runs-windows-dumpfiles-dumpfiles-on-the-selected")}
           </div>
         </div>
@@ -171,36 +171,36 @@ export function IocPage() {
           </button>
         </div>
         {dumpResult ? (
-          <div style={{ fontSize: 12, color: "var(--ink-3)", display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)", display: "flex", flexDirection: "column", gap: 4 }}>
             <div>
               {t(lang, "extracted-files")}: {dumpResult.files} · {t(lang, "bytes")}: {dumpResult.bytes} · {t(lang, "skipped")}: {dumpResult.skipped}
             </div>
-            <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)" }}>{dumpResult.dir}</div>
-            <div style={{ fontSize: 11, color: "var(--ink-4)" }}>{dumpResult.note}</div>
+            <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}>{dumpResult.dir}</div>
+            <div style={{ fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}>{dumpResult.note}</div>
           </div>
         ) : null}
-        {dumpError ? <div style={{ color: "#FF9DA8", fontSize: 12 }}>{dumpError}</div> : null}
+        {dumpError ? <div style={{ color: "var(--danger-2)", fontSize: "var(--fs-sm)" }}>{dumpError}</div> : null}
       </section>
 
       {result ? (
         <>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-            <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
+            <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>
               {t(lang, "iocs")}: {result.iocs.length} · {t(lang, "cases-scanned")}: {result.casesScanned} · {t(lang, "hits")}: {result.hits.length} · {t(lang, "hashed-files")}: {result.hashedFiles}
             </div>
             <button type="button" className="btn soft" disabled={result.hits.length === 0} onClick={() => void exportCsv()}>
               {t(lang, "export-csv")}
             </button>
             {csvMessage ? (
-              <span dir="ltr" style={{ fontSize: 11, color: "var(--ink-4)", fontFamily: "var(--mono)" }}>{csvMessage}</span>
+              <span dir="ltr" style={{ fontSize: "var(--fs-xs)", color: "var(--ink-4)", fontFamily: "var(--mono)" }}>{csvMessage}</span>
             ) : null}
           </div>
           {result.truncated ? (
-            <div style={{ fontSize: 12, color: "var(--amber-2)" }}>
+            <div style={{ fontSize: "var(--fs-sm)", color: "var(--amber-2)" }}>
               {t(lang, "results-were-capped-at-500-more-matches-may-exis")}
             </div>
           ) : null}
-          <div style={{ fontSize: 11, color: "var(--ink-4)", padding: "4px 0" }}>{result.note}</div>
+          <div style={{ fontSize: "var(--fs-xs)", color: "var(--ink-4)", padding: "4px 0" }}>{result.note}</div>
           {result.hits.length === 0 ? (
             <EmptyState title={t(lang, "no-matches")} style={{ padding: "18px 16px" }}>
               {t(lang, "no-indicator-matched-the-stored-data")}
@@ -208,7 +208,7 @@ export function IocPage() {
           ) : (
             <section style={{ padding: 16, borderRadius: "var(--r-xl)", background: "var(--card)", border: "1px solid var(--line-2)" }}>
               <div className="table-wrap">
-                <table dir="ltr" style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--mono)", fontSize: 12, textAlign: "left" }}>
+                <table dir="ltr" style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--mono)", fontSize: "var(--fs-sm)", textAlign: "left" }}>
                   <thead>
                     <tr style={{ color: "var(--ink-4)" }}>
                       <th className="th">{t(lang, "ioc")}</th>

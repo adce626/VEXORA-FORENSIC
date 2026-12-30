@@ -199,7 +199,7 @@ export function MainPage() {
             </svg>
           </div>
 
-          <h2 style={{ margin: 0, fontSize: 22 }}>{t(lang, "drop-the-memory-image-here")}</h2>
+          <h2 style={{ margin: 0, fontSize: "var(--fs-xl)" }}>{t(lang, "drop-the-memory-image-here")}</h2>
 
           <button
             type="button"
@@ -216,7 +216,7 @@ export function MainPage() {
               background: "var(--accent)",
               color: "var(--accent-ink)",
               fontWeight: 700,
-              fontSize: 17,
+              fontSize: "var(--fs-lg)",
               boxShadow: "0 8px 30px var(--accent-glow)",
               opacity: hashing || starting ? 0.6 : 1,
             }}
@@ -232,7 +232,7 @@ export function MainPage() {
               flexWrap: "wrap",
               justifyContent: "center",
               fontFamily: "var(--mono)",
-              fontSize: 12,
+              fontSize: "var(--fs-sm)",
               color: "var(--ink-2)",
             }}
           >
@@ -256,7 +256,7 @@ export function MainPage() {
             border: "1px solid var(--line-2)",
           }}
         >
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 14 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: "var(--fs-md)" }}>
             <strong>{t(lang, "memory-map")}</strong>
             <span style={{ color: "var(--ink-3)" }}>{t(lang, "illustration-only")}</span>
           </div>
@@ -278,11 +278,11 @@ export function MainPage() {
             ))}
           </div>
           <div style={{ padding: "12px 14px", borderRadius: 12, background: "#121A30" }}>
-            <div style={{ fontSize: 13, color: "var(--ink-3)" }}>{t(lang, "selected-file")}</div>
-            <div dir="auto" style={{ fontFamily: "var(--mono)", fontSize: 14, overflowWrap: "anywhere" }}>
+            <div style={{ fontSize: "var(--fs-md)", color: "var(--ink-3)" }}>{t(lang, "selected-file")}</div>
+            <div dir="auto" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-md)", overflowWrap: "anywhere" }}>
               {image ? image.name : t(lang, "no-file-selected-yet")}
             </div>
-            <div style={{ fontSize: 13, color: "var(--accent-text)" }}>
+            <div style={{ fontSize: "var(--fs-md)", color: "var(--accent-text)" }}>
               {image
                 ? `${formatBytes(lang, image.size)} · ${t(lang, "read-only")}`
                 : t(lang, "the-hash-is-computed-before-any-analysis")}
@@ -291,7 +291,7 @@ export function MainPage() {
               dir="ltr"
               style={{
                 fontFamily: "var(--mono)",
-                fontSize: 11,
+                fontSize: "var(--fs-xs)",
                 color: sha256 ? "var(--accent-text)" : "var(--ink-4)",
                 marginTop: 6,
                 textAlign: lang === "ar" ? "right" : "left",
@@ -301,7 +301,7 @@ export function MainPage() {
               SHA-256: {sha256 ?? "—"}
             </div>
             {osDetection ? (
-              <div style={{ fontSize: 13, color: "var(--ink-3)", marginTop: 6 }}>
+              <div style={{ fontSize: "var(--fs-md)", color: "var(--ink-3)", marginTop: 6 }}>
                 OS: {osDetection.family} {osDetection.banner ? "- " + osDetection.banner : ""}
               </div>
             ) : null}
@@ -318,13 +318,13 @@ export function MainPage() {
                     }}
                   />
                 </div>
-                <div style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 4 }}>
+                <div style={{ fontSize: "var(--fs-xs)", color: "var(--ink-3)", marginTop: 4 }}>
                   {t(lang, "hashing")} {Math.round(hashPercent)}%
                 </div>
               </div>
             ) : null}
             {error ? (
-              <div role="alert" style={{ marginTop: 8, fontSize: 12, color: "var(--danger-2)", lineHeight: 1.6 }}>
+              <div role="alert" style={{ marginTop: 8, fontSize: "var(--fs-sm)", color: "var(--danger-2)", lineHeight: 1.6 }}>
                 {error}
               </div>
             ) : null}
@@ -333,7 +333,7 @@ export function MainPage() {
       </section>
 
       <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        <h2 style={{ margin: 0, fontSize: 18 }}>{t(lang, "scan-profile")}</h2>
+        <h2 style={{ margin: 0, fontSize: "var(--fs-lg)" }}>{t(lang, "scan-profile")}</h2>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12 }}>
           {PROFILES.map((p) => {
             const on = profile === p.id;
@@ -371,11 +371,11 @@ export function MainPage() {
                       <path d={p.icon} />
                     </svg>
                   </span>
-                  <span style={{ fontSize: 12, color: p.tint }}>{on ? (t(lang, "selected")) : ""}</span>
+                  <span style={{ fontSize: "var(--fs-sm)", color: p.tint }}>{on ? (t(lang, "selected")) : ""}</span>
                 </span>
-                <span style={{ fontSize: 17, fontWeight: 700 }}>{t(lang, p.key)}</span>
-                <span style={{ fontSize: 13, color: "var(--ink-2)" }}>{t(lang, p.descKey)}</span>
-                <span dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)", textAlign: "start" }}>
+                <span style={{ fontSize: "var(--fs-lg)", fontWeight: 700 }}>{t(lang, p.key)}</span>
+                <span style={{ fontSize: "var(--fs-md)", color: "var(--ink-2)" }}>{t(lang, p.descKey)}</span>
+                <span dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ink-4)", textAlign: "start" }}>
                   {pluginsFor(p.id, overrides).map(shortPluginName).join(" · ") || (t(lang, "no-plugins"))}
                 </span>
               </button>
@@ -398,7 +398,7 @@ export function MainPage() {
           border: "1px solid var(--line-2)",
         }}
       >
-        <ol style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexWrap: "wrap", gap: 18, fontSize: 14 }}>
+        <ol style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexWrap: "wrap", gap: 18, fontSize: "var(--fs-md)" }}>
           {["step-hash", "step-info", "step-symbols", "step-plugins", "step-mitre", "step-report"]
             .map((key) => t(lang, key))
             .map((step, i) => {
@@ -447,9 +447,9 @@ export function MainPage() {
       </section>
 
       <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        <h2 style={{ margin: 0, fontSize: 18 }}>
+        <h2 style={{ margin: 0, fontSize: "var(--fs-lg)" }}>
           {t(lang, "recent-cases")}{" "}
-          <span style={{ fontSize: 13, fontWeight: 400, color: "var(--ink-3)" }}>{t(lang, "from-the-database")}</span>
+          <span style={{ fontSize: "var(--fs-md)", fontWeight: 400, color: "var(--ink-3)" }}>{t(lang, "from-the-database")}</span>
         </h2>
         {cases.length === 0 ? (
           <EmptyState
@@ -483,10 +483,10 @@ export function MainPage() {
                 <span dir="ltr" style={{ fontFamily: "var(--display)", fontWeight: 700 }}>
                   {c.id}
                 </span>
-                <span dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 12, color: "#C8D3EE", overflowWrap: "anywhere" }}>
+                <span dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-sm)", color: "#C8D3EE", overflowWrap: "anywhere" }}>
                   {c.imageName}
                 </span>
-                <span style={{ fontSize: 13, color: "var(--ink-2)" }}>
+                <span style={{ fontSize: "var(--fs-md)", color: "var(--ink-2)" }}>
                   {c.status === "scan_done"
                     ? t(lang, "scanned")
                     : c.status === "scan_partial"
@@ -499,7 +499,7 @@ export function MainPage() {
                             ? t(lang, "run-failed")
                             : t(lang, "incomplete")}
                 </span>
-                <span dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-3)" }}>
+                <span dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>
                   {c.createdUtc.slice(0, 16).replace("T", " ")}Z
                 </span>
               </button>

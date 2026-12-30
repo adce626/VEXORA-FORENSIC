@@ -241,7 +241,7 @@ export function SettingsPage() {
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))", gap: 16 }}>
         <section style={card}>
-          <h2 style={{ margin: 0, fontSize: 18, color: "var(--accent-text)" }}>{t(lang, "volatility-engine")}</h2>
+          <h2 style={{ margin: 0, fontSize: "var(--fs-lg)", color: "var(--accent-text)" }}>{t(lang, "volatility-engine")}</h2>
           <label htmlFor="vpath">{t(lang, "executable-path")}</label>
           <input
             id="vpath"
@@ -251,11 +251,11 @@ export function SettingsPage() {
             value={settings.volPath}
             onChange={(e) => update({ volPath: e.currentTarget.value })}
           />
-          <p style={{ margin: 0, fontSize: 12, color: "var(--ink-4)", lineHeight: 1.7 }}>
+          <p style={{ margin: 0, fontSize: "var(--fs-sm)", color: "var(--ink-4)", lineHeight: 1.7 }}>
             {t(lang, "bundled-engine-hint")}
           </p>
           {settings.volPath.trim() !== "" ? (
-            <p style={{ margin: 0, fontSize: 12, color: "var(--danger-2)", lineHeight: 1.7 }}>
+            <p style={{ margin: 0, fontSize: "var(--fs-sm)", color: "var(--danger-2)", lineHeight: 1.7 }}>
               {t(lang, "external-engine-warning")}
             </p>
           ) : null}
@@ -273,7 +273,7 @@ export function SettingsPage() {
               {t(lang, "check-symbols-cache")}
             </button>
             {cache ? (
-              <span style={{ fontSize: 11, color: "var(--ink-4)" }}>
+              <span style={{ fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}>
                 {t(lang, "symbols-cache-summary", {
                   files: cache.files,
                   mb: (cache.bytes / 1048576).toFixed(1),
@@ -282,7 +282,7 @@ export function SettingsPage() {
               </span>
             ) : null}
           </div>
-          {opsMsg ? <div style={{ fontSize: 11, color: "var(--danger-2)" }}>{opsMsg}</div> : null}
+          {opsMsg ? <div style={{ fontSize: "var(--fs-xs)", color: "var(--danger-2)" }}>{opsMsg}</div> : null}
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <button type="button" className="btn soft" onClick={() => void probeEngine(settings.volPath)}>
               {t(lang, "check-engine")}
@@ -291,18 +291,18 @@ export function SettingsPage() {
               {t(lang, "discover-plugins")}
             </button>
             {engine ? (
-              <span dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 13, color: "var(--accent-text)" }}>
+              <span dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-md)", color: "var(--accent-text)" }}>
                 ✓ {engine.version}
               </span>
             ) : null}
           </div>
           {engine ? (
-            <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)", overflowWrap: "anywhere" }}>
+            <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ink-4)", overflowWrap: "anywhere" }}>
               {engine.path}
             </div>
           ) : null}
           {discovery ? (
-            <div style={{ fontSize: 11, color: "var(--ink-4)" }}>
+            <div style={{ fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}>
               {t(lang, "plugins")}: {discovery.installed.length}/
               {discovery.installed.length + discovery.missing.length}{" "}
               {t(lang, "allow-listed-available")} · {discovery.unlisted.length}{" "}
@@ -310,7 +310,7 @@ export function SettingsPage() {
             </div>
           ) : null}
           {engine ? (
-            <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)", overflowWrap: "anywhere" }}>
+            <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ink-4)", overflowWrap: "anywhere" }}>
               {t(lang, "engine-sha256")}: {engine.sha256}
             </div>
           ) : null}
@@ -319,7 +319,7 @@ export function SettingsPage() {
               dir="ltr"
               style={{
                 fontFamily: "var(--mono)",
-                fontSize: 11,
+                fontSize: "var(--fs-xs)",
                 lineHeight: 1.7,
                 overflowWrap: "anywhere",
                 color:
@@ -334,28 +334,28 @@ export function SettingsPage() {
             </div>
           ) : null}
           {engine?.warning ? (
-            <div role="status" style={{ fontSize: 12, color: "#E5B567", lineHeight: 1.7 }}>
+            <div role="status" style={{ fontSize: "var(--fs-sm)", color: "#E5B567", lineHeight: 1.7 }}>
               {engine.warning}
             </div>
           ) : null}
           {engineError ? (
-            <div role="alert" style={{ fontSize: 12, color: "var(--danger-2)", lineHeight: 1.7 }}>
+            <div role="alert" style={{ fontSize: "var(--fs-sm)", color: "var(--danger-2)", lineHeight: 1.7 }}>
               {engineError}
             </div>
           ) : null}
           <div style={{ borderTop: "1px solid #263256", paddingTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
-            <strong style={{ fontSize: 13 }}>{t(lang, "notices-and-licenses")}</strong>
-            <p style={{ margin: 0, fontSize: 12, color: "var(--ink-4)", lineHeight: 1.7 }}>
+            <strong style={{ fontSize: "var(--fs-md)" }}>{t(lang, "notices-and-licenses")}</strong>
+            <p style={{ margin: 0, fontSize: "var(--fs-sm)", color: "var(--ink-4)", lineHeight: 1.7 }}>
               {t(lang, "third-party-notices")}
             </p>
-            <p style={{ margin: 0, fontSize: 12, color: "var(--ink-4)", lineHeight: 1.7 }}>
+            <p style={{ margin: 0, fontSize: "var(--fs-sm)", color: "var(--ink-4)", lineHeight: 1.7 }}>
               {t(lang, "source-publication")}
             </p>
             <a
               href="https://www.volatilityfoundation.org/license/vsl-v1.0"
               target="_blank"
               rel="noreferrer"
-              style={{ fontSize: 12, color: "var(--accent-text)" }}
+              style={{ fontSize: "var(--fs-sm)", color: "var(--accent-text)" }}
             >
               {t(lang, "volatility-license")}
             </a>
@@ -382,21 +382,21 @@ export function SettingsPage() {
             value={settings.scanTimeoutMin}
             onChange={(e) => update({ scanTimeoutMin: Math.max(0, Number(e.currentTarget.value) || 0) })}
           />
-          <p style={{ margin: 0, fontSize: 12, color: "var(--ink-4)", lineHeight: 1.7 }}>
+          <p style={{ margin: 0, fontSize: "var(--fs-sm)", color: "var(--ink-4)", lineHeight: 1.7 }}>
             {t(lang, "scan-timeout-hint")}
           </p>
           <div style={{ borderTop: "1px solid #263256", paddingTop: 10, display: "flex", flexDirection: "column", gap: 4 }}>
             <b>{t(lang, "detection-rules-editable-json")}</b>
-            <div style={{ fontSize: 13, color: "var(--ink-3)" }}>
+            <div style={{ fontSize: "var(--fs-md)", color: "var(--ink-3)" }}>
               {rules
                 ? `${rules.count} ${t(lang, "active-rules")}`
                 : t(lang, "desktop-only")}
             </div>
-            <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)", overflowWrap: "anywhere" }}>
+            <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ink-4)", overflowWrap: "anywhere" }}>
               {rules?.path ?? "—"}
             </div>
             {rules?.warning ? (
-              <div role="alert" style={{ fontSize: 12, color: "var(--danger-2)", lineHeight: 1.7 }}>
+              <div role="alert" style={{ fontSize: "var(--fs-sm)", color: "var(--danger-2)", lineHeight: 1.7 }}>
                 {rules.warning}
               </div>
             ) : null}
@@ -404,7 +404,7 @@ export function SettingsPage() {
         </section>
 
         <section style={card}>
-          <h2 style={{ margin: 0, fontSize: 18, color: "var(--amber-2)" }}>{t(lang, "security-and-evidence-safety")}</h2>
+          <h2 style={{ margin: 0, fontSize: "var(--fs-lg)", color: "var(--amber-2)" }}>{t(lang, "security-and-evidence-safety")}</h2>
           {[
             { key: "offline" as const, k: "setting-offline", desc: t(lang, "requires-local-symbols") },
             { key: "hashing" as const, k: "setting-hashing", desc: t(lang, "before-any-analysis") },
@@ -425,7 +425,7 @@ export function SettingsPage() {
             >
               <div>
                 <b>{t(lang, row.k)}</b>
-                <div style={{ fontSize: 13, color: "var(--ink-3)" }}>{row.desc}</div>
+                <div style={{ fontSize: "var(--fs-md)", color: "var(--ink-3)" }}>{row.desc}</div>
               </div>
               <Toggle label={t(lang, row.k)} on={settings[row.key]} onToggle={() => update({ [row.key]: !settings[row.key] })} />
             </div>
@@ -433,7 +433,7 @@ export function SettingsPage() {
         </section>
 
         <section style={card}>
-          <h2 style={{ margin: 0, fontSize: 18, color: "var(--violet-2)" }}>{t(lang, "appearance-and-language")}</h2>
+          <h2 style={{ margin: 0, fontSize: "var(--fs-lg)", color: "var(--violet-2)" }}>{t(lang, "appearance-and-language")}</h2>
           <div>{t(lang, "accent-colour")}</div>
           <div style={{ display: "flex", gap: 12 }}>
             {ACCENTS.map((c) => {
@@ -481,11 +481,11 @@ export function SettingsPage() {
         </section>
 
         <section style={card}>
-          <h2 style={{ margin: 0, fontSize: 18, color: "var(--danger-2)" }}>{t(lang, "enrichment-api-keys")}</h2>
-          <p style={{ margin: 0, fontSize: 12, color: "var(--ink-4)", lineHeight: 1.7 }}>
+          <h2 style={{ margin: 0, fontSize: "var(--fs-lg)", color: "var(--danger-2)" }}>{t(lang, "enrichment-api-keys")}</h2>
+          <p style={{ margin: 0, fontSize: "var(--fs-sm)", color: "var(--ink-4)", lineHeight: 1.7 }}>
             {t(lang, "enrichment-api-keys-note")}
           </p>
-          <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
+          <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>
             VirusTotal: {keys?.virustotal ? t(lang, "enrichment-configured") : t(lang, "enrichment-not-set")} · MalwareBazaar: {keys?.malwarebazaar ? t(lang, "enrichment-configured") : t(lang, "enrichment-not-set")} · HashLookup: {keys?.hashlookup ? t(lang, "enrichment-configured") : t(lang, "enrichment-not-set")}
           </div>
           <label htmlFor="vtkey">{t(lang, "enrichment-virustotal-key")}</label>
@@ -501,13 +501,13 @@ export function SettingsPage() {
             <button type="button" className="btn soft" disabled={keyBusy} onClick={() => void clearKeys()}>
               {t(lang, "clear-all")}
             </button>
-            {keyMsg ? <span style={{ fontSize: 12, color: keyMsg.ok ? "var(--accent-text)" : "var(--danger-2)" }}>{keyMsg.text}</span> : null}
+            {keyMsg ? <span style={{ fontSize: "var(--fs-sm)", color: keyMsg.ok ? "var(--accent-text)" : "var(--danger-2)" }}>{keyMsg.text}</span> : null}
           </div>
         </section>
 
         <section style={card}>
-          <h2 style={{ margin: 0, fontSize: 18, color: "var(--blue)" }}>{t(lang, "update-section")}</h2>
-          <p style={{ margin: 0, fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "update-manual-note")}</p>
+          <h2 style={{ margin: 0, fontSize: "var(--fs-lg)", color: "var(--blue)" }}>{t(lang, "update-section")}</h2>
+          <p style={{ margin: 0, fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>{t(lang, "update-manual-note")}</p>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <button
               type="button"
@@ -530,7 +530,7 @@ export function SettingsPage() {
             {updateMsg ? (
               <span
                 style={{
-                  fontSize: 12,
+                  fontSize: "var(--fs-sm)",
                   color: updateMsg.ok ? "var(--accent-text)" : "var(--danger-2)",
                 }}
               >
@@ -539,7 +539,7 @@ export function SettingsPage() {
             ) : null}
           </div>
           {updateInfo ? (
-            <div style={{ fontSize: 12, color: "var(--ink-3)", whiteSpace: "pre-wrap" }}>
+            <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)", whiteSpace: "pre-wrap" }}>
               {updateInfo.version}
               {updateInfo.date ? ` · ${updateInfo.date}` : ""}
               {updateInfo.notes ? <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>{updateInfo.notes}</pre> : null}
@@ -548,7 +548,7 @@ export function SettingsPage() {
         </section>
 
         <section style={card}>
-          <h2 style={{ margin: 0, fontSize: 18, color: "var(--blue)" }}>{t(lang, "cases-and-reports")}</h2>
+          <h2 style={{ margin: 0, fontSize: "var(--fs-lg)", color: "var(--blue)" }}>{t(lang, "cases-and-reports")}</h2>
           <label htmlFor="cdir">{t(lang, "case-folder")}</label>
           <input
             id="cdir"
@@ -587,7 +587,7 @@ export function SettingsPage() {
 
       <p
         dir="ltr"
-        style={{ margin: 0, paddingInlineStart: 4, fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)" }}
+        style={{ margin: 0, paddingInlineStart: 4, fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}
       >
         {APP_NAME} {APP_VERSION} · {APP_TAGLINE}
       </p>

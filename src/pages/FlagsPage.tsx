@@ -88,7 +88,7 @@ function RadarEmpty({ title, children }: { title: string; children: ReactNode })
         <circle cx="82" cy="38" r="3" fill="var(--accent)" opacity="0.9" />
       </svg>
       <strong>{title}</strong>
-      <span style={{ fontSize: 12, maxWidth: 420, lineHeight: 1.7 }}>{children}</span>
+      <span style={{ fontSize: "var(--fs-sm)", maxWidth: 420, lineHeight: 1.7 }}>{children}</span>
     </div>
   );
 }
@@ -288,7 +288,7 @@ export function FlagsPage() {
             </h1>
             <span className="ms-chip">{t(lang, "ms-chip")}</span>
           </div>
-          <p style={{ margin: "6px 0 0", fontSize: 13, color: "var(--ink-3)", lineHeight: 1.7, maxWidth: 760 }}>
+          <p style={{ margin: "6px 0 0", fontSize: "var(--fs-md)", color: "var(--ink-3)", lineHeight: 1.7, maxWidth: 760 }}>
             {t(lang, "flag-desc")}
           </p>
           <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap", alignItems: "center" }}>
@@ -319,7 +319,7 @@ export function FlagsPage() {
                 border: "1px solid var(--line-3)",
                 background: "var(--well)",
                 color: "var(--ink)",
-                fontSize: 13,
+                fontSize: "var(--fs-md)",
               }}
             >
               <option value="">—</option>
@@ -352,7 +352,7 @@ export function FlagsPage() {
                 border: "1px solid var(--line-3)",
                 background: "var(--well)",
                 color: "var(--ink)",
-                fontSize: 12,
+                fontSize: "var(--fs-sm)",
                 padding: 10,
                 fontFamily: "var(--mono)",
                 textAlign: "left",
@@ -383,7 +383,7 @@ export function FlagsPage() {
             {t(lang, "flag-export-csv")}
           </button>
           {csvMessage ? (
-            <span dir="ltr" style={{ fontSize: 11, color: "var(--ink-4)", fontFamily: "var(--mono)" }}>
+            <span dir="ltr" style={{ fontSize: "var(--fs-xs)", color: "var(--ink-4)", fontFamily: "var(--mono)" }}>
               {csvMessage}
             </span>
           ) : null}
@@ -394,7 +394,7 @@ export function FlagsPage() {
 
         {busy ? (
           <div className="ms-progress">
-            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: "var(--fs-sm)" }}>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                 <span className="ms-dot" aria-hidden />
                 {progress ? stageLabel(progress.stage) : t(lang, "flag-scanning")}
@@ -407,7 +407,7 @@ export function FlagsPage() {
               <div className="ms-fill" style={{ width: `${pct}%` }} />
               <div className="ms-scanline" />
             </div>
-            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 11, color: "var(--ink-4)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}>
               <span>
                 {progress ? `${progress.hits} ${t(lang, "flag-hits")}` : "—"}
               </span>
@@ -418,7 +418,7 @@ export function FlagsPage() {
           </div>
         ) : null}
 
-        {error ? <div style={{ color: "#FF9DA8", fontSize: 12 }}>{error}</div> : null}
+        {error ? <div style={{ color: "var(--danger-2)", fontSize: "var(--fs-sm)" }}>{error}</div> : null}
       </section>
 
       {result ? (
@@ -476,7 +476,7 @@ export function FlagsPage() {
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 6,
-                fontSize: 12,
+                fontSize: "var(--fs-sm)",
                 color: "var(--ink-2)",
                 padding: "7px 10px",
                 borderRadius: 9,
@@ -512,7 +512,7 @@ export function FlagsPage() {
                     <button
                       type="button"
                       className="btn soft"
-                      style={{ minHeight: 30, padding: "0 10px", fontSize: 11, marginInlineStart: "auto" }}
+                      style={{ minHeight: 30, padding: "0 10px", fontSize: "var(--fs-xs)", marginInlineStart: "auto" }}
                       onClick={() => void copy(h.value)}
                     >
                       {copied === h.value ? t(lang, "flag-copied") : t(lang, "flag-copy")}

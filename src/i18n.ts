@@ -113,6 +113,7 @@ export const messages: Record<string, Entry> = {
   },
   "open-a-case-to-answer": { ar: "افتح قضية لعرض أسئلتها.", en: "Open a case to see its questions." },
   "question-flagged": { ar: "يحتاج انتباهاً", en: "needs a look" },
+  "question-usual": { ar: "ضمن المعتاد", en: "within the usual" },
   "question-clear": { ar: "لا مؤشرات", en: "clear" },
   "question-unknown": { ar: "لا يمكن الإجابة", en: "cannot answer" },
   "needs-plugin": { ar: "يتطلب: {plugin}", en: "needs: {plugin}" },

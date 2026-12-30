@@ -814,7 +814,8 @@ export const scanEstimate = (plugins: string[]) =>
 export type Question = {
   id: string;
   prompt: string;
-  status: "flagged" | "clear" | "unknown";
+  /** "usual": only findings of an ordinary kind, listed but asking for nothing. */
+  status: "flagged" | "usual" | "clear" | "unknown";
   answer: string;
   evidence: string[];
   pids: number[];

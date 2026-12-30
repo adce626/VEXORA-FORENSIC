@@ -47,7 +47,7 @@ function StoredMatchRow({ index, style, rows, ariaAttributes }: RowComponentProp
         padding: "0 10px",
         borderBottom: "1px solid var(--line-2)",
         fontFamily: "var(--mono)",
-        fontSize: 11.5,
+        fontSize: "var(--fs-xs)",
       }}
     >
       <span style={{ color: "var(--accent-text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={row.rule}>
@@ -267,7 +267,7 @@ export function YaraPanel() {
     border: "1px solid var(--line-3)",
     background: "var(--well)",
     color: "var(--ink)",
-    fontSize: 12,
+    fontSize: "var(--fs-sm)",
     minWidth: 200,
   };
 
@@ -286,7 +286,7 @@ export function YaraPanel() {
       <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
         <div>
           <h2 className="fs-h2" style={{ margin: 0 }}>{t(lang, "yara-rules")}</h2>
-          <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
+          <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>
             {t(lang, "scan-the-memory-image-with-rules-you-choose-raw")}
           </div>
         </div>
@@ -302,7 +302,7 @@ export function YaraPanel() {
           background: status?.available ? "#0E2323" : "#211A0D",
           border: `1px solid ${status?.available ? "#225E52" : "#705421"}`,
           color: status?.available ? "var(--accent-text)" : "var(--amber-2)",
-          fontSize: 12,
+          fontSize: "var(--fs-sm)",
         }}
       >
         <strong>
@@ -324,7 +324,7 @@ export function YaraPanel() {
                 maxHeight: 220,
                 overflow: "auto",
                 fontFamily: "var(--mono)",
-                fontSize: 10.5,
+                fontSize: "var(--fs-xs)",
                 background: "#140F08",
                 padding: 8,
                 borderRadius: 8,
@@ -338,14 +338,14 @@ export function YaraPanel() {
       </div>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-        <label style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "case")}</label>
+        <label style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>{t(lang, "case")}</label>
         <select value={caseId} onChange={(e) => setCaseId(e.target.value)} style={selectStyle}>
           {cases.length === 0 ? <option value="">{t(lang, "no-cases")}</option> : null}
           {cases.map((c) => (
             <option key={c.id} value={c.id}>{c.id} · {c.imageName}</option>
           ))}
         </select>
-        <label style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "plugin")}</label>
+        <label style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>{t(lang, "plugin")}</label>
         <select value={plugin} onChange={(e) => setPlugin(e.target.value)} style={selectStyle}>
           <option value="windows.vadyarascan.VadYaraScan">windows.vadyarascan.VadYaraScan</option>
           <option value="yarascan.YaraScan">yarascan.YaraScan</option>
@@ -369,23 +369,23 @@ export function YaraPanel() {
           <div style={{ width: `${Math.max(2, progress)}%`, height: "100%", background: "var(--accent)", transition: "width 240ms ease" }} />
         </div>
       ) : null}
-      <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: rulesPath ? "var(--ink-2)" : "var(--ink-4)", textAlign: "start" }}>
+      <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: rulesPath ? "var(--ink-2)" : "var(--ink-4)", textAlign: "start" }}>
         {rulesPath || (t(lang, "no-rules-file-selected-yet"))}
       </div>
       {!status?.available ? (
-        <div style={{ fontSize: 11, color: "var(--ink-4)" }}>
+        <div style={{ fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}>
           {t(lang, "to-enable-it-install-yara-x-or-yara-python-in-th")}
         </div>
       ) : null}
-      {error ? <div style={{ color: "#FF9DA8", fontSize: 12 }}>{error}</div> : null}
+      {error ? <div style={{ color: "var(--danger-2)", fontSize: "var(--fs-sm)" }}>{error}</div> : null}
 
       {merged && merged.rules.length > 0 ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: "10px 12px", borderRadius: 12, background: "var(--well)", border: "1px solid var(--line-2)" }}>
-          <div style={{ fontSize: 12, color: "var(--ink-2)", fontWeight: 600 }}>
+          <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink-2)", fontWeight: 600 }}>
             {t(lang, "yara-merged")} · {merged.rules.length} · {t(lang, "matches")}: {merged.total}
           </div>
           {merged.rules.slice(0, 12).map((rule) => (
-            <div key={rule.rule} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "baseline", fontSize: 11.5 }}>
+            <div key={rule.rule} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "baseline", fontSize: "var(--fs-xs)" }}>
               <span
                 style={{
                   padding: "2px 8px",
@@ -404,24 +404,24 @@ export function YaraPanel() {
               <span style={{ color: "var(--ink-4)" }}>{rule.reason}</span>
             </div>
           ))}
-          <div style={{ fontSize: 11, color: "var(--ink-4)" }}>{merged.note}</div>
+          <div style={{ fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}>{merged.note}</div>
         </div>
       ) : null}
 
       {result === null && stored && stored.total > 0 ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
+          <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>
             {t(lang, "yara-matches-stored-for-this-case")}: {stored.total}
             {stored.rows[0] ? (
               <> · <span dir="ltr" style={{ fontFamily: "var(--mono)" }}>{stored.rows[0].rulesPath}</span></>
             ) : null}
           </div>
           {stored.rows[0] ? (
-            <div style={{ fontSize: 11, color: "var(--ink-4)" }}>
+            <div style={{ fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}>
               {t(lang, "rules-sha256")}: <span dir="ltr" style={{ fontFamily: "var(--mono)" }}>{stored.rows[0].rulesSha256 || "—"}</span> · {t(lang, "last-scan")}: <span dir="ltr" style={{ fontFamily: "var(--mono)" }}>{stored.rows[0].scannedUtc}</span>
             </div>
           ) : null}
-          <div dir="ltr" style={{ display: "flex", flexWrap: "wrap", gap: 8, fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-3)" }}>
+          <div dir="ltr" style={{ display: "flex", flexWrap: "wrap", gap: 8, fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ink-3)" }}>
             {stored.counts.map((c) => (
               <span key={`${c.plugin}:${c.rule}`} style={{ padding: "2px 8px", borderRadius: 999, background: "var(--well)", border: "1px solid var(--line-2)" }}>
                 {c.rule} · {c.count}
@@ -433,10 +433,10 @@ export function YaraPanel() {
               value={storedFilter}
               onChange={(e) => setStoredFilter(e.target.value)}
               placeholder={t(lang, "filter-by-rule-target-or-value")}
-              style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid var(--line-3)", background: "var(--well)", color: "var(--ink)", fontSize: 12, minWidth: 260 }}
+              style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid var(--line-3)", background: "var(--well)", color: "var(--ink)", fontSize: "var(--fs-sm)", minWidth: 260 }}
             />
             {storedLoaded > 1 ? (
-              <span style={{ fontSize: 11, color: "var(--ink-4)" }}>
+              <span style={{ fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}>
                 {t(lang, "showing-rows-of", { shown: storedRows.length, total: stored.total })}
               </span>
             ) : null}
@@ -444,7 +444,7 @@ export function YaraPanel() {
               {t(lang, "export-csv")}
             </button>
           </div>
-          {csvMessage ? <div style={{ fontSize: 11, color: "var(--accent-text)" }}>{csvMessage}</div> : null}
+          {csvMessage ? <div style={{ fontSize: "var(--fs-xs)", color: "var(--accent-text)" }}>{csvMessage}</div> : null}
           {storedLoaded > 1 ? (
             <div dir="ltr" style={{ border: "1px solid var(--line-2)", borderRadius: 10, overflow: "hidden" }}>
               <div
@@ -454,7 +454,7 @@ export function YaraPanel() {
                   gap: 8,
                   padding: "6px 10px",
                   color: "var(--ink-4)",
-                  fontSize: 11,
+                  fontSize: "var(--fs-xs)",
                   borderBottom: "1px solid var(--line-2)",
                   background: "var(--well)",
                 }}
@@ -467,7 +467,7 @@ export function YaraPanel() {
               </div>
               {/* Only the visible rows are mounted: 15k+ matches keep the panel responsive. */}
               {storedRows.length === 0 ? (
-                <div style={{ padding: "10px 12px", fontSize: 12, color: "var(--ink-3)" }}>
+                <div style={{ padding: "10px 12px", fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>
                   {t(lang, "no-matches-for-these-rules-in-what-was-scanned")}
                 </div>
               ) : (
@@ -486,7 +486,7 @@ export function YaraPanel() {
               {t(lang, "show-stored-matches", { count: stored.total })}
             </button>
           )}
-          <div style={{ fontSize: 11, color: "var(--ink-4)" }}>
+          <div style={{ fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}>
             {t(lang, "these-matches-are-included-in-the-report-when-th")}
           </div>
         </div>
@@ -494,15 +494,15 @@ export function YaraPanel() {
 
       {result ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
+          <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>
             {result.plugin} · {t(lang, "matches")}: {result.rows.length} · <span dir="ltr" style={{ fontFamily: "var(--mono)" }}>{result.rawPath}</span>
           </div>
-          <div style={{ fontSize: 11, color: "var(--ink-4)" }}>
+          <div style={{ fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}>
             {t(lang, "stored-in-case")}: {result.stored}
             {result.truncated ? (t(lang, "truncated-full-output-in-raw")) : ""} · {t(lang, "rules-sha256")}: <span dir="ltr" style={{ fontFamily: "var(--mono)" }}>{result.rulesSha256 || "—"}</span>
           </div>
           {result.counts.length > 0 ? (
-            <div dir="ltr" style={{ display: "flex", flexWrap: "wrap", gap: 8, fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-3)" }}>
+            <div dir="ltr" style={{ display: "flex", flexWrap: "wrap", gap: 8, fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ink-3)" }}>
               {result.counts.map((c) => (
                 <span key={`${c.plugin}:${c.rule}`} style={{ padding: "2px 8px", borderRadius: 999, background: "var(--well)", border: "1px solid var(--line-2)" }}>
                   {c.rule} · {c.count}
@@ -510,12 +510,12 @@ export function YaraPanel() {
               ))}
             </div>
           ) : null}
-          <div style={{ fontSize: 11, color: "var(--ink-4)" }}>{result.note}</div>
+          <div style={{ fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}>{result.note}</div>
           {result.rows.length === 0 ? (
-            <div style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "no-matches-for-these-rules-in-what-was-scanned")}</div>
+            <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>{t(lang, "no-matches-for-these-rules-in-what-was-scanned")}</div>
           ) : (
             <div className="table-wrap">
-              <table dir="ltr" style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--mono)", fontSize: 11.5, textAlign: "left" }}>
+              <table dir="ltr" style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", textAlign: "left" }}>
                 <thead>
                   <tr style={{ color: "var(--ink-4)" }}>
                     <th className="th">{t(lang, "col-offset")}</th>

@@ -92,6 +92,7 @@ function Shell() {
         sha256: detail.record.sha256,
         engine: detail.record.volVersion,
         score: detail.assessment?.score ?? null,
+        level,
         scoreLevel: level ? t(lang, LEVEL_LABEL[level]) : null,
         matched: detail.assessment?.matched ?? null,
         rulesCount: detail.assessment?.rulesCount ?? null,
@@ -158,6 +159,7 @@ function Shell() {
     date: c.createdUtc.slice(0, 10),
     score: c.score,
     level: (c.level ?? "pending") as CaseSummary["level"],
+    complete: c.status === "scan_done",
   }));
 
   const engineLabel = engine
@@ -170,7 +172,7 @@ function Shell() {
         {lang === "ar" ? "تخطّ إلى المحتوى" : "Skip to content"}
       </a>
       <GlobalSearch />
-      <TitleBar engine={engineLabel} />
+      <TitleBar engine={engineLabel} state={engine ? "ready" : engineError ? "refused" : "unchecked"} />
       <div className="fs-shell">
         {route === "analysis" ? <Rail /> : <Sidebar engineVersion={engine?.version ?? null} engineError={engineError} />}
         <main id="main-content" className={`fs-main${route === "analysis" ? "" : " dotted"}`}>

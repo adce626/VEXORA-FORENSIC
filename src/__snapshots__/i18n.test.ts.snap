@@ -2,7 +2,7 @@
 
 exports[`i18n > message catalogue snapshot 1`] = `
 {
-  "keys": 636,
+  "keys": 637,
   "languages": [
     "ar",
     "en",

@@ -30,6 +30,15 @@
   --danger-2: #ff8c98;
   --blue: #6cc4ff;
   --mint: #3ef0c0;
+  /* Status green: never follows the identity colour. */
+  --ok: #3ef0c0;
+
+  /* Type scale for screens; nothing goes below 12px. */
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 18px;
+  --fs-xl: 22px;
 
   --danger-bg: #2b1722;
   --danger-line: #7a3045;
@@ -48,7 +57,8 @@
   --shadow-drop: 0 8px 30px rgba(62, 240, 192, 0.28);
   --shadow-paper: 0 24px 70px rgba(0, 0, 0, 0.55);
 
-  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Arabic inside code text must reach a joined Arabic face, never a system monospace. */
+  --mono: "JetBrains Mono", "IBM Plex Sans Arabic", ui-monospace, SFMono-Regular, Menlo, monospace;
   --display: "Space Grotesk", "IBM Plex Sans Arabic", "IBM Plex Sans", sans-serif;
   --sans: "IBM Plex Sans Arabic", "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
 }
@@ -332,9 +342,14 @@ label:focus-visible {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--accent);
-  animation: blink 2s infinite;
+  background: var(--ink-5);
   flex: none;
+}
+.fs-tb-dot[data-state="ready"] {
+  background: var(--ok);
+}
+.fs-tb-dot[data-state="refused"] {
+  background: var(--danger);
 }
 .fs-tb-actions {
   display: flex;
@@ -367,7 +382,7 @@ label:focus-visible {
 .fs-tb-tagline {
   margin-inline-start: 10px;
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 12px;
   letter-spacing: 1.2px;
   color: var(--ink-4);
   white-space: nowrap;
@@ -452,13 +467,13 @@ label:focus-visible {
 .fs-engine-btn {
   min-height: 44px;
   border-radius: 10px;
-  border: 1px solid #5c4620;
-  background: #241c0f;
-  color: var(--accent-text);
+  border: 1px solid var(--line-3);
+  background: var(--card-2);
+  color: var(--ink-2);
   font-size: 13px;
 }
 .fs-engine-btn:hover {
-  background: #2e2413;
+  background: var(--line-3);
   filter: none;
 }
 
@@ -854,7 +869,7 @@ select.field {
   border: 1px solid var(--line-2);
   background: #0d1529;
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 12px;
   font-family: var(--mono);
 }
 .ms-chip.accent {
@@ -880,7 +895,7 @@ select.field {
   color: var(--ink);
 }
 .ms-stat span {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--ink-4);
 }
 .ms-card {
@@ -898,7 +913,7 @@ select.field {
   gap: 16px;
 }
 .ms-label {
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.04em;
   color: var(--ink-4);
 }
@@ -1013,14 +1028,14 @@ select.field {
 }
 .ms-offset {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-4);
   direction: ltr;
 }
 .ms-context {
   margin-top: 8px;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-3);
   white-space: nowrap;
   overflow: hidden;
@@ -1094,13 +1109,17 @@ select.field {
   background: var(--tone, var(--line-4));
 }
 .fs-card[data-tone="ok"],
-.stat[data-tone="ok"] { --tone: var(--accent); }
+.stat[data-tone="ok"] { --tone: var(--ok); }
 .fs-card[data-tone="warn"],
 .stat[data-tone="warn"] { --tone: var(--amber); }
 .fs-card[data-tone="review"],
 .stat[data-tone="review"] { --tone: var(--amber); }
 .fs-card[data-tone="danger"],
 .stat[data-tone="danger"] { --tone: var(--danger); }
+
+/* Nothing to report yet: no stripe at all. */
+.fs-card[data-tone="quiet"]::before,
+.stat[data-tone="quiet"]::before { content: none; }
 
 /* Numbers that change while a scan runs must not jitter. */
 .stat-value,
@@ -1114,7 +1133,7 @@ select.field {
   background: none;
   border: 0;
   padding: 0;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--accent-text);
   text-decoration: underline;
   text-underline-offset: 3px;

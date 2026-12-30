@@ -27,7 +27,7 @@ async function api(): Promise<WinApi | null> {
   };
 }
 
-export function TitleBar({ engine }: { engine: string }) {
+export function TitleBar({ engine, state }: { engine: string; state: "ready" | "refused" | "unchecked" }) {
   const { lang } = useStore();
   const [maximized, setMaximized] = useState(false);
 
@@ -78,7 +78,7 @@ export function TitleBar({ engine }: { engine: string }) {
       </div>
 
       <div className="fs-tb-status" title={engine}>
-        <span className="fs-tb-dot" />
+        <span className="fs-tb-dot" data-state={state} />
         <span>{engine}</span>
       </div>
 

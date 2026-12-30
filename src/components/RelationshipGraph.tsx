@@ -108,13 +108,13 @@ export function RelationshipGraph({ caseId, ar }: Props) {
     <section className="card" style={{ padding: 14, marginTop: 16 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <b>{t(lang, "relationship-graph-evidence-backed")}</b>
-        <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
+        <span style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>
           {t(lang, "solid-verified-dashed-candidate-needs-review")}
         </span>
       </div>
 
       {loading ? <div style={{ padding: 24, color: "var(--ink-3)" }}>{t(lang, "building")}</div> : null}
-      {error ? <div style={{ padding: 12, color: "#FF9DA8" }}>{error}</div> : null}
+      {error ? <div style={{ padding: 12, color: "var(--danger-2)" }}>{error}</div> : null}
       {!loading && graph && graph.nodes.length === 0 ? (
         <div style={{ padding: 24, color: "var(--ink-3)" }}>{t(lang, "not-enough-data")}</div>
       ) : null}
@@ -181,9 +181,9 @@ export function RelationshipGraph({ caseId, ar }: Props) {
           </svg>
 
           <div style={{ background: "var(--card-2)", border: "1px solid var(--line-3)", borderRadius: 12, padding: 12, maxHeight: 520, overflow: "auto" }}>
-            <b style={{ fontSize: 13 }}>{t(lang, "details")}</b>
+            <b style={{ fontSize: "var(--fs-md)" }}>{t(lang, "details")}</b>
             {selectedNode ? (
-              <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 8, fontSize: 12 }}>
+              <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 8, fontSize: "var(--fs-sm)" }}>
                 <div><b>{selectedNode.label}</b></div>
                 <div style={{ color: "var(--ink-3)" }}>{selectedNode.kind}</div>
                 {selectedNode.detail ? <div dir="ltr" style={{ fontFamily: "var(--mono)", wordBreak: "break-all" }}>{selectedNode.detail}</div> : null}
@@ -196,7 +196,7 @@ export function RelationshipGraph({ caseId, ar }: Props) {
                     </div>
                     <div style={{ color: "var(--ink-3)", marginTop: 2 }}>{e.evidence}</div>
                     {e.sourcePlugin ? (
-                      <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 10, marginTop: 2 }}>
+                      <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", marginTop: 2 }}>
                         {e.sourcePlugin}:{e.sourceLine ?? "—"}
                       </div>
                     ) : null}
@@ -204,11 +204,11 @@ export function RelationshipGraph({ caseId, ar }: Props) {
                 ))}
               </div>
             ) : (
-              <div style={{ marginTop: 8, color: "var(--ink-3)", fontSize: 12 }}>
+              <div style={{ marginTop: 8, color: "var(--ink-3)", fontSize: "var(--fs-sm)" }}>
                 {t(lang, "select-a-node-to-see-its-evidence")}
               </div>
             )}
-            <div style={{ marginTop: 12, fontSize: 11, color: "var(--ink-3)" }}>
+            <div style={{ marginTop: 12, fontSize: "var(--fs-xs)", color: "var(--ink-3)" }}>
               {t(lang, "nodes")} {graph.nodes.length} · {t(lang, "edges-2")} {graph.edges.length}
             </div>
           </div>

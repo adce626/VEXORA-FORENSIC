@@ -105,7 +105,7 @@ export function ArchivePage({ cases, onOpen }: { cases: CaseSummary[]; onOpen: (
         </button>
       </header>
 
-      {spaceError ? <div style={{ color: "#FF9DA8", fontSize: 12 }}>{spaceError}</div> : null}
+      {spaceError ? <div style={{ color: "var(--danger-2)", fontSize: "var(--fs-sm)" }}>{spaceError}</div> : null}
 
       <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12 }}>
         {[
@@ -115,7 +115,7 @@ export function ArchivePage({ cases, onOpen }: { cases: CaseSummary[]; onOpen: (
           { key: "metric-clean", n: count("clean"), bg: "#0E2323", border: "#225E52", color: "var(--accent-text)" },
         ].map((s) => (
           <div key={s.key} style={{ padding: 16, borderRadius: "var(--r-xl)", background: s.bg, border: `1px solid ${s.border}` }}>
-            <div style={{ color: "var(--ink-3)", fontSize: 13 }}>{t(lang, s.key)}</div>
+            <div style={{ color: "var(--ink-3)", fontSize: "var(--fs-md)" }}>{t(lang, s.key)}</div>
             <div className="stat-value" style={{ color: s.color }}>
               {s.n}
             </div>
@@ -138,7 +138,7 @@ export function ArchivePage({ cases, onOpen }: { cases: CaseSummary[]; onOpen: (
             border: "1px solid var(--line-3)",
             background: "var(--card)",
             color: "var(--ink)",
-            fontSize: 15,
+            fontSize: "var(--fs-md)",
           }}
         />
         {filters.map((f) => {
@@ -183,23 +183,26 @@ export function ArchivePage({ cases, onOpen }: { cases: CaseSummary[]; onOpen: (
       ) : (
         <section className="grid-cards">
           {shown.map((c) => {
-            const k = KIND[c.level];
+            // Zero after a failed scan is not a clean result, so it is not green.
+            const kind = c.level === "clean" && !c.complete ? "pending" : c.level;
+            const k = KIND[kind];
             return (
               <article
                 key={c.id}
                 className="card plain"
+                data-kind={kind}
                 style={{ display: "flex", flexDirection: "column", gap: 12, animation: "rise .5s both" }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <strong dir="ltr" style={{ fontFamily: "var(--display)", fontSize: 19 }}>
+                  <strong dir="ltr" style={{ fontFamily: "var(--display)", fontSize: "var(--fs-lg)" }}>
                     {c.id}
                   </strong>
-                  <span style={{ padding: "4px 12px", borderRadius: 99, background: k.pill, color: k.tint, fontSize: 13 }}>{t(lang, `level-${c.level}`)}</span>
+                  <span style={{ padding: "4px 12px", borderRadius: 99, background: k.pill, color: k.tint, fontSize: "var(--fs-md)" }}>{t(lang, `level-${c.level}`)}</span>
                 </div>
-                <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 13, color: "#C8D3EE", textAlign: "start" }}>
+                <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-md)", color: "#C8D3EE", textAlign: "start" }}>
                   {c.image}
                 </div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, color: "var(--ink-3)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "var(--fs-md)", color: "var(--ink-3)" }}>
                   <span>{c.system}</span>
                   <span dir="ltr">{c.date}</span>
                 </div>
@@ -215,7 +218,7 @@ export function ArchivePage({ cases, onOpen }: { cases: CaseSummary[]; onOpen: (
                     }}
                   />
                 </div>
-                <div style={{ fontSize: 13, color: "var(--ink-3)" }}>
+                <div style={{ fontSize: "var(--fs-md)", color: "var(--ink-3)" }}>
                   {t(lang, "risk-score-2")}
                   <span dir="ltr">
                     <b style={{ color: k.tint }}>{c.score ?? "—"}</b> / 100
@@ -223,7 +226,7 @@ export function ArchivePage({ cases, onOpen }: { cases: CaseSummary[]; onOpen: (
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   {space[c.id] ? (
-                    <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)", textAlign: "start" }}>
+                    <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ink-4)", textAlign: "start" }}>
                       raw {formatBytes(lang, space[c.id].rawBytes)} · dump {formatBytes(lang, space[c.id].dumpBytes)} ({space[c.id].dumpFiles}) · reports {formatBytes(lang, space[c.id].reportsBytes)} · YARA {space[c.id].yaraMatches} · hashes {space[c.id].fileHashes}
                     </div>
                   ) : null}
@@ -242,7 +245,7 @@ export function ArchivePage({ cases, onOpen }: { cases: CaseSummary[]; onOpen: (
                           placeholder={c.id}
                           aria-label={t(lang, "type-the-case-id-to-confirm")}
                           dir="ltr"
-                          style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #6B2C3E", background: "var(--well)", color: "var(--ink)", fontSize: 12, fontFamily: "var(--mono)", width: 190 }}
+                          style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #6B2C3E", background: "var(--well)", color: "var(--ink)", fontSize: "var(--fs-sm)", fontFamily: "var(--mono)", width: 190 }}
                         />
                         <button
                           type="button"
