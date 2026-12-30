@@ -51,7 +51,7 @@ Risk score with gauge, process, network and memory cards, the process tree with 
 
 <img src="docs/screenshots/plugins-ar.png" alt="Plugin library" width="100%" />
 
-The allow-listed Volatility 3 plugin library, grouped by category, locked or unlocked per scan profile. The **needs symbols** badge marks the 31/32 library plugins that resolve kernel structures; the **raw only** badge counts the 19/32 library plugins whose output is stored under `raw/` but not parsed into typed rows. Plugin names are never typed by the user. Only exact allow-listed names reach the engine.
+The allow-listed Volatility 3 plugin library, grouped by category, locked or unlocked per scan profile. The **needs symbols** badge marks the 31/32 library plugins that resolve kernel structures; the **raw only** badge counts the 17/32 library plugins whose output is stored under `raw/` but not parsed into typed rows. Plugin names are never typed by the user. Only exact allow-listed names reach the engine.
 
 ### 4. Reports
 
@@ -76,7 +76,7 @@ Memory forensics is often a folder of shell history, screenshots and a hand-buil
 | | |
 |:--|:--|
 | **Acquire** | SHA-256 with progress, re-verified before export. One workspace folder per case. Symbols downloaded once, then fully offline. |
-| **Analyse** | 34 allow-listed plugin ids (32 library plugins plus 2 YARA scanners). 13 library plugins have typed row parsers; the rest are explicitly marked **raw only** (stored under `raw/`, not analyzed) and never read as a clean result. Parallel or serial runs, per-plugin timeout, hard kill of the process tree. YARA over the whole address space or raw segments, capped and **flagged**, never silently truncated. |
+| **Analyse** | 34 allow-listed plugin ids (32 library plugins plus 2 YARA scanners). 15 library plugins have typed row parsers; the rest are explicitly marked **raw only** (stored under `raw/`, not analyzed) and never read as a clean result. Parallel or serial runs, per-plugin timeout, hard kill of the process tree. YARA over the whole address space or raw segments, capped and **flagged**, never silently truncated. |
 | **Correlate** | Seven investigation questions answered from stored results, with `unknown`/not-analyzed when the plugin did not run or ran raw-only. Injection lab (RWX, hidden and unlinked modules) in one scored list. `.evtx` linked to PIDs, with PID reuse marked *before-process*. MITRE ATT&CK mapping. IOC and full-text search, Arabic included. |
 | **Report** | Three templates, DOCX, PDF, JSON, STIX 2.1 and MISP, generated locally. |
 | **Hand over** | Audit trail chained by SHA-256, a seal that freezes the case and binds the report list, image hash and run provenance, and a package with chain, seal, runs and reports. `vexora-verify` recomputes everything with no database, engine or network. |

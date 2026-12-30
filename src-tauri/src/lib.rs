@@ -3,6 +3,7 @@ pub mod dpapi;
 pub mod enrichment;
 pub mod evtx;
 pub mod hash;
+pub mod listing;
 pub mod parse;
 pub mod persistence;
 pub mod questions;

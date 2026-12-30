@@ -347,6 +347,8 @@ pub struct PsxEntry {
     pub psscan: bool,
     pub thrdscan: bool,
     pub csrss: bool,
+    /// The process has an exit time, so leaving the active list is normal.
+    pub exited: bool,
 }
 
 fn bool_field(obj: &serde_json::Map<String, Value>, key: &str) -> bool {
@@ -375,6 +377,7 @@ pub fn parse_psxview(rows: &[Value]) -> Vec<PsxEntry> {
                 psscan: bool_field(obj, "psscan"),
                 thrdscan: bool_field(obj, "thrdscan"),
                 csrss: bool_field(obj, "csrss"),
+                exited: text(obj.get("Exit Time")).is_some_and(|t| !t.trim().is_empty()),
             })
         })
         .collect()

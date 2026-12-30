@@ -520,7 +520,7 @@ CREATE INDEX IF NOT EXISTS idx_flag_hits_case ON flag_hits(case_id);
 
 /// Schema version stored in `PRAGMA user_version`. Add a step to [`migrate`]
 /// and raise this together, never on its own.
-pub const SCHEMA_VERSION: i64 = 14;
+pub const SCHEMA_VERSION: i64 = 15;
 
 /// The chain starts from a fixed, all-zero link so the first row is verifiable
 /// without a special case in the walker.
@@ -805,6 +805,24 @@ fn migrate(conn: &mut Connection) -> Result<(), String> {
             }
             14 => {
                 add_columns_to(&tx, &TRUNCATION_COLUMNS)?;
+            }
+            15 => {
+                // What PsXView and LdrModules reported. The case findings are
+                // rebuilt on every scan, so their source has to be stored.
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS listing_findings (
+                       case_id     TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+                       plugin      TEXT NOT NULL,
+                       seq         INTEGER NOT NULL,
+                       pid         INTEGER NOT NULL,
+                       rule_id     TEXT NOT NULL,
+                       tone        TEXT NOT NULL,
+                       evidence    TEXT NOT NULL,
+                       source_line INTEGER,
+                       PRIMARY KEY (case_id, plugin, seq)
+                     );",
+                )
+                .map_err(|e| format!("تعذر إنشاء جدول مقارنة القوائم: {e}"))?;
             }
             other => return Err(format!("ترحيل غير معروف: {other}")),
         }
@@ -1498,6 +1516,12 @@ pub fn clear_plugin_results(conn: &Connection, case_id: &str, plugin: &str) -> R
     } else if lower == "windows.info.info" {
         conn.execute("DELETE FROM info_rows WHERE case_id = ?1", params![case_id])
             .map_err(|e| format!("تعذر مسح معلومات النظام القديمة: {e}"))?;
+    } else if lower.contains("psxview") || lower.contains("ldrmodules") {
+        conn.execute(
+            "DELETE FROM listing_findings WHERE case_id = ?1 AND plugin = ?2",
+            params![case_id, plugin],
+        )
+        .map_err(|e| format!("تعذر مسح نتائج مقارنة القوائم القديمة: {e}"))?;
     }
     Ok(())
 }
@@ -1764,6 +1788,70 @@ pub fn mem(conn: &Connection, case_id: &str) -> Result<Vec<MemRow>, String> {
 }
 
 /// Replaces the whole assessment: score, per-row findings and rule count.
+/// Replaces what one listing comparison (PsXView or LdrModules) reported.
+pub fn replace_listing_findings(
+    conn: &mut Connection,
+    case_id: &str,
+    plugin: &str,
+    rows: &[FindingRow],
+) -> Result<(), String> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    clear_plugin_results(&tx, case_id, plugin)?;
+    {
+        let mut stmt = tx
+            .prepare(
+                "INSERT INTO listing_findings (case_id, plugin, seq, pid, rule_id, tone, evidence, source_line)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )
+            .map_err(|e| e.to_string())?;
+        for (i, f) in rows.iter().enumerate() {
+            stmt.execute(params![
+                case_id,
+                plugin,
+                i as i64,
+                f.pid,
+                f.rule_id,
+                f.tone,
+                f.evidence,
+                f.source_line
+            ])
+            .map_err(|e| format!("تعذر حفظ نتائج مقارنة القوائم: {e}"))?;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())
+}
+
+pub fn listing_findings(conn: &Connection, case_id: &str) -> Result<Vec<FindingRow>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT pid, rule_id, tone, evidence, plugin, source_line
+             FROM listing_findings WHERE case_id = ?1 ORDER BY plugin DESC, seq ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![case_id], |row| {
+            Ok(FindingRow {
+                kind: "proc".into(),
+                pid: row.get(0)?,
+                rule_id: row.get(1)?,
+                tone: row.get(2)?,
+                state: "review".into(),
+                weight: 0,
+                evidence: row.get(3)?,
+                target: None,
+                source_plugin: row.get(4)?,
+                source_line: row.get(5)?,
+                attack_id: None,
+                attack_name: None,
+                attack_tactic: None,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
 pub fn replace_assessment(
     conn: &mut Connection,
     case_id: &str,
@@ -3666,6 +3754,19 @@ mod tests {
         assert!(!rows[0].raw_truncated);
         assert!(rows[0].engine_sha256.is_none());
         assert!(has_column(&conn, "case_seals", "runs_sha256"));
+    }
+
+    #[test]
+    fn migration_fifteen_adds_the_listing_table_to_an_existing_database() {
+        let (conn, dir) = tmp_db("v14-listing");
+        insert_case(&conn, &sample("FS-V14")).unwrap();
+        conn.execute_batch("DROP TABLE listing_findings;").unwrap();
+        conn.pragma_update(None, "user_version", 14).unwrap();
+        drop(conn);
+
+        let conn = open(&dir.join("test.db")).unwrap();
+        assert_eq!(version(&conn), SCHEMA_VERSION);
+        assert!(listing_findings(&conn, "FS-V14").unwrap().is_empty());
     }
 
     #[test]

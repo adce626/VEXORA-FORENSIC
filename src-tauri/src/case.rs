@@ -3,6 +3,7 @@ use crate::db::{
     self, AssessmentRow, CaseDetail, CaseListItem, CaseRecord, MemRow, NetRow, ProcRow, TimelineRow,
 };
 
+use crate::listing;
 use crate::{hash, parse, persistence, report, rules, seal, timefmt, vol};
 
 use serde::{Deserialize, Serialize};
@@ -187,6 +188,12 @@ fn assess<R: tauri::Runtime>(
             _ => {}
         }
     }
+
+    findings.extend(
+        db::listing_findings(conn, case_id)?
+            .into_iter()
+            .filter(|f| f.tone != listing::CONTEXT),
+    );
 
     let previous = db::assessment(conn, case_id)?;
 
@@ -1110,6 +1117,8 @@ fn plugin_has_typed_parser(plugin: &str) -> bool {
             | "linux.sockstat.Sockstat"
             | "mac.netstat.Netstat"
             | "windows.info.Info"
+            | listing::PSXVIEW
+            | listing::LDRMODULES
     ) || plugin.to_ascii_lowercase().contains("malfind")
 }
 
@@ -1528,6 +1537,8 @@ pub fn run_scan_blocking<R: tauri::Runtime>(
 
                 let mut conn = lock(&state)?;
 
+                let mut comparable = true;
+
                 match plugin.as_str() {
                     "windows.pstree.PsTree" => {
                         let previous = std::mem::replace(&mut procs, parse::parse_pstree(&rows));
@@ -1681,6 +1692,19 @@ pub fn run_scan_blocking<R: tauri::Runtime>(
                         db::replace_mem(&mut conn, &record.id, &mem_rows(&regions))?;
                     }
 
+                    listing::PSXVIEW | listing::LDRMODULES => {
+                        let found = listing::findings(plugin, &rows, &out.stdout);
+
+                        comparable = found.is_some();
+
+                        db::replace_listing_findings(
+                            &mut conn,
+                            &record.id,
+                            plugin,
+                            &found.unwrap_or_default(),
+                        )?;
+                    }
+
                     "windows.info.Info" => {
                         // Derive the system info and the OS identity from the same
                         // plugin output: no second engine run is needed.
@@ -1725,8 +1749,10 @@ pub fn run_scan_blocking<R: tauri::Runtime>(
                 }
 
                 // Command lines are stored on process rows; with none to hold
-                // them the output stays raw evidence only.
+                // them the output stays raw evidence only. So do listings that
+                // came back empty: comparing them says nothing.
                 let analyzed = plugin_has_typed_parser(plugin)
+                    && comparable
                     && !(plugin == "windows.cmdline.CmdLine" && procs.is_empty());
                 db::insert_run_provenance(
                     &conn,
@@ -3734,12 +3760,12 @@ mod tests {
             "linux.sockstat.Sockstat",
             "mac.netstat.Netstat",
             "windows.malware.malfind.Malfind",
+            "windows.malware.psxview.PsXView",
+            "windows.malware.ldrmodules.LdrModules",
         ] {
             assert!(plugin_has_typed_parser(plugin), "{plugin} has a parser");
         }
         for plugin in [
-            "windows.malware.psxview.PsXView",
-            "windows.malware.ldrmodules.LdrModules",
             "windows.psscan.PsScan",
             "windows.svcscan.SvcScan",
             "windows.handles.Handles",

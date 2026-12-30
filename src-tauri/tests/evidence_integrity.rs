@@ -286,3 +286,181 @@ fn a_rescan_keeps_the_imported_events_on_the_timeline() {
 
     assert_eq!(labels(), before);
 }
+
+const PSXVIEW: &str = "windows.malware.psxview.PsXView";
+const LDRMODULES: &str = "windows.malware.ldrmodules.LdrModules";
+
+/// One PsXView row in the shape Volatility 2.28 writes it.
+fn view(pid: i64, name: &str, seen: [bool; 4], exit: &str) -> String {
+    let [pslist, psscan, thrdscan, csrss] = seen;
+    format!("{{\"Exit Time\":\"{exit}\",\"Name\":\"{name}\",\"Offset(Virtual)\":1,\"PID\":{pid},\"__children\":[],\"csrss\":{csrss},\"pslist\":{pslist},\"psscan\":{psscan},\"thrdscan\":{thrdscan}}}\n")
+}
+
+/// One LdrModules row; `path` is null when no file backs the region.
+fn module(pid: i64, base: i64, listed: [bool; 3], path: Option<&str>) -> String {
+    let [load, init, mem] = listed;
+    let path = serde_json::to_string(&path).unwrap();
+    format!("{{\"Base\":{base},\"InInit\":{init},\"InLoad\":{load},\"InMem\":{mem},\"MappedPath\":{path},\"Pid\":{pid},\"Process\":\"app.exe\",\"__children\":[]}}\n")
+}
+
+fn answer(lab: &Lab, id: &str) -> forensic_studio_lib::questions::Question {
+    lab.read(|c| forensic_studio_lib::questions::build_questions(c, CASE))
+        .into_iter()
+        .find(|q| q.id == id)
+        .unwrap()
+}
+
+const SEEN: [bool; 4] = [true; 4];
+const LISTED: [bool; 3] = [true; 3];
+
+#[test]
+fn psxview_names_the_live_process_missing_from_the_active_list() {
+    let lab = Lab::new();
+    let rows = [
+        view(4, "System", [true, true, true, false], ""),
+        view(66, "rootkit.exe", [false, true, true, true], ""),
+        view(
+            70,
+            "gone.exe",
+            [false, true, false, false],
+            "2026-12-14 00:00:00+00:00",
+        ),
+    ];
+    lab.script(PSXVIEW, "jsonl", &rows.concat());
+    lab.scan(&[PSXVIEW]);
+
+    let q = answer(&lab, "hidden-processes");
+    assert_eq!(q.status, "flagged", "{}", q.answer);
+    assert_eq!(q.pids, vec![66], "an exited process is not hidden");
+    assert!(q.evidence[0].contains("rootkit.exe"), "{:?}", q.evidence);
+
+    let found = lab.read(|c| db::findings(c, CASE));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].source_plugin.as_deref(), Some(PSXVIEW));
+    assert_eq!(found[0].source_line, Some(2));
+    // An indicator to review must not raise the case score by itself.
+    assert_eq!(lab.read(|c| db::assessment(c, CASE)).unwrap().score, 0);
+}
+
+#[test]
+fn an_agreeing_psxview_is_clear_and_says_what_it_cannot_see() {
+    let lab = Lab::new();
+    lab.script(PSXVIEW, "jsonl", &view(66, "a.exe", SEEN, ""));
+    lab.scan(&[PSXVIEW]);
+    let q = answer(&lab, "hidden-processes");
+    assert_eq!(q.status, "clear");
+    // The engine drops names holding digits or symbols before it compares.
+    assert!(q.answer.contains("أرقام"), "{}", q.answer);
+}
+
+#[test]
+fn a_listing_that_found_nothing_cannot_clear_or_accuse() {
+    let lab = Lab::new();
+    for rows in [
+        String::new(),
+        view(66, "a.exe", [false, true, true, true], ""),
+        view(66, "a.exe", [true, false, true, true], ""),
+    ] {
+        lab.script(PSXVIEW, "jsonl", &rows);
+        lab.scan(&[PSXVIEW]);
+        assert_eq!(answer(&lab, "hidden-processes").status, "unknown", "{rows}");
+        assert!(lab.read(|c| db::findings(c, CASE)).is_empty());
+    }
+    lab.script(
+        LDRMODULES,
+        "jsonl",
+        &module(4, 1, [false; 3], Some("\\Windows\\System32\\ntdll.dll")),
+    );
+    lab.scan(&[LDRMODULES]);
+    assert_eq!(answer(&lab, "unlinked-modules").status, "unknown");
+}
+
+#[test]
+fn ldrmodules_reports_unlisted_modules_once_per_process() {
+    let lab = Lab::new();
+    let rows = [
+        // The program itself is never in the init list.
+        module(66, 1, [true, false, true], Some("\\Users\\a\\app.exe")),
+        module(66, 2, LISTED, Some("\\Windows\\System32\\ntdll.dll")),
+        module(66, 3, [false; 3], Some("\\Users\\a\\evil.dll")),
+        module(66, 4, [false; 3], Some("\\Users\\a\\evil2.dll")),
+        module(66, 5, [false; 3], None),
+        module(
+            66,
+            6,
+            [false, true, true],
+            Some("\\Windows\\System32\\half.dll"),
+        ),
+    ];
+    lab.script(LDRMODULES, "jsonl", &rows.concat());
+    lab.scan(&[LDRMODULES]);
+
+    let q = answer(&lab, "unlinked-modules");
+    assert_eq!(q.status, "flagged");
+    assert_eq!(q.pids, vec![66]);
+    let found = lab.read(|c| db::findings(c, CASE));
+    let text = found
+        .iter()
+        .map(|f| f.evidence.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(found.len(), 3, "{text}");
+    for name in ["evil.dll", "evil2.dll", "half.dll"] {
+        assert!(text.contains(name), "{text}");
+    }
+    assert!(
+        !text.contains("app.exe ·") && !text.contains("ntdll.dll"),
+        "{text}"
+    );
+}
+
+#[test]
+fn windows_files_opened_as_data_are_counted_but_accuse_no_process() {
+    let lab = Lab::new();
+    let rows = [
+        module(66, 1, LISTED, Some("\\Windows\\System32\\ntdll.dll")),
+        module(66, 2, [false; 3], Some("\\Windows\\System32\\imageres.dll")),
+    ];
+    lab.script(LDRMODULES, "jsonl", &rows.concat());
+    lab.scan(&[LDRMODULES]);
+    assert!(lab.read(|c| db::findings(c, CASE)).is_empty());
+    // Still not "clear": a planted DLL can sit in the Windows folder too.
+    let q = answer(&lab, "unlinked-modules");
+    assert_eq!(q.status, "flagged");
+    assert!(q.evidence[0].contains("imageres.dll"), "{:?}", q.evidence);
+}
+
+#[test]
+fn fully_listed_modules_are_clear_and_unread_processes_are_disclosed() {
+    let lab = Lab::new();
+    let listed = module(66, 1, LISTED, Some("\\Windows\\System32\\ntdll.dll"));
+    lab.script(LDRMODULES, "jsonl", &listed);
+    lab.scan(&[LDRMODULES]);
+    let q = answer(&lab, "unlinked-modules");
+    assert_eq!(q.status, "clear", "{}", q.answer);
+
+    let system = module(4, 1, [false; 3], Some("\\Windows\\System32\\ntdll.dll"));
+    lab.script(LDRMODULES, "jsonl", &(listed + &system));
+    lab.scan(&[LDRMODULES]);
+    let q = answer(&lab, "unlinked-modules");
+    assert_eq!(q.status, "clear", "{}", q.answer);
+    assert!(q.answer.contains("تعذّرت قراءة"), "{}", q.answer);
+}
+
+#[test]
+fn a_failed_rerun_drops_the_listing_findings() {
+    let lab = Lab::new();
+    let rows = view(4, "System", SEEN, "") + &view(66, "x.exe", [false, true, true, true], "");
+    lab.script(PSXVIEW, "jsonl", &rows);
+    lab.scan(&[PSXVIEW]);
+    assert_eq!(lab.read(|c| db::findings(c, CASE)).len(), 1);
+
+    // Another plugin's scan keeps them; a failed rerun does not.
+    lab.script(PSLIST, "jsonl", &process("a.exe"));
+    lab.scan(&[PSLIST]);
+    assert_eq!(lab.read(|c| db::findings(c, CASE)).len(), 1);
+    lab.script(PSXVIEW, "fail", "");
+    lab.scan(&[PSXVIEW]);
+    assert!(lab.read(|c| db::findings(c, CASE)).is_empty());
+    assert_eq!(answer(&lab, "hidden-processes").status, "unknown");
+}

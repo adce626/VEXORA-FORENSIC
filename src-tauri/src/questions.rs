@@ -5,7 +5,7 @@
 //! unanswered question is not a clean answer.
 
 use crate::case::{lock, AppState};
-use crate::db;
+use crate::{db, listing};
 use rusqlite::Connection;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -137,7 +137,62 @@ fn writable_path(path: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
-fn build_questions(conn: &Connection, case_id: &str) -> Result<Vec<Question>, String> {
+/// PsXView skips process names holding anything but letters, dots and spaces.
+const PSXVIEW_BLIND_SPOT: &str =
+    "لا تفحص PsXView العمليات التي في أسمائها أرقام أو رموز؛ قارن PsScan مع PsList لتغطيتها.";
+
+/// Everything a listing comparison found, strongest first: the case findings,
+/// then the rows kept only as context.
+fn listing_hits<'a>(
+    findings: &'a [db::FindingRow],
+    stored: &'a [db::FindingRow],
+    needle: &str,
+) -> Vec<&'a db::FindingRow> {
+    let context = stored
+        .iter()
+        .filter(|f| f.tone == listing::CONTEXT && f.rule_id != listing::UNREAD);
+    let mut hits: Vec<&db::FindingRow> = findings
+        .iter()
+        .chain(context)
+        .filter(|f| {
+            f.source_plugin
+                .as_deref()
+                .is_some_and(|p| p.to_lowercase().contains(needle))
+        })
+        .collect();
+    hits.sort_by_key(|f| match f.tone.as_str() {
+        "danger" => 0,
+        "warn" => 1,
+        "review" => 2,
+        _ => 3,
+    });
+    hits
+}
+
+fn listing_evidence(hits: &[&db::FindingRow]) -> Vec<String> {
+    hits.iter()
+        .take(6)
+        .map(|f| format!("PID {} · {} · {}", f.pid, f.rule_id, f.evidence))
+        .collect()
+}
+
+/// Why a listing comparison answers nothing, or `None` when it does.
+fn not_comparable(runs: &[&db::PluginRunRow], needle: &str, no_hits: bool) -> Option<String> {
+    if !was_run(runs, needle) {
+        return Some(no_result(runs, &[needle]));
+    }
+    if !ran(runs, needle) {
+        return Some(format!(
+            "شُغِّل {needle} لكن ناتجه لم يُحلَّل: إما أنه من إصدار أقدم فأعد تشغيله، أو أن القوائم لم تُقرأ من الصورة"
+        ));
+    }
+    let cut = runs
+        .iter()
+        .any(|r| r.rows_truncated && r.plugin.to_lowercase().contains(needle));
+    (cut && no_hits).then(|| format!("نتائج {needle} مقصوصة ولم تُفحص كاملة"))
+}
+
+pub fn build_questions(conn: &Connection, case_id: &str) -> Result<Vec<Question>, String> {
     let case =
         db::get_case(conn, case_id)?.ok_or_else(|| format!("القضية غير موجودة: {case_id}"))?;
     let os_family = case
@@ -148,6 +203,7 @@ fn build_questions(conn: &Connection, case_id: &str) -> Result<Vec<Question>, St
     let net = db::net(conn, case_id)?;
     let mem = db::mem(conn, case_id)?;
     let findings = db::findings(conn, case_id)?;
+    let listing_rows = db::listing_findings(conn, case_id)?;
     let history = db::runs(conn, case_id)?;
     let runs = db::latest_runs(&history);
     let evtx = db::evtx_count(conn, case_id)?;
@@ -202,90 +258,93 @@ fn build_questions(conn: &Connection, case_id: &str) -> Result<Vec<Question>, St
     });
 
     // 2 — hidden processes.
-    let hidden: Vec<&db::FindingRow> = findings
-        .iter()
-        .filter(|f| {
-            f.source_plugin
-                .as_deref()
-                .map(|p| p.to_lowercase().contains("psxview"))
-                .unwrap_or(false)
-                && (f.tone == "danger" || f.tone == "warn")
-        })
-        .collect();
+    let hidden = listing_hits(&findings, &listing_rows, "psxview");
+    let (status, answer) = if let Some(why) = not_comparable(&runs, "psxview", hidden.is_empty()) {
+        (
+            "unknown",
+            format!("{why}؛ لا يمكن الجزم بعدم وجود عملية مخفية."),
+        )
+    } else if hidden.is_empty() {
+        (
+            "clear",
+            format!("طرق سرد العمليات تتفق على العمليات العاملة. {PSXVIEW_BLIND_SPOT}"),
+        )
+    } else {
+        let absent = hidden.iter().filter(|f| f.tone != "review").count();
+        let mut parts: Vec<String> = Vec::new();
+        if absent > 0 {
+            parts.push(format!(
+                "{absent} عملية عاملة غائبة عن قائمة العمليات النشطة"
+            ));
+        }
+        if hidden.len() > absent {
+            parts.push(format!("{} اختلاف آخر للمراجعة", hidden.len() - absent));
+        }
+        (
+            "flagged",
+            format!(
+                "{}. هذا مؤشر لا إثبات إخفاء. {PSXVIEW_BLIND_SPOT}",
+                parts.join("، و")
+            ),
+        )
+    };
     out.push(Question {
         id: "hidden-processes".into(),
         prompt: "هل توجد عملية تظهر في طريقة سرد وتغيب عن أخرى؟".into(),
-        status: if !ran(&runs, "psxview") {
-            "unknown".into()
-        } else if hidden.is_empty() {
-            "clear".into()
-        } else {
-            "flagged".into()
-        },
-        answer: if !ran(&runs, "psxview") {
-            if was_run(&runs, "psxview") {
-                "شُغِّل psxview لكن إخراجه الخام لم يُحلَّل إلى نتائج؛ لا يمكن الجزم بعدم وجود عملية مخفية."
-                    .into()
-            } else {
-                format!("{}.", no_result(&runs, &["psxview"]))
-            }
-        } else if hidden.is_empty() {
-            "طرق سرد العمليات تتفق: لا عملية مخفية ضمن ما فُحص.".into()
-        } else {
-            format!(
-                "{} نتيجة تشير إلى اختلاف بين طرق سرد العمليات.",
-                hidden.len()
-            )
-        },
-        evidence: hidden
-            .iter()
-            .take(6)
-            .map(|f| format!("PID {} · {} · {}", f.pid, f.rule_id, f.evidence))
-            .collect(),
+        status: status.into(),
+        answer,
+        evidence: listing_evidence(&hidden),
         pids: unique_pids(hidden.iter().map(|f| f.pid)),
-        needs: "windows.malware.psxview.PsXView".into(),
+        needs: listing::PSXVIEW.into(),
     });
 
     // 3 — modules missing from the load lists.
-    let unlinked: Vec<&db::FindingRow> = findings
+    let unlinked = listing_hits(&findings, &listing_rows, "ldrmodules");
+    let unread = listing_rows
         .iter()
-        .filter(|f| {
-            f.source_plugin
-                .as_deref()
-                .map(|p| p.to_lowercase().contains("ldrmodules"))
-                .unwrap_or(false)
-                && (f.tone == "danger" || f.tone == "warn")
-        })
-        .collect();
+        .filter(|f| f.rule_id == listing::UNREAD)
+        .count();
+    let unread_note = if unread == 0 {
+        String::new()
+    } else {
+        format!(" تعذّرت قراءة قوائم {unread} عملية فلم تُفحص (وهذا معتاد لعملية System وأمثالها).")
+    };
+    let (status, answer) = if let Some(why) =
+        not_comparable(&runs, "ldrmodules", unlinked.is_empty())
+    {
+        (
+            "unknown",
+            format!("{why}؛ لا يمكن الجزم بعدم وجود وحدات غير مرتبطة."),
+        )
+    } else if unlinked.is_empty() {
+        (
+            "clear",
+            format!("كل وحدة في العمليات المفحوصة ظهرت في قوائم التحميل.{unread_note}"),
+        )
+    } else {
+        let strong: Vec<i64> = unlinked
+            .iter()
+            .filter(|f| f.tone != listing::CONTEXT)
+            .map(|f| f.pid)
+            .collect();
+        let answer = if strong.is_empty() {
+            "الملفات الغائبة عن قوائم التحميل كلها من نوع معتاد (ملفات Windows مفتوحة كبيانات أو غائبة عن قائمة التهيئة وحدها)؛ راجع أسماءها.".to_string()
+        } else {
+            format!(
+                "{} عملية فيها وحدات تستحق المراجعة لغيابها عن قوائم التحميل. هذا مؤشر لا إثبات حقن.",
+                unique_pids(strong.into_iter()).len()
+            )
+        };
+        ("flagged", format!("{answer}{unread_note}"))
+    };
     out.push(Question {
         id: "unlinked-modules".into(),
         prompt: "هل تحمل عملية وحدة غير مدرجة في قوائم التحميل؟".into(),
-        status: if !ran(&runs, "ldrmodules") {
-            "unknown".into()
-        } else if unlinked.is_empty() {
-            "clear".into()
-        } else {
-            "flagged".into()
-        },
-        answer: if !ran(&runs, "ldrmodules") {
-            if was_run(&runs, "ldrmodules") {
-                "شُغِّل ldrmodules لكن إخراجه الخام لم يُحلَّل إلى نتائج؛ لا يمكن الجزم بعدم وجود وحدات غير مرتبطة."
-                    .into()
-            } else {
-                format!("{}.", no_result(&runs, &["ldrmodules"]))
-            }
-        } else if unlinked.is_empty() {
-            "كل وحدة معروفة ظهرت في قوائم التحميل الثلاث.".into()
-        } else {
-            format!("{} وحدة مفقودة من إحدى قوائم التحميل.", unlinked.len())
-        },
-        evidence: unlinked
-            .iter()
-            .take(6)
-            .map(|f| format!("PID {} · {} · {}", f.pid, f.rule_id, f.evidence))
-            .collect(),
+        status: status.into(),
+        answer,
+        evidence: listing_evidence(&unlinked),
         pids: unique_pids(unlinked.iter().map(|f| f.pid)),
-        needs: "windows.malware.ldrmodules.LdrModules".into(),
+        needs: listing::LDRMODULES.into(),
     });
 
     // 4 — connections leaving the machine.
@@ -803,6 +862,22 @@ mod tests {
         let unlinked = question(&list, "unlinked-modules");
         assert_eq!(unlinked.status, "unknown");
         assert!(unlinked.answer.contains("لم يُحلَّل"));
+    }
+
+    #[test]
+    fn a_cut_listing_is_not_clear() {
+        let (conn, case_id) = fixture("cut-listing");
+        for plugin in [listing::PSXVIEW, listing::LDRMODULES] {
+            db::insert_run(&conn, &case_id, plugin, "t0", "t1", 0, 0, 900, true, None).unwrap();
+        }
+        conn.execute("UPDATE plugin_runs SET rows_truncated = 1", [])
+            .unwrap();
+        let list = build_questions(&conn, &case_id).unwrap();
+        for id in ["hidden-processes", "unlinked-modules"] {
+            let q = question(&list, id);
+            assert_eq!(q.status, "unknown", "{id}");
+            assert!(q.answer.contains("مقصوصة"), "{}", q.answer);
+        }
     }
 
     #[test]
