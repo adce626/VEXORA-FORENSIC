@@ -79,15 +79,34 @@ fn hidden_processes(rows: &[Value], lines: &[i64]) -> Option<Vec<FindingRow>> {
     }
     let threads_seen = entries.iter().any(|(_, e)| e.thrdscan);
 
-    let mut out = Vec::new();
-    // Exited processes leave the active list normally. Absence from csrss is
-    // normal for the processes started before it.
+    // The scans can report one process at two addresses, so its rows are judged
+    // together: a method missed the process only when it is false in all of them.
+    // Exited processes leave the active list normally and are not judged.
+    let mut live: Vec<(usize, parse::PsxEntry)> = Vec::new();
     for (i, e) in entries.iter().filter(|(_, e)| !e.exited) {
+        match live
+            .iter_mut()
+            .find(|(_, o)| o.pid == e.pid && o.name == e.name)
+        {
+            Some((_, o)) => {
+                o.pslist |= e.pslist;
+                o.psscan |= e.psscan;
+                o.thrdscan |= e.thrdscan;
+            }
+            None => live.push((*i, e.clone())),
+        }
+    }
+
+    let mut out = Vec::new();
+    for (i, e) in &live {
+        // Absence from csrss is normal for the processes started before it, and
+        // the pool scan does not find System on a healthy machine.
+        let system = e.pid == 4 && e.name == "System";
         let mut missing: Vec<&str> = Vec::new();
         if !e.pslist {
             missing.push("pslist");
         }
-        if !e.psscan {
+        if !e.psscan && !system {
             missing.push("psscan");
         }
         if threads_seen && !e.thrdscan {
@@ -96,16 +115,17 @@ fn hidden_processes(rows: &[Value], lines: &[i64]) -> Option<Vec<FindingRow>> {
         if missing.is_empty() {
             continue;
         }
-        // The same process found at a second address is a leftover copy.
-        let copy = entries
-            .iter()
-            .any(|(_, o)| o.pslist && o.pid == e.pid && o.name == e.name);
-        let (rule, tone) = if !e.pslist && !copy {
+        // Still listed under an exited entry: a leftover, not a hidden process.
+        let leftover = !e.pslist
+            && entries
+                .iter()
+                .any(|(_, o)| o.pslist && o.pid == e.pid && o.name == e.name);
+        let (rule, tone) = if !e.pslist && !leftover {
             ("XV-001", "warn")
         } else {
             ("XV-002", "review")
         };
-        let note = if !e.pslist && copy {
+        let note = if leftover {
             "; second copy of a listed process"
         } else {
             ""
@@ -276,11 +296,61 @@ mod tests {
     }
 
     #[test]
-    fn a_second_copy_of_a_listed_process_is_not_called_hidden() {
-        let rows = [view(66, true, true, true), view(66, false, true, false)];
-        assert_eq!(rules(PSXVIEW, &rows), [pair("XV-002", "review")]);
-        let rows = [view(4, true, true, true), view(66, false, true, false)];
+    fn the_rows_of_one_process_are_judged_together() {
+        // On 32-bit images PsXView writes the pool-scan hit as a row of its own.
+        let split = [view(66, true, false, true), view(66, false, true, false)];
+        assert!(rules(PSXVIEW, &split).is_empty());
+        let third = [
+            view(66, true, false, true),
+            view(66, false, true, false),
+            view(66, false, true, false),
+        ];
+        assert!(rules(PSXVIEW, &third).is_empty());
+        // Missing from every row is still missing, and is reported once.
+        let rows = [
+            view(8, true, true, true),
+            view(66, false, true, false),
+            view(66, false, true, false),
+        ];
         assert_eq!(rules(PSXVIEW, &rows), [pair("XV-001", "warn")]);
+    }
+
+    #[test]
+    fn a_different_name_on_a_listed_pid_is_not_merged_away() {
+        let mut other = view(66, false, true, false);
+        other["Name"] = json!("b.exe");
+        let rows = [view(66, true, true, true), other];
+        assert_eq!(rules(PSXVIEW, &rows), [pair("XV-001", "warn")]);
+    }
+
+    #[test]
+    fn a_leftover_of_an_exited_process_stays_for_review() {
+        let mut exited = view(66, true, true, false);
+        exited["Exit Time"] = json!("2026-12-30 10:00:00");
+        let rows = [
+            view(8, true, true, true),
+            exited,
+            view(66, false, true, false),
+        ];
+        assert_eq!(rules(PSXVIEW, &rows), [pair("XV-002", "review")]);
+    }
+
+    #[test]
+    fn system_is_excused_only_for_the_pool_scan() {
+        let system = |pslist, name: &str| {
+            let mut row = view(4, pslist, false, true);
+            row["Name"] = json!(name);
+            [view(66, true, true, true), row]
+        };
+        assert!(rules(PSXVIEW, &system(true, "System")).is_empty());
+        assert_eq!(
+            rules(PSXVIEW, &system(false, "System")),
+            [pair("XV-001", "warn")]
+        );
+        assert_eq!(
+            rules(PSXVIEW, &system(true, "a.exe")),
+            [pair("XV-002", "review")]
+        );
     }
 
     #[test]

@@ -424,9 +424,10 @@ fn windows_files_opened_as_data_are_counted_but_accuse_no_process() {
     lab.script(LDRMODULES, "jsonl", &rows.concat());
     lab.scan(&[LDRMODULES]);
     assert!(lab.read(|c| db::findings(c, CASE)).is_empty());
-    // Still not "clear": a planted DLL can sit in the Windows folder too.
+    // Nothing to act on, yet not "clear": a planted DLL can sit there too, so
+    // the names stay on view.
     let q = answer(&lab, "unlinked-modules");
-    assert_eq!(q.status, "flagged");
+    assert_eq!(q.status, "usual");
     assert!(q.evidence[0].contains("imageres.dll"), "{:?}", q.evidence);
 }
 

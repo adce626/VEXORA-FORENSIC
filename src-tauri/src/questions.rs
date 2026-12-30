@@ -16,7 +16,7 @@ use tauri::State;
 pub struct Question {
     pub id: String,
     pub prompt: String,
-    /// flagged | clear | unknown
+    /// flagged | usual | clear | unknown
     pub status: String,
     pub answer: String,
     pub evidence: Vec<String>,
@@ -327,6 +327,12 @@ pub fn build_questions(conn: &Connection, case_id: &str) -> Result<Vec<Question>
             .filter(|f| f.tone != listing::CONTEXT)
             .map(|f| f.pid)
             .collect();
+        // Context alone asks for nothing, but it is not proof of a clean list.
+        let status = if strong.is_empty() {
+            "usual"
+        } else {
+            "flagged"
+        };
         let answer = if strong.is_empty() {
             "الملفات الغائبة عن قوائم التحميل كلها من نوع معتاد (ملفات Windows مفتوحة كبيانات أو غائبة عن قائمة التهيئة وحدها)؛ راجع أسماءها.".to_string()
         } else {
@@ -335,7 +341,7 @@ pub fn build_questions(conn: &Connection, case_id: &str) -> Result<Vec<Question>
                 unique_pids(strong.into_iter()).len()
             )
         };
-        ("flagged", format!("{answer}{unread_note}"))
+        (status, format!("{answer}{unread_note}"))
     };
     out.push(Question {
         id: "unlinked-modules".into(),
