@@ -137,6 +137,11 @@ pub struct MemRow {
     pub protection: String,
     pub start_vpn: String,
     pub end_vpn: String,
+    /// The region begins with `MZ`, the header of a Windows executable.
+    pub starts_mz: bool,
+    /// The first bytes were looked at. False on rows stored before that check
+    /// existed, where `starts_mz` says nothing yet.
+    pub header_read: bool,
     pub source_plugin: Option<String>,
     pub source_line: Option<i64>,
 }
@@ -520,7 +525,7 @@ CREATE INDEX IF NOT EXISTS idx_flag_hits_case ON flag_hits(case_id);
 
 /// Schema version stored in `PRAGMA user_version`. Add a step to [`migrate`]
 /// and raise this together, never on its own.
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 17;
 
 /// The chain starts from a fixed, all-zero link so the first row is verifiable
 /// without a special case in the walker.
@@ -554,6 +559,15 @@ const ADDED_COLUMNS: [(&str, &str, &str); 8] = [
     ("mem", "source_line", "INTEGER"),
     ("findings", "source_plugin", "TEXT"),
     ("findings", "source_line", "INTEGER"),
+];
+
+/// Analyzed plugins whose rows the scoring rules never read. A case where only
+/// these succeeded has not been checked by any rule.
+pub const UNSCORED_PLUGINS: [&str; 4] = [
+    "windows.info.Info",
+    "windows.cmdline.CmdLine",
+    "windows.malware.psxview.PsXView",
+    "windows.malware.ldrmodules.LdrModules",
 ];
 
 /// Brings a database up to [`SCHEMA_VERSION`] in place.
@@ -823,6 +837,27 @@ fn migrate(conn: &mut Connection) -> Result<(), String> {
                      );",
                 )
                 .map_err(|e| format!("تعذر إنشاء جدول مقارنة القوائم: {e}"))?;
+            }
+            16 => {
+                // Whether a memory region begins with an executable header.
+                add_columns_to(&tx, &[("mem", "starts_mz", "INTEGER NOT NULL DEFAULT 0")])?;
+                // Earlier versions scored a case zero even when nothing had
+                // been read. A sealed case keeps what it was sealed with.
+                tx.execute(
+                    "DELETE FROM assessments WHERE score = 0
+                       AND case_id IN (SELECT id FROM cases WHERE sealed_utc IS NULL)
+                       AND case_id NOT IN (SELECT case_id FROM procs)
+                       AND case_id NOT IN (SELECT case_id FROM net)
+                       AND case_id NOT IN (SELECT case_id FROM mem)
+                       AND case_id NOT IN (SELECT case_id FROM plugin_runs
+                         WHERE ok = 1 AND analyzed = 1 AND plugin NOT IN (?1, ?2, ?3, ?4))",
+                    UNSCORED_PLUGINS,
+                )
+                .map_err(|e| format!("تعذر مسح درجات الفحوص الفاشلة: {e}"))?;
+            }
+            17 => {
+                // Tells a region without the header from one nobody checked.
+                add_columns_to(&tx, &[("mem", "header_read", "INTEGER NOT NULL DEFAULT 0")])?;
             }
             other => return Err(format!("ترحيل غير معروف: {other}")),
         }
@@ -1743,8 +1778,8 @@ pub fn replace_mem(conn: &mut Connection, case_id: &str, rows: &[MemRow]) -> Res
     {
         let mut stmt = tx
             .prepare(
-                "INSERT INTO mem (case_id, seq, pid, process, protection, start_vpn, end_vpn, source_plugin, source_line)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT INTO mem (case_id, seq, pid, process, protection, start_vpn, end_vpn, starts_mz, header_read, source_plugin, source_line)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             )
             .map_err(|e| e.to_string())?;
         for (i, r) in rows.iter().enumerate() {
@@ -1756,6 +1791,8 @@ pub fn replace_mem(conn: &mut Connection, case_id: &str, rows: &[MemRow]) -> Res
                 r.protection,
                 r.start_vpn,
                 r.end_vpn,
+                r.starts_mz,
+                r.header_read,
                 r.source_plugin,
                 r.source_line
             ])
@@ -1765,9 +1802,25 @@ pub fn replace_mem(conn: &mut Connection, case_id: &str, rows: &[MemRow]) -> Res
     tx.commit().map_err(|e| e.to_string())
 }
 
+/// Open cases holding regions whose first bytes were never looked at.
+pub fn cases_with_unread_headers(conn: &Connection) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT DISTINCT m.case_id FROM mem m JOIN cases c ON c.id = m.case_id
+             WHERE m.header_read = 0 AND c.sealed_utc IS NULL ORDER BY m.case_id",
+        )
+        .map_err(|e| e.to_string())?;
+    let ids = stmt
+        .query_map([], |row| row.get(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(ids)
+}
+
 pub fn mem(conn: &Connection, case_id: &str) -> Result<Vec<MemRow>, String> {
     let mut stmt = conn
-        .prepare("SELECT pid, process, protection, start_vpn, end_vpn, source_plugin, source_line FROM mem WHERE case_id = ?1 ORDER BY seq ASC")
+        .prepare("SELECT pid, process, protection, start_vpn, end_vpn, starts_mz, header_read, source_plugin, source_line FROM mem WHERE case_id = ?1 ORDER BY seq ASC")
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![case_id], |row| {
@@ -1777,8 +1830,10 @@ pub fn mem(conn: &Connection, case_id: &str) -> Result<Vec<MemRow>, String> {
                 protection: row.get(2)?,
                 start_vpn: row.get(3)?,
                 end_vpn: row.get(4)?,
-                source_plugin: row.get(5)?,
-                source_line: row.get(6)?,
+                starts_mz: row.get(5)?,
+                header_read: row.get(6)?,
+                source_plugin: row.get(7)?,
+                source_line: row.get(8)?,
             })
         })
         .map_err(|e| e.to_string())?
@@ -1855,27 +1910,36 @@ pub fn listing_findings(conn: &Connection, case_id: &str) -> Result<Vec<FindingR
 pub fn replace_assessment(
     conn: &mut Connection,
     case_id: &str,
-    assessment: &AssessmentRow,
+    assessment: Option<&AssessmentRow>,
     findings: &[FindingRow],
 ) -> Result<(), String> {
     let tx = conn.transaction().map_err(|e| e.to_string())?;
-    tx.execute(
-        "INSERT INTO assessments (case_id, score, level, matched, evaluated_utc, rules_count, warning)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-         ON CONFLICT(case_id) DO UPDATE SET score = excluded.score, level = excluded.level,
-           matched = excluded.matched, evaluated_utc = excluded.evaluated_utc,
-           rules_count = excluded.rules_count, warning = excluded.warning",
-        params![
-            case_id,
-            assessment.score,
-            assessment.level,
-            assessment.matched,
-            assessment.evaluated_utc,
-            assessment.rules_count,
-            assessment.warning
-        ],
-    )
-    .map_err(|e| format!("تعذر حفظ التقييم: {e}"))?;
+    // No assessment means nothing was read: an old score must not outlive it.
+    if let Some(assessment) = assessment {
+        tx.execute(
+            "INSERT INTO assessments (case_id, score, level, matched, evaluated_utc, rules_count, warning)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(case_id) DO UPDATE SET score = excluded.score, level = excluded.level,
+               matched = excluded.matched, evaluated_utc = excluded.evaluated_utc,
+               rules_count = excluded.rules_count, warning = excluded.warning",
+            params![
+                case_id,
+                assessment.score,
+                assessment.level,
+                assessment.matched,
+                assessment.evaluated_utc,
+                assessment.rules_count,
+                assessment.warning
+            ],
+        )
+        .map_err(|e| format!("تعذر حفظ التقييم: {e}"))?;
+    } else {
+        tx.execute(
+            "DELETE FROM assessments WHERE case_id = ?1",
+            params![case_id],
+        )
+        .map_err(|e| format!("تعذر مسح التقييم السابق: {e}"))?;
+    }
     tx.execute("DELETE FROM findings WHERE case_id = ?1", params![case_id])
         .map_err(|e| e.to_string())?;
     {
@@ -3515,6 +3579,8 @@ mod tests {
         assert_eq!(version(&conn), SCHEMA_VERSION);
         assert!(has_column(&conn, "procs", "source_plugin"));
         assert!(has_column(&conn, "findings", "attack_tactic"));
+        assert!(has_column(&conn, "mem", "starts_mz"));
+        assert!(has_column(&conn, "mem", "header_read"));
         assert_eq!(list_cases(&conn).unwrap().len(), 1);
         let rows = procs(&conn, "FS-OLD").unwrap();
         assert_eq!(rows.len(), 1);
@@ -3525,6 +3591,40 @@ mod tests {
         // Reopening must not re-run anything or reset the version.
         drop(conn);
         assert_eq!(version(&open(&db).unwrap()), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn an_upgrade_drops_zero_scores_that_no_evidence_backs() {
+        let (conn, dir) = tmp_db("unread-scores");
+        for id in ["FS-UNREAD", "FS-READ", "FS-SEALED"] {
+            insert_case(&conn, &sample(id)).unwrap();
+            conn.execute(
+                "INSERT INTO assessments (case_id, score, level, matched, evaluated_utc, rules_count)
+                 VALUES (?1, 0, 'clean', 0, 't', 30)",
+                params![id],
+            )
+            .unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO plugin_runs (case_id, plugin, started_utc, ok, analyzed) VALUES
+               ('FS-UNREAD', 'windows.info.Info', 't', 1, 1),
+               ('FS-UNREAD', 'windows.pslist.PsList', 't', 0, 0),
+               ('FS-READ', 'windows.netscan.NetScan', 't', 1, 1);
+             UPDATE cases SET sealed_utc = 't' WHERE id = 'FS-SEALED';
+             ALTER TABLE mem DROP COLUMN starts_mz;
+             ALTER TABLE mem DROP COLUMN header_read;
+             PRAGMA user_version = 15;",
+        )
+        .unwrap();
+        let path = conn.path().unwrap().to_string();
+        drop(conn);
+
+        let conn = open(Path::new(&path)).unwrap();
+        let scored = |id: &str| assessment(&conn, id).unwrap().is_some();
+        assert!(!scored("FS-UNREAD"));
+        assert!(scored("FS-READ"));
+        assert!(scored("FS-SEALED"));
+        drop(dir);
     }
 
     #[test]

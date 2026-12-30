@@ -1,4 +1,5 @@
-import { t } from "../i18n";
+import { TONE_COLOR } from "../lib/tone";
+import { ltr, t } from "../i18n";
 import { useEffect, useState } from "react";
 import { useStore } from "../state/store";
 import {
@@ -91,6 +92,8 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
     }
   };
   const [reason, setReason] = useState("");
+  // Signing is the default for every case; turning it off lasts for one seal.
+  const [signSeal, setSignSeal] = useState(true);
   const [sealBusy, setSealBusy] = useState(false);
   const [sealError, setSealError] = useState<string | null>(null);
 
@@ -107,6 +110,7 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
   // app rebuilds `data` on every render, so the effect follows the case id and
   // the exports made here, which add reports and chain entries.
   const caseId = data?.id;
+  useEffect(() => setSignSeal(true), [caseId]);
   useEffect(() => {
     if (!caseId) {
       setSealInfo(null);
@@ -151,7 +155,8 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
     setSealBusy(true);
     setSealError(null);
     try {
-      setSealInfo(await sealCase(data.id));
+      setSealInfo(await sealCase(data.id, signSeal));
+      setSignSeal(true);
     } catch (e) {
       setSealError(String(e));
     } finally {
@@ -558,16 +563,15 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
               </button>
             </div>
             <div
-              dir="ltr"
               style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ink-4)", overflowWrap: "anywhere" }}
             >
-              {t(lang, "chain-head")}: {sealInfo.chainHead.slice(0, 32)}…
+              {t(lang, "chain-head")}: <span dir="ltr">{`${sealInfo.chainHead.slice(0, 32)}…`}</span>
             </div>
 
             <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "baseline", fontSize: "var(--fs-md)" }}>
               <span>
                 {sealInfo.sealed && sealInfo.sealedUtc
-                  ? t(lang, "case-sealed", { utc: sealInfo.sealedUtc })
+                  ? t(lang, "case-sealed", { utc: ltr(sealInfo.sealedUtc) })
                   : t(lang, "case-not-sealed")}
               </span>
               {sealInfo.sealed ? (
@@ -575,6 +579,11 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
                   {sealInfo.reportsMatch
                     ? t(lang, "reports-match")
                     : t(lang, "reports-changed")}
+                </span>
+              ) : null}
+              {sealInfo.sealed ? (
+                <span style={{ color: sealInfo.signature ? "var(--ok)" : TONE_COLOR.warn }}>
+                  {t(lang, sealInfo.signature ? "seal-signed" : "seal-unsigned")}
                 </span>
               ) : null}
               {sealInfo.sealed && sealInfo.sealHashMatches !== null ? (
@@ -586,8 +595,8 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
               ) : null}
             </div>
             {sealInfo.sealed && sealInfo.sealHash ? (
-              <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}>
-                {t(lang, "seal-hash")}: {sealInfo.sealHash.slice(0, 32)}…
+              <div style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}>
+                {t(lang, "seal-hash")}: <span dir="ltr">{`${sealInfo.sealHash.slice(0, 32)}…`}</span>
               </div>
             ) : null}
 
@@ -605,6 +614,15 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
                 <span style={{ fontSize: "var(--fs-sm)", color: "var(--ink-4)" }}>
                   {sealInfo.reports.length ? "" : t(lang, "seal-needs-report")}
                 </span>
+                <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: "var(--fs-sm)" }}>
+                  <input type="checkbox" checked={signSeal} onChange={(e) => setSignSeal(e.target.checked)} />
+                  {t(lang, "seal-sign")}
+                </label>
+                {signSeal ? null : (
+                  <div style={{ flexBasis: "100%", fontSize: "var(--fs-sm)", color: TONE_COLOR.warn }}>
+                    {t(lang, "seal-unsigned-warning")}
+                  </div>
+                )}
               </div>
             ) : (
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -627,10 +645,10 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
             )}
 
             {checkpoint ? (
-              <div dir="ltr" style={{ fontSize: "var(--fs-sm)", color: "var(--accent-text)", overflowWrap: "anywhere" }}>
+              <div style={{ fontSize: "var(--fs-sm)", color: "var(--accent-text)", overflowWrap: "anywhere" }}>
                 {t(lang, "checkpoint-done", {
                   entries: checkpoint.globalEntries,
-                  path: checkpoint.path,
+                  path: ltr(checkpoint.path),
                 })}
               </div>
             ) : null}
@@ -653,7 +671,7 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
               </button>
             </div>
             {verifyRes ? (
-              <div style={{ fontSize: "var(--fs-sm)", marginTop: 6, color: verifyRes.ok ? "var(--ok)" : "var(--danger-2)" }}>
+              <div style={{ fontSize: "var(--fs-sm)", marginTop: 6, color: !verifyRes.ok ? "var(--danger-2)" : verifyRes.unsigned ? TONE_COLOR.warn : "var(--ok)" }}>
                 {verifyRes.message}
                 {verifyRes.missing.length
                   ? ` · ${t(lang, "missing-files")}: ${verifyRes.missing.join(", ")}`

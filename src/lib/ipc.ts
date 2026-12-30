@@ -100,6 +100,8 @@ export type MemRow = {
   process: string;
   protection: string;
   startVpn: string;
+  /** False on regions stored before their first bytes were checked. */
+  headerRead: boolean;
   endVpn: string;
   sourcePlugin: string | null;
   sourceLine: number | null;
@@ -298,6 +300,8 @@ export type SealInfo = {
   reportsMatch: boolean | null;
   sealHashMatches: boolean | null;
   reopenReason: string | null;
+  /** Null on a seal made without a signature. */
+  signature: string | null;
 };
 
 export type AuditCheckpoint = {
@@ -325,7 +329,8 @@ export type PackageResult = {
 
 export const auditChain = () => invoke<AuditChain>("audit_chain");
 export const sealState = (caseId: string) => invoke<SealInfo>("seal_state", { caseId });
-export const sealCase = (caseId: string) => invoke<SealInfo>("seal_case", { caseId });
+export const sealCase = (caseId: string, signed: boolean) =>
+  invoke<SealInfo>("seal_case", { caseId, signed });
 export const reopenCase = (caseId: string, reason: string) =>
   invoke<SealInfo>("reopen_case", { caseId, reason });
 export const exportPackage = (caseId: string) => invoke<PackageResult>("export_package", { caseId });
@@ -354,6 +359,8 @@ export type PackageVerifyResult = {
   chainOk: boolean;
   sealOk: boolean;
   signatureOk: boolean;
+  /** Sealed without a signature: consistent, but anyone could recompute it. */
+  unsigned: boolean;
   files: PackageVerifyFile[];
   missing: string[];
   extra: string[];

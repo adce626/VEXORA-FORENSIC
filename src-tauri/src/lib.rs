@@ -67,6 +67,17 @@ pub fn run() {
                 conn: Mutex::new(conn),
                 scan: vol::ScanControl::default(),
             });
+            // Off-thread so reading saved outputs cannot stall launch. It takes
+            // the database first, so the archive lists the corrected scores.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let state = handle.state::<case::AppState>();
+                let graded = case::lock(&state)
+                    .and_then(|mut conn| case::regrade_stored_cases(&handle, &mut conn));
+                if let Err(e) = graded {
+                    eprintln!("تعذرت إعادة تقييم القضايا القديمة: {e}");
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

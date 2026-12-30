@@ -132,3 +132,14 @@ describe("buildLeads", () => {
     expect(leads[0].name).toBe("—");
   });
 });
+
+it("an injected executable opens an alert, and tells the analyst what to check", () => {
+  const [lead] = buildLeads({
+    findings: [
+      finding({ kind: "mem", attackTactic: null, ruleId: "MS-002", tone: "danger", weight: 45, evidence: "executable image at 11993088" }),
+      finding({ kind: "mem", attackTactic: null, ruleId: "MS-001", tone: "review", weight: 0, evidence: "RWX at 13303808" }),
+    ],
+  });
+  expect(lead.severity).not.toBe("review");
+  expect(lead.nextEn).toContain("dump");
+});

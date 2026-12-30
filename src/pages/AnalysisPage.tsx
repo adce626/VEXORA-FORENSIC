@@ -780,9 +780,12 @@ export function AnalysisPage({ data, detail }: { data: CaseData | null; detail: 
               {t(lang, "risk-score")}
             </div>
             <div className="num" style={{ fontSize: "var(--fs-lg)", fontWeight: 700, color: TONE_COLOR[riskTone] }}>
-              {data?.scoreLevel ?? (t(lang, "dash-placeholder"))}
+              {data?.scoreLevel ?? t(lang, data ? "level-pending" : "dash-placeholder")}
             </div>
             <div style={{ fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}>{t(lang, "heuristic")}</div>
+            {detail?.mem.some((m) => !m.headerRead) ? (
+              <div style={{ fontSize: "var(--fs-xs)", color: TONE_COLOR.warn }}>{t(lang, "score-headers-unread")}</div>
+            ) : null}
             <button
               type="button"
               className="fs-why"

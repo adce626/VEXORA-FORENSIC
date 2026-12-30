@@ -7,9 +7,10 @@
 //! whose signature does not verify was not sealed by them.
 //!
 //! The key is created once, on first seal, and stored in the app data folder
-//! (never in a case folder and never in the database). Sealing without a
-//! usable key is refused; a signed package with no valid signature is refused
-//! by the verifier.
+//! (never in a case folder and never in the database). Signing is
+//! the default: without a usable key sealing is refused, never quietly done
+//! unsigned. The analyst can turn signing off for one seal, and the verifier
+//! then reports it as unsigned.
 //!
 //! On Windows the private seed is encrypted at rest with DPAPI, so a copy of
 //! `analyst.key` cannot be read on another account or machine.

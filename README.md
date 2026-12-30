@@ -143,7 +143,7 @@ A claim without a test is not a result, so these are listed plainly.
 - Installation on a clean VM (no WebView2, Rust or Node)
 - Browserless mode and case-archive restore
 - A real handover: sealing a live case and opening its package on another machine
-- **Who** sealed it. The seal is signed with an Ed25519 key created on this machine and the package carries its public key, so re-sealing a copy elsewhere is detectable; the signature does not name the examiner (there is no certificate or identity behind the key)
+- **Who** sealed it. The seal is signed by default with an Ed25519 key created on this machine and the package carries its public key, so re-sealing a copy elsewhere is detectable; the signature does not name the examiner (there is no certificate or identity behind the key)
 
 </details>
 

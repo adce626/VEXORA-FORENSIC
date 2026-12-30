@@ -145,6 +145,14 @@ fn assess<R: tauri::Runtime>(
 
     let os_family = db::get_case(conn, case_id)?.and_then(|c| c.os_family);
 
+    // Zero means "checked, nothing raised it". When no plugin gave the rules
+    // anything to check there is no score to show.
+
+    let checked = !(procs.is_empty() && net.is_empty() && mem.is_empty())
+        || db::latest_runs(&db::runs(conn, case_id)?)
+            .iter()
+            .any(|r| r.ok && r.analyzed && !db::UNSCORED_PLUGINS.contains(&r.plugin.as_str()));
+
     let evaluation = rules::evaluate(&rules, &procs, &net, &mem, os_family.as_deref());
 
     // Traceability: carry the raw source (plugin + line) of the row that
@@ -177,14 +185,6 @@ fn assess<R: tauri::Runtime>(
                 }
             }
 
-            "mem" => {
-                if let Some(region) = mem.iter().find(|m| m.pid == finding.pid) {
-                    finding.source_plugin = region.source_plugin.clone();
-
-                    finding.source_line = region.source_line;
-                }
-            }
-
             _ => {}
         }
     }
@@ -213,7 +213,20 @@ fn assess<R: tauri::Runtime>(
         warning: evaluation.warning.clone(),
     };
 
-    db::replace_assessment(conn, case_id, &row, &findings)?;
+    db::replace_assessment(conn, case_id, checked.then_some(&row), &findings)?;
+
+    if !checked {
+        if previous.is_some() {
+            db::audit(
+                conn,
+                Some(case_id),
+                "rules.evaluated",
+                "score=none reason=no-evidence-read",
+            )?;
+        }
+
+        return Ok(());
+    }
 
     let changed = previous
         .as_ref()
@@ -243,6 +256,108 @@ fn assess<R: tauri::Runtime>(
     }
 
     Ok(())
+}
+
+fn raw_output_path(case_dir: &str, plugin: &str) -> PathBuf {
+    let safe = plugin.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
+
+    std::path::Path::new(case_dir)
+        .join("raw")
+        .join(format!("{safe}.txt"))
+}
+
+/// Fills in the executable header of regions stored before it was kept, from
+/// the malfind output saved with the case. Returns whether anything was read.
+///
+/// The saved file is used only when it lists exactly the stored regions in the
+/// stored order; otherwise it is not the output they came from, and they stay
+/// marked as unread. Nothing but the header is taken from it.
+fn reread_mem_headers(conn: &mut rusqlite::Connection, case_id: &str) -> Result<bool, String> {
+    let mut stored = db::mem(conn, case_id)?;
+
+    if stored.iter().all(|r| r.header_read) {
+        return Ok(false);
+    }
+
+    let Some(record) = db::get_case(conn, case_id)?.filter(|c| c.sealed_utc.is_none()) else {
+        return Ok(false);
+    };
+
+    let Some(plugin) = stored.iter().find_map(|r| r.source_plugin.clone()) else {
+        return Ok(false);
+    };
+
+    let Ok(bytes) = std::fs::read(raw_output_path(&record.case_dir, &plugin)) else {
+        return Ok(false);
+    };
+
+    let Ok(rows) = vol::parse_rows(&String::from_utf8_lossy(&bytes)) else {
+        return Ok(false);
+    };
+
+    let saved = mem_rows(&parse::parse_malfind(&rows));
+
+    let same = |a: &MemRow, b: &MemRow| {
+        a.pid == b.pid
+            && a.process == b.process
+            && a.protection == b.protection
+            && a.start_vpn == b.start_vpn
+            && a.end_vpn == b.end_vpn
+    };
+
+    if saved.len() != stored.len() || !stored.iter().zip(&saved).all(|(a, b)| same(a, b)) {
+        return Ok(false);
+    }
+
+    for (row, read) in stored.iter_mut().zip(&saved) {
+        row.starts_mz = read.starts_mz;
+        row.header_read = true;
+    }
+
+    db::replace_mem(conn, case_id, &stored)?;
+
+    let detail = format!(
+        "{plugin} regions={} executables={} raw_sha256={}",
+        stored.len(),
+        stored.iter().filter(|r| r.starts_mz).count(),
+        crate::hash::sha256_hex(&bytes)
+    );
+
+    db::audit(conn, Some(case_id), "mem.headers_reread", &detail)?;
+
+    let _ = db::append_audit_file(
+        std::path::Path::new(&record.case_dir),
+        &timefmt::now_utc(),
+        case_id,
+        "mem.headers_reread",
+        &detail,
+    );
+
+    Ok(true)
+}
+
+/// Grades again, without a scan, every open case whose regions were stored
+/// before their header was kept. Returns how many could be graded; the others
+/// lack a matching saved output and need malfind to run again.
+pub fn regrade_stored_cases<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    conn: &mut rusqlite::Connection,
+) -> Result<usize, String> {
+    let mut graded = 0;
+
+    for id in db::cases_with_unread_headers(conn)? {
+        // One damaged case must not keep the others from being graded.
+        match reread_mem_headers(conn, &id) {
+            Ok(true) => {
+                assess(app, conn, &id)?;
+                graded += 1;
+            }
+            Ok(false) => {}
+            Err(err) => eprintln!("saved malfind output skipped for {id}: {err}"),
+        }
+    }
+
+    Ok(graded)
 }
 
 fn to_node(row: &ProcRow) -> parse::ProcNode {
@@ -335,6 +450,10 @@ fn mem_rows(regions: &[parse::MemRegion]) -> Vec<MemRow> {
             start_vpn: r.start_vpn.clone(),
 
             end_vpn: r.end_vpn.clone(),
+
+            starts_mz: r.starts_mz,
+
+            header_read: true,
 
             source_plugin: r.source.clone(),
 
@@ -687,7 +806,10 @@ pub fn get_case(
 
     // Opening a case keeps its assessment in sync with the current rules file.
 
-    if let Err(err) = assess(&app, &mut conn, &id) {
+    // A case reopened after sealing gets its headers here.
+
+    if let Err(err) = reread_mem_headers(&mut conn, &id).and_then(|_| assess(&app, &mut conn, &id))
+    {
         eprintln!("rules evaluation skipped for {id}: {err}");
     }
 
@@ -2182,8 +2304,13 @@ pub fn seal_case(
     state: State<'_, AppState>,
     app: AppHandle,
     case_id: String,
+    signed: Option<bool>,
 ) -> Result<seal::SealInfo, String> {
     let conn = lock(&state)?;
+    // Signing is on unless the analyst turned it off for this seal.
+    if signed == Some(false) {
+        return seal::seal_unsigned(&conn, &case_id);
+    }
     let data_dir = app.path().app_local_data_dir().ok();
     seal::seal(&conn, &case_id, data_dir.as_deref())
 }
@@ -3313,11 +3440,7 @@ pub fn read_raw_output(
     let record =
         db::get_case(&conn, &case_id)?.ok_or_else(|| format!("القضية غير موجودة: {case_id}"))?;
 
-    let safe = plugin.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
-
-    let path = std::path::PathBuf::from(&record.case_dir)
-        .join("raw")
-        .join(format!("{safe}.txt"));
+    let path = raw_output_path(&record.case_dir, &plugin);
 
     std::fs::read_to_string(&path)
         .map_err(|e| format!("تعذر قراءة المخرج الخام {}: {e}", path.display()))

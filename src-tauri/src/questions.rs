@@ -773,6 +773,8 @@ mod tests {
                 protection: "PAGE_EXECUTE_READWRITE".into(),
                 start_vpn: "0x1000".into(),
                 end_vpn: "0x2000".into(),
+                starts_mz: false,
+                header_read: true,
                 source_plugin: Some("windows.malware.malfind.Malfind".into()),
                 source_line: Some(10),
             },
@@ -782,6 +784,8 @@ mod tests {
                 protection: "PAGE_READONLY".into(),
                 start_vpn: "0x3000".into(),
                 end_vpn: "0x4000".into(),
+                starts_mz: false,
+                header_read: true,
                 source_plugin: Some("windows.malware.malfind.Malfind".into()),
                 source_line: Some(11),
             },
@@ -808,14 +812,14 @@ mod tests {
         db::replace_assessment(
             conn,
             case_id,
-            &db::AssessmentRow {
+            Some(&db::AssessmentRow {
                 score: 70,
                 level: "high".into(),
                 matched: 1,
                 evaluated_utc: "2026-12-03T01:00:00Z".into(),
                 rules_count: 30,
                 warning: None,
-            },
+            }),
             &[db::FindingRow {
                 kind: "proc".into(),
                 pid: 812,

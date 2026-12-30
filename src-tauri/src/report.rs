@@ -91,6 +91,9 @@ struct ReportData {
     persistence: Vec<db::PersistenceRow>,
     contradictions: Vec<db::ContradictionRow>,
     assessment: Option<AssessmentRow>,
+    /// Memory regions stored before their first bytes were checked: the score
+    /// says nothing about an executable in them.
+    unread_regions: usize,
     audit: Vec<AuditRow>,
     attack: Vec<AttackSummary>,
     exported_utc: String,
@@ -246,6 +249,10 @@ fn collect(
         timeline: db::timeline(conn, &req.case_id)?,
         events: db::evtx_events(conn, &req.case_id, 500)?,
         assessment: db::assessment(conn, &req.case_id)?,
+        unread_regions: db::mem(conn, &req.case_id)?
+            .iter()
+            .filter(|m| !m.header_read)
+            .count(),
         audit: db::audit_rows(conn, &req.case_id)?,
         findings,
         notes,
@@ -283,29 +290,58 @@ fn collect(
 /// *after* an export, so a report exported before sealing can only cite the
 /// chain, and must say so.
 fn seal_line(data: &ReportData) -> String {
-    match &data.seal_hash {
-        Some(hash) => {
-            let mut line = format!(
-                "الختم {} · {}",
-                data.seal_utc.clone().unwrap_or_default(),
-                hash
-            );
-            if let Some(reason) = &data.seal_reopen_reason {
-                line.push_str(&format!(
-                    " · أُعيد فتح القضية بسبب: {reason} — الختم السابق يبقى مرجعاً"
-                ));
-            }
-            if let Some(pk) = &data.seal_public_key {
-                line.push_str(&format!(" · موقّعة بمفتاح {}", &pk[..16]));
-            } else {
-                line.push_str(" · غير موقّعة");
-            }
-            line
+    let Some(hash) = &data.seal_hash else {
+        return l(
+            data,
+            "لم تُختم القضية وقت هذا التصدير؛ يُنشأ الختم بعد التصدير ويُحفظ في seal.json داخل الحزمة.",
+            "The case was not sealed at this export; the seal is created after the export and stored in seal.json inside the package.",
+        )
+        .to_string();
+    };
+    let mut line = format!(
+        "{} {} · {}",
+        l(data, "الختم", "Seal"),
+        data.seal_utc.clone().unwrap_or_default(),
+        hash
+    );
+    if let Some(reason) = &data.seal_reopen_reason {
+        line.push_str(&if data.report_lang == "en" {
+            format!(" · case reopened, reason: {reason} - the earlier seal remains a reference")
+        } else {
+            format!(" · أُعيد فتح القضية بسبب: {reason} — الختم السابق يبقى مرجعاً")
+        });
+    }
+    match &data.seal_public_key {
+        Some(pk) => line.push_str(&format!(
+            " · {} {}",
+            l(data, "موقّعة بمفتاح", "signed with key"),
+            &pk[..16]
+        )),
+        None => line.push_str(l(data, " · غير موقّعة", " · not signed")),
+    }
+    line
+}
+
+/// Why a run failed, in the report's language. A message this cannot translate
+/// is quoted as recorded rather than dropped: it is part of the evidence.
+fn run_error(data: &ReportData, run: &PluginRunRow) -> String {
+    let message = run.error.as_deref().unwrap_or("—");
+    let arabic = message
+        .chars()
+        .any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
+    if data.report_lang != "en" || !arabic {
+        return message.to_string();
+    }
+    match (run.exit_code, run.timeout_secs) {
+        // -3 is how every runner records a timeout.
+        (Some(-3), Some(secs)) => {
+            format!("timed out after {secs} seconds and was stopped")
         }
-        None => {
-            "لم تُختم القضية وقت هذا التصدير؛ يُنشأ الختم بعد التصدير ويُحفظ في seal.json داخل الحزمة."
-                .to_string()
-        }
+        (Some(-3), None) => "timed out and was stopped".to_string(),
+        (code, _) => format!(
+            "could not finish (exit {}); recorded message: {message}",
+            code.map(|c| c.to_string()).unwrap_or_else(|| "—".into())
+        ),
     }
 }
 
@@ -392,7 +428,7 @@ fn how_html(data: &ReportData) -> String {
 <ol>
 <li><b>Part hashes:</b> for every entry in <span class="mono">manifest.json</span> compute SHA-256 of its bytes as stored in the package and compare with the listed hash; then check that no file inside the package lacks a hash in the manifest.</li>
 <li><b>Audit chain:</b> start from 64 zeros; for each row in order verify <span class="mono">prevHash</span> and that <span class="mono">hash</span> equals the formula below; then compare the final head with <span class="mono">auditChain.head</span> in the manifest and with the link count.</li>
-<li><b>Seal:</b> recompute its hash from its four components and compare with <span class="mono">sealHash</span>; check that <span class="mono">chainHead</span> in it is the same head computed in step 2.</li>
+<li><b>Seal:</b> recompute its hash with the formula below and compare with <span class="mono">sealHash</span>; check that <span class="mono">chainHead</span> in it equals <span class="mono">auditChain.sealedGlobalHead</span> in the manifest.</li>
 <li><b>Image:</b> not inside the package; compare <span class="mono">image.sha256</span> and <span class="mono">image.size</span> in the manifest against the original image (e.g. <span class="mono">Get-FileHash -Algorithm SHA256</span>).</li>
 </ol>
 <pre class="mono">Chain link:
@@ -404,12 +440,15 @@ SHA-256(prev + "
 " + detail)
 
 Seal hash:
-SHA-256(caseId + "
+SHA-256("VEXORA-SEAL-HASH-V3" + "
+" + caseId + "
 " + sealedUtc + "
 " + chainHead + "
-" + reportsJson)</pre>
+" + reportsJson + "
+" + image.sha256 + "
+" + runsSha256)</pre>
 <p>The tool <span class="mono">vexora-verify.exe package.zip</span> runs steps 1-3 and prints one check per line: <b>exit 0</b> package intact · <b>1</b> does not hold together · <b>2</b> unreadable. No network, no database, no engine.</p>
-<p class="muted">What the seal does NOT prove: it <b>links, it does not sign</b> - there is no key in the product. It proves these files were in this order at this moment, not who created them.</p>
+<p class="muted">What the seal proves: these files were together at this moment. If the package is <b>signed</b>, it carries the signature and the public key, and no one can change it without the private key. If it is <b>not signed</b>, whoever edits it can recompute its hashes. Neither says who the person was.</p>
 <p class="muted">Values of this export: chain head <span class="mono">{head}</span> · {entries} links · {seal} · exported {exported}</p>
 </section>"#,
             head = head,
@@ -424,7 +463,7 @@ SHA-256(caseId + "
 <ol>
 <li><b>بصمات الأجزاء:</b> لكل مدخل في <span class="mono">manifest.json</span> احسب SHA-256 لبايتاته كما هي في الحزمة وقارنه بالبصمة المدرجة، ثم تأكد أنه لا ملف داخل الحزمة بلا بصمة في البيان.</li>
 <li><b>سلسلة التدقيق:</b> ابدأ من 64 صفراً، ولكل صف بالترتيب تحقق من <span class="mono">prevHash</span> ومن أن <span class="mono">hash</span> هو ناتج الصيغة أدناه، ثم قارن الرأس النهائي بـ <span class="mono">auditChain.head</span> في البيان وبعدد الروابط.</li>
-<li><b>الختم:</b> أعِد حساب بصمته من مكوناتها الأربعة وقارنها بـ <span class="mono">sealHash</span>، وتأكد أن <span class="mono">chainHead</span> فيه هو رأس السلسلة نفسه الذي حُسب في الخطوة السابقة.</li>
+<li><b>الختم:</b> أعِد حساب بصمته بالصيغة أدناه وقارنها بـ <span class="mono">sealHash</span>، وتأكد أن <span class="mono">chainHead</span> فيه يطابق <span class="mono">auditChain.sealedGlobalHead</span> في البيان.</li>
 <li><b>الصورة:</b> ليست داخل الحزمة؛ قارن <span class="mono">image.sha256</span> و<span class="mono">image.size</span> في البيان ببصمة الصورة الأصلية (مثلاً <span class="mono">Get-FileHash -Algorithm SHA256</span>).</li>
 </ol>
 <pre class="mono">رابط السلسلة:
@@ -436,12 +475,15 @@ SHA-256(prev + "
 " + detail)
 
 بصمة الختم:
-SHA-256(caseId + "
+SHA-256("VEXORA-SEAL-HASH-V3" + "
+" + caseId + "
 " + sealedUtc + "
 " + chainHead + "
-" + reportsJson)</pre>
+" + reportsJson + "
+" + image.sha256 + "
+" + runsSha256)</pre>
 <p>الأداة <span class="mono">vexora-verify.exe package.zip</span> تنفّذ الخطوات 1–3 وتطبع كل فحص في سطر: <b>exit 0</b> الحزمة سليمة · <b>1</b> لا تصمد · <b>2</b> تعذّرت القراءة. لا تتصل بالشبكة، ولا تفتح قاعدة بيانات، ولا تحتاج المحرك.</p>
-<p class="muted">ما لا يثبته الختم: هو <b>يربط ولا يوقّع</b> — لا يوجد مفتاح في المنتج. يثبت أن هذه الملفات كانت بهذا الترتيب في هذه اللحظة، لا هوية من أنشأها.</p>
+<p class="muted">ما يثبته الختم: أن هذه الملفات كانت معًا في هذه اللحظة. إن كانت الحزمة <b>موقّعة</b> فهي تحمل التوقيع والمفتاح العام، ولا يمكن تعديلها دون المفتاح الخاص. وإن كانت <b>غير موقّعة</b> فمن يعدّلها يستطيع إعادة حساب بصماتها. وفي الحالتين لا يثبت الختم هوية الشخص.</p>
 <p class="muted">قيم هذا التصدير: رأس السلسلة <span class="mono">{head}</span> · الروابط {entries} · {seal} · التصدير {exported}</p>
 </section>"#,
             head = head,
@@ -453,26 +495,33 @@ SHA-256(caseId + "
 }
 
 fn how_docx(out: &mut Vec<String>, data: &ReportData) {
-    docx_heading(out, "كيف يُعاد الحساب (للطرف الثالث)");
-    docx_line(
+    docx_heading(
         out,
-        "هذا التقرير لا يطلب الثقة: كل قيمة فيه تُعاد من ملفات الحزمة (audit.json وseal.json وmanifest.json) بأدوات عامة، بلا VEXORA.",
+        l(
+            data,
+            "كيف يُعاد الحساب (للطرف الثالث)",
+            "How to recompute (for a third party)",
+        ),
     );
     docx_line(
         out,
-        "1) بصمات الأجزاء: احسب SHA-256 لكل مدخل في manifest.json وقارنه، وتأكد أنه لا ملف داخل الحزمة بلا بصمة.",
+        l(data, "هذا التقرير لا يطلب الثقة: كل قيمة فيه تُعاد من ملفات الحزمة (audit.json وseal.json وmanifest.json) بأدوات عامة، بلا VEXORA.", "This report does not ask for trust: every value in it is recomputed from the package files (audit.json, seal.json and manifest.json) with common tools, without VEXORA."),
     );
     docx_line(
         out,
-        "2) سلسلة التدقيق: ابدأ من 64 صفراً، وتحقق من prevHash ومن صيغة hash لكل صف، ثم طابق auditChain.head وعدد الروابط في البيان.",
+        l(data, "1) بصمات الأجزاء: احسب SHA-256 لكل مدخل في manifest.json وقارنه، وتأكد أنه لا ملف داخل الحزمة بلا بصمة.", "1) Part hashes: compute SHA-256 for every entry in manifest.json and compare; check that no file inside the package lacks a hash."),
     );
     docx_line(
         out,
-        "3) الختم: أعِد حساب بصمته من مكوناتها الأربعة وقارنها بـ sealHash، وتأكد أن chainHead هو رأس السلسلة نفسه.",
+        l(data, "2) سلسلة التدقيق: ابدأ من 64 صفراً، وتحقق من prevHash ومن صيغة hash لكل صف، ثم طابق auditChain.head وعدد الروابط في البيان.", "2) Audit chain: start from 64 zeros and check prevHash and the hash formula for every row, then match auditChain.head and the link count in the manifest."),
     );
     docx_line(
         out,
-        "4) الصورة: ليست في الحزمة؛ قارن image.sha256 وimage.size في البيان بالصورة الأصلية.",
+        l(data, "3) الختم: أعِد حساب بصمته بالصيغة أدناه وقارنها بـ sealHash، وتأكد أن chainHead يطابق auditChain.sealedGlobalHead في البيان.", "3) Seal: recompute its hash with the formula below and compare with sealHash; check that chainHead equals auditChain.sealedGlobalHead in the manifest."),
+    );
+    docx_line(
+        out,
+        l(data, "4) الصورة: ليست في الحزمة؛ قارن image.sha256 وimage.size في البيان بالصورة الأصلية.", "4) Image: not inside the package; compare image.sha256 and image.size in the manifest with the original image."),
     );
     docx_mono(
         out,
@@ -480,15 +529,15 @@ fn how_docx(out: &mut Vec<String>, data: &ReportData) {
     );
     docx_mono(
         out,
-        "seal:  SHA-256(caseId \\n sealedUtc \\n chainHead \\n reportsJson)",
+        "seal:  SHA-256(VEXORA-SEAL-HASH-V3 \\n caseId \\n sealedUtc \\n chainHead \\n reportsJson \\n image.sha256 \\n runsSha256)",
     );
     docx_line(
         out,
-        "الأداة: vexora-verify.exe package.zip — exit 0 سليمة · 1 لا تصمد · 2 تعذّرت القراءة.",
+        l(data, "الأداة: vexora-verify.exe package.zip — exit 0 سليمة · 1 لا تصمد · 2 تعذّرت القراءة.", "Tool: vexora-verify.exe package.zip - exit 0 intact · 1 does not hold together · 2 unreadable."),
     );
     docx_line(
         out,
-        "الختم يربط ولا يوقّع: يثبت أن هذه الملفات بهذا الترتيب في هذه اللحظة، لا هوية من أنشأها.",
+        l(data, "الختم يثبت أن هذه الملفات كانت معًا في هذه اللحظة. الحزمة الموقّعة لا تُعدَّل دون المفتاح الخاص، وغير الموقّعة يمكن إعادة حساب بصماتها. ولا يثبت أي منهما هوية الشخص.", "The seal proves these files were together at this moment. A signed package cannot be changed without the private key; the hashes of an unsigned one can be recomputed. Neither proves who the person was."),
     );
     docx_mono(out, &format!("chainHead: {}", data.chain_head));
     docx_mono(
@@ -558,9 +607,12 @@ fn ioc_targets(data: &ReportData) -> Vec<String> {
     out
 }
 
-fn html_table(headers: &[&str], rows: Vec<Vec<String>>) -> String {
+fn html_table(data: &ReportData, headers: &[&str], rows: Vec<Vec<String>>) -> String {
     if rows.is_empty() {
-        return "<p class=\"empty\">لا صفوف لعرضها.</p>".to_string();
+        return format!(
+            "<p class=\"empty\">{}</p>",
+            l(data, "لا صفوف لعرضها.", "No rows to display.")
+        );
     }
     let mut out = String::from("<table><thead><tr>");
     for header in headers {
@@ -589,6 +641,30 @@ fn persistence_attack(data: &ReportData) -> Vec<(String, usize)> {
     map.into_iter().collect()
 }
 
+/// Printed beside the score, so a low one is not read as a clean memory.
+fn unread_regions_notice(data: &ReportData) -> Option<String> {
+    let n = data.unread_regions;
+    if n == 0 {
+        return None;
+    }
+    Some(if data.report_lang == "en" {
+        format!("Note: {n} memory regions were not checked for an executable, so the score does not cover them. Run malfind again to include them.")
+    } else {
+        format!("تنبيه: لم تُفحص {n} من مناطق الذاكرة بحثًا عن ملف تنفيذي، فالدرجة لا تشملها. أعد تشغيل malfind لتشملها.")
+    })
+}
+
+fn report_title(data: &ReportData) -> &'static str {
+    match (data.report_lang.as_str(), data.template.as_str()) {
+        ("en", "exec") => "Executive report",
+        ("en", "custody") => "Chain of custody",
+        ("en", _) => "Technical forensic report",
+        (_, "exec") => "تقرير تنفيذي",
+        (_, "custody") => "سجل حيازة الدليل",
+        _ => "التقرير الجنائي التقني",
+    }
+}
+
 fn report_html(data: &ReportData) -> String {
     let case = &data.case;
     let score = data.assessment.as_ref().map(|a| a.score);
@@ -597,19 +673,7 @@ fn report_html(data: &ReportData) -> String {
         .as_ref()
         .map(|a| level_label(&data.report_lang, &a.level))
         .unwrap_or("—");
-    let title = if data.report_lang == "en" {
-        match data.template.as_str() {
-            "exec" => "Executive report",
-            "custody" => "Chain of custody",
-            _ => "Technical forensic report",
-        }
-    } else {
-        match data.template.as_str() {
-            "exec" => "تقرير تنفيذي",
-            "custody" => "سجل حيازة الدليل",
-            _ => "التقرير الجنائي التقني",
-        }
-    };
+    let title = report_title(data);
     let size_changed = match data.image_size_now {
         Some(now) if now != case.image_size => true,
         None => true,
@@ -655,6 +719,9 @@ fn report_html(data: &ReportData) -> String {
                 body.push_str("<p>لم يُقيَّم هذا الدليل بعد بقواعد الكشف.</p>");
             }
         }
+    }
+    if let Some(notice) = unread_regions_notice(data) {
+        body.push_str(&format!("<p><b>{notice}</b></p>"));
     }
     body.push_str("</section>");
 
@@ -774,14 +841,15 @@ fn report_html(data: &ReportData) -> String {
             body.push_str(&format!(
                 "<li>{} · {}</li>",
                 esc(&run.plugin),
-                esc(run.error.as_deref().unwrap_or("—"))
+                esc(&run_error(data, run))
             ));
         }
         body.push_str("</ul>");
     }
     if !not_run.is_empty() {
         body.push_str(&format!(
-            "<p style=\"font-size:12px\"><b>لم تُشغّل:</b> <span class=\"mono\">{}</span></p>",
+            "<p style=\"font-size:12px\"><b>{}</b> <span class=\"mono\">{}</span></p>",
+            l(data, "لم تُشغّل:", "Not run:"),
             esc(&not_run.join(", "))
         ));
     }
@@ -852,9 +920,9 @@ fn report_html(data: &ReportData) -> String {
         body.push_str(&format!(
             "<div><dt>Image status now (size)</dt><dd>{}</dd></div>",
             if size_changed {
-                "تعذّر قراءة الحجم الحالي أو تغيّر — راجع الصورة قبل الاعتماد"
+                "The current size could not be read or has changed - review the image before relying on it"
             } else {
-                "الحجم الحالي مطابق للحجم المحفوظ — مقارنة حجم فقط، ولا تثبت سلامة البايتات"
+                "The current size matches the stored size - a size comparison only, which does not prove byte integrity"
             }
         ));
     } else {
@@ -948,6 +1016,7 @@ fn report_html(data: &ReportData) -> String {
             body.push_str("<section><h2>تشغيل الإضافات والإثباتات</h2>");
         }
         body.push_str(&html_table(
+            data,
             if data.report_lang == "en" {
                 &[
                     "Plugin",
@@ -1069,12 +1138,24 @@ fn report_html(data: &ReportData) -> String {
             body.push_str("<section><h2>نتائج قواعد العمليات</h2>");
         }
         if data.report_lang == "en" {
-            body.push_str(&html_table(&["PID", "Rule", "Score", "Evidence"], rows));
+            body.push_str(&html_table(
+                data,
+                &["PID", "Rule", "Score", "Evidence"],
+                rows,
+            ));
         } else {
             if data.report_lang == "en" {
-                body.push_str(&html_table(&["PID", "Rule", "Score", "Evidence"], rows));
+                body.push_str(&html_table(
+                    data,
+                    &["PID", "Rule", "Score", "Evidence"],
+                    rows,
+                ));
             } else {
-                body.push_str(&html_table(&["PID", "القاعدة", "الدرجة", "الدليل"], rows));
+                body.push_str(&html_table(
+                    data,
+                    &["PID", "القاعدة", "الدرجة", "الدليل"],
+                    rows,
+                ));
             }
         }
         body.push_str("</section>");
@@ -1132,6 +1213,7 @@ fn report_html(data: &ReportData) -> String {
             })
             .collect();
         body.push_str(&html_table(
+            data,
             if data.report_lang == "en" {
                 &["Time (UTC)", "Provider", "ID", "Process", "Link"]
             } else {
@@ -1172,12 +1254,24 @@ fn report_html(data: &ReportData) -> String {
             body.push_str("<section><h2>مناطق الذاكرة (malfind)</h2>");
         }
         if data.report_lang == "en" {
-            body.push_str(&html_table(&["PID", "Rule", "Type", "Evidence"], rows));
+            body.push_str(&html_table(
+                data,
+                &["PID", "Rule", "Type", "Evidence"],
+                rows,
+            ));
         } else {
             if data.report_lang == "en" {
-                body.push_str(&html_table(&["PID", "Rule", "Type", "Evidence"], rows));
+                body.push_str(&html_table(
+                    data,
+                    &["PID", "Rule", "Type", "Evidence"],
+                    rows,
+                ));
             } else {
-                body.push_str(&html_table(&["PID", "القاعدة", "النوع", "الدليل"], rows));
+                body.push_str(&html_table(
+                    data,
+                    &["PID", "القاعدة", "النوع", "الدليل"],
+                    rows,
+                ));
             }
         }
         body.push_str("</section>");
@@ -1208,6 +1302,7 @@ fn report_html(data: &ReportData) -> String {
             body.push_str("<section><h2>اتصالات الشبكة</h2>");
         }
         body.push_str(&html_table(
+            data,
             if data.report_lang == "en" {
                 &["Process", "Protocol", "Endpoint", "Port", "State"]
             } else {
@@ -1227,12 +1322,12 @@ fn report_html(data: &ReportData) -> String {
             body.push_str("<section><h2>بيانات النظام (windows.info)</h2>");
         }
         if data.report_lang == "en" {
-            body.push_str(&html_table(&["Variable", "Value"], rows));
+            body.push_str(&html_table(data, &["Variable", "Value"], rows));
         } else {
             if data.report_lang == "en" {
-                body.push_str(&html_table(&["Variable", "Value"], rows));
+                body.push_str(&html_table(data, &["Variable", "Value"], rows));
             } else {
-                body.push_str(&html_table(&["المتغير", "القيمة"], rows));
+                body.push_str(&html_table(data, &["المتغير", "القيمة"], rows));
             }
         }
         body.push_str("</section>");
@@ -1304,6 +1399,7 @@ fn report_html(data: &ReportData) -> String {
                 ));
             }
             body.push_str(&html_table(
+                data,
                 if data.report_lang == "en" {
                     &["Time (UTC)", "Provider", "ID", "Process", "Link"]
                 } else {
@@ -1423,6 +1519,7 @@ fn report_html(data: &ReportData) -> String {
             })
             .collect();
         body.push_str(&html_table(
+            data,
             if data.report_lang == "en" {
                 &[
                     "OS",
@@ -1527,6 +1624,7 @@ fn report_html(data: &ReportData) -> String {
             }
             body.push_str("</ul>");
             body.push_str(&html_table(
+                data,
                 &["Rule", "Offset", "PID", "Process", "Component", "Value"],
                 data.yara
                     .iter()
@@ -1563,6 +1661,7 @@ fn report_html(data: &ReportData) -> String {
             }
         } else {
             body.push_str(&html_table(
+                data,
                 &["File", "Size", "SHA-256", "Dumped (UTC)", "Path"],
                 data.files
                     .iter()
@@ -1641,9 +1740,9 @@ fn report_html(data: &ReportData) -> String {
             body.push_str("<section><h2>سجل التدقيق (UTC)</h2>");
         }
         if data.report_lang == "en" {
-            body.push_str(&html_table(&["Time", "Action", "Detail"], rows));
+            body.push_str(&html_table(data, &["Time", "Action", "Detail"], rows));
         } else {
-            body.push_str(&html_table(&["الوقت", "الإجراء", "التفصيل"], rows));
+            body.push_str(&html_table(data, &["الوقت", "الإجراء", "التفصيل"], rows));
         }
         body.push_str("</section>");
     }
@@ -1706,7 +1805,7 @@ fn report_html(data: &ReportData) -> String {
 </header>
 {cover}
 {body}
-<footer>VEXORA {version} · FORENSIC INTELLIGENCE STUDIO · {audit_label} · الوقت: {exported} · SHA-256 للصورة: {sha}</footer>
+<footer>VEXORA {version} · FORENSIC INTELLIGENCE STUDIO · {audit_label} · {time_label}: {exported} · {sha_label}: {sha}</footer>
 </body></html>"#,
         dir = if data.report_lang == "en" {
             "ltr"
@@ -1732,6 +1831,8 @@ fn report_html(data: &ReportData) -> String {
         } else {
             "سجل تدقيق UTC"
         },
+        time_label = l(data, "الوقت", "Time"),
+        sha_label = l(data, "SHA-256 للصورة", "Image SHA-256"),
         version = env!("CARGO_PKG_VERSION"),
     )
 }
@@ -1759,11 +1860,7 @@ fn docx_mono(out: &mut Vec<String>, text: &str) {
 
 fn docx_document(data: &ReportData) -> String {
     let case = &data.case;
-    let title = match data.template.as_str() {
-        "exec" => "تقرير تنفيذي",
-        "custody" => "سجل حيازة الدليل",
-        _ => "التقرير الجنائي التقني",
-    };
+    let title = report_title(data);
     let mut paragraphs: Vec<String> = Vec::new();
 
     docx_heading(&mut paragraphs, &format!("{title} — {}", case.id));
@@ -1993,6 +2090,9 @@ fn docx_document(data: &ReportData) -> String {
             }
         }
     }
+    if let Some(notice) = unread_regions_notice(data) {
+        docx_line(&mut paragraphs, &notice);
+    }
 
     if is_custody(data) || data.include_tree {
         docx_heading(
@@ -2169,13 +2269,23 @@ fn docx_document(data: &ReportData) -> String {
             .count();
         docx_line(
             &mut paragraphs,
-            &format!(
-                "{} حدثاً من سجلات Windows: {} مرتبط بعملية، {} إعادة استخدام PID، {} بلا عملية مطابقة.",
-                data.events.len(),
-                matched,
-                reused,
-                data.events.len() - matched - reused
-            ),
+            &if data.report_lang == "en" {
+                format!(
+                    "{} events from Windows logs: {} matched to a process, {} PID reuse, {} with no matching process.",
+                    data.events.len(),
+                    matched,
+                    reused,
+                    data.events.len() - matched - reused
+                )
+            } else {
+                format!(
+                    "{} حدثاً من سجلات Windows: {} مرتبط بعملية، {} إعادة استخدام PID، {} بلا عملية مطابقة.",
+                    data.events.len(),
+                    matched,
+                    reused,
+                    data.events.len() - matched - reused
+                )
+            },
         );
         for event in data.events.iter().take(REPORT_LIST_LIMIT as usize) {
             docx_mono(
@@ -2186,7 +2296,7 @@ fn docx_document(data: &ReportData) -> String {
                     event.provider,
                     event.event_id,
                     event.process.clone().unwrap_or_else(|| "—".into()),
-                    verdict_ar(&event.verdict)
+                    verdict_label(&data.report_lang, &event.verdict)
                 ),
             );
         }
@@ -2202,7 +2312,14 @@ fn docx_document(data: &ReportData) -> String {
             },
         );
         if data.files.is_empty() {
-            docx_line(&mut paragraphs, "لا ملفات مستخرجة من الذاكرة لهذه القضية.");
+            docx_line(
+                &mut paragraphs,
+                l(
+                    data,
+                    "لا ملفات مستخرجة من الذاكرة لهذه القضية.",
+                    "No files extracted from memory for this case.",
+                ),
+            );
         }
         for f in data.files.iter().take(REPORT_LIST_LIMIT as usize) {
             docx_mono(
@@ -2368,7 +2485,12 @@ fn docx_document(data: &ReportData) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr></w:body></w:document>"#,
-        paragraphs.join("")
+        if data.report_lang == "en" {
+            // The paragraph helpers write right-to-left, as Arabic needs.
+            paragraphs.join("").replace("<w:bidi/>", "")
+        } else {
+            paragraphs.join("")
+        }
     )
 }
 
@@ -2640,6 +2762,7 @@ pub fn export(
                 "template": data.template,
                 "case": &data.case,
                 "assessment": &data.assessment,
+                "memoryRegionsNotChecked": data.unread_regions,
                 "timeline": &data.timeline,
                 "events": &data.events,
                 "findings": &data.findings,
@@ -3317,14 +3440,14 @@ mod export_tests {
         db::replace_assessment(
             &mut conn,
             &case.id,
-            &AssessmentRow {
+            Some(&AssessmentRow {
                 score: 62,
                 level: "sus".into(),
                 matched: 1,
                 evaluated_utc: "2026-12-02T10:03:00Z".into(),
                 rules_count: 31,
                 warning: None,
-            },
+            }),
             &[FindingRow {
                 kind: "proc".into(),
                 pid: 812,
@@ -3538,6 +3661,157 @@ mod export_tests {
     }
 
     #[test]
+    fn a_report_says_when_memory_regions_were_not_checked() {
+        let (mut conn, _dir) = fixture("unread-memory");
+        let region = |start: &str, header_read: bool| db::MemRow {
+            pid: 812,
+            process: "cmd.exe".into(),
+            protection: "PAGE_EXECUTE_READWRITE".into(),
+            start_vpn: start.into(),
+            end_vpn: "9".into(),
+            starts_mz: false,
+            header_read,
+            source_plugin: Some("windows.malware.malfind.Malfind".into()),
+            source_line: Some(1),
+        };
+        let notices = [
+            ("ar", "لم تُفحص 2 من مناطق الذاكرة بحثًا عن ملف تنفيذي"),
+            ("en", "2 memory regions were not checked for an executable"),
+        ];
+        // The second round is the control: once read, nothing is said.
+        for (read, unread) in [(false, 2), (true, 0)] {
+            let rows = [region("1", true), region("2", read), region("3", read)];
+            db::replace_mem(&mut conn, "FS-20261202-0001", &rows).unwrap();
+            for template in ["exec", "tech", "custody"] {
+                for (lang, notice) in notices {
+                    let mut req = request("json", template);
+                    req.report_lang = lang.into();
+                    let data = collect(&conn, &req, &mut |_, _| {}).unwrap();
+                    let case = format!("{template} {lang} unread={unread}");
+                    assert_eq!(report_html(&data).contains(notice), !read, "html {case}");
+                    assert_eq!(docx_document(&data).contains(notice), !read, "docx {case}");
+                }
+            }
+            let result = export(&mut conn, &request("json", "exec"), |_, _| {}).unwrap();
+            let text = std::fs::read_to_string(&result.path).unwrap();
+            let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(parsed["memoryRegionsNotChecked"], unread);
+        }
+    }
+
+    /// The words around the first Arabic letter, to name what was missed.
+    fn arabic_in(text: &str) -> Option<String> {
+        let chars: Vec<char> = text.chars().collect();
+        let at = chars
+            .iter()
+            .position(|c| ('\u{0600}'..='\u{06FF}').contains(c))?;
+        let end = chars.len().min(at + 60);
+        Some(chars[at.saturating_sub(40)..end].iter().collect())
+    }
+
+    #[test]
+    fn an_english_report_has_no_arabic_of_its_own() {
+        let (mut conn, _dir) = fixture("english");
+        // What people typed stays as typed; keep it out of the way here.
+        conn.execute_batch(
+            "UPDATE cases SET analyst = 'Tester';
+             UPDATE notes SET text = 'Looked at this';
+             INSERT INTO plugin_runs (case_id, plugin, started_utc, exit_code, ok, analyzed, timeout_secs, error)
+               VALUES ('FS-20261202-0001', 'windows.netscan.NetScan', 't', -3, 0, 0, 90,
+                       'انتهت مهلة الإضافة بعد 90 ثانية وأُوقفت؛ يمكن رفع المهلة من الإعدادات.');",
+        )
+        .unwrap();
+        db::replace_mem(&mut conn, "FS-20261202-0001", &[]).unwrap();
+
+        for template in ["exec", "tech", "custody"] {
+            let mut req = request("docx", template);
+            req.report_lang = "en".into();
+            req.include_yara = true;
+            req.include_files = true;
+            let load = || collect(&conn, &req, &mut |_, _| {}).unwrap();
+
+            let plain = load();
+            let mut sealed = load();
+            sealed.seal_utc = Some("2026-12-03T00:00:00Z".into());
+            sealed.seal_hash = Some("a".repeat(64));
+            sealed.seal_reopen_reason = Some("new evidence".into());
+            sealed.unread_regions = 2;
+            let mut signed = load();
+            signed.seal_hash = Some("a".repeat(64));
+            signed.seal_public_key = Some("b".repeat(64));
+            signed.image_sha256_now = Some(signed.case.sha256.clone());
+            let mut broken = load();
+            broken.chain_ok = false;
+            broken.image_size_now = None;
+            broken.image_sha256_now = Some("c".repeat(64));
+            broken.assessment = None;
+            broken.runs[0].rows_truncated = true;
+            broken.runs[0].raw_truncated = true;
+            let mut empty = load();
+            empty.events.clear();
+            empty.timeline.clear();
+            empty.attack.clear();
+            empty.runs.clear();
+
+            for (name, data) in [
+                ("plain", &plain),
+                ("sealed", &sealed),
+                ("signed", &signed),
+                ("broken", &broken),
+                ("empty", &empty),
+            ] {
+                let html = report_html(data);
+                let docx = docx_document(data);
+                assert_eq!(arabic_in(&html), None, "html {template} {name}");
+                assert_eq!(arabic_in(&docx), None, "docx {template} {name}");
+                // Right-to-left paragraphs would misplace English punctuation.
+                assert!(!docx.contains("<w:bidi/>"), "docx {template} {name}");
+            }
+            assert!(report_html(&plain).contains("timed out after 90 seconds"));
+        }
+    }
+
+    #[test]
+    fn an_english_report_keeps_an_error_it_cannot_translate() {
+        let (conn, _dir) = fixture("english-error");
+        conn.execute(
+            "UPDATE plugin_runs SET error = 'تعذر التشغيل: disk full' WHERE ok = 0",
+            [],
+        )
+        .unwrap();
+        let mut req = request("docx", "exec");
+        req.report_lang = "en".into();
+        let html = report_html(&collect(&conn, &req, &mut |_, _| {}).unwrap());
+        assert!(
+            html.contains("could not finish (exit 1); recorded message: تعذر التشغيل: disk full")
+        );
+    }
+
+    #[test]
+    fn the_arabic_report_keeps_its_wording() {
+        let (conn, _dir) = fixture("arabic");
+        let data = collect(&conn, &request("docx", "tech"), &mut |_, _| {}).unwrap();
+        let html = report_html(&data);
+        for text in [
+            "لم تُشغّل:",
+            "لم تُختم القضية",
+            "الحجم الحالي مطابق",
+            "SHA-256 للصورة",
+        ] {
+            assert!(html.contains(text), "{text}");
+        }
+        let docx = docx_document(&data);
+        for text in [
+            "التقرير الجنائي التقني",
+            "كيف يُعاد الحساب",
+            "إعادة استخدام PID",
+            "<w:bidi/>",
+        ] {
+            assert!(docx.contains(text), "{text}");
+        }
+    }
+
+    #[test]
     fn every_report_carries_the_chain_head_and_the_method_page() {
         let (conn, _dir) = fixture("chain");
         let data = collect(&conn, &request("docx", "tech"), &mut |_, _| {}).unwrap();
@@ -3559,13 +3833,25 @@ mod export_tests {
             document.contains("SHA-256(prev"),
             "the method page must print the chain formula"
         );
-        assert!(document.contains("يربط ولا يوقّع"));
+        assert!(document.contains("الحزمة الموقّعة لا تُعدَّل دون المفتاح الخاص"));
+        // The printed recipe must be the one the seal is really made with.
+        for text in [&document, &report_html(&data)] {
+            for part in [
+                crate::seal::SEAL_HASH_DOMAIN,
+                "reportsJson",
+                "image.sha256",
+                "runsSha256",
+            ] {
+                assert!(text.contains(part), "the seal formula lacks {part}");
+            }
+        }
+        assert!(!document.contains("لا يوقّع") && !report_html(&data).contains("لا يوجد مفتاح"));
 
         let html = report_html(&data);
         assert!(html.contains("class=\"cover\""));
         assert!(html.contains(&data.chain_head));
         assert!(html.contains("كيف يُعاد الحساب"));
-        assert!(html.contains("SHA-256(caseId"));
+        assert!(html.contains("SHA-256(\"VEXORA-SEAL-HASH-V3\""));
 
         // The executive template gets the method page as well: it is the page a
         // reader outside the lab needs, more than the technical one does.

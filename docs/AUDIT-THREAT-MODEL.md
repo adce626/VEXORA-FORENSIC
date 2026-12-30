@@ -37,18 +37,30 @@ can rewrite the whole database can recompute every link. For that reason the
 chain alone is treated as tamper-evident against partial edits, not as proof
 against a full database rewrite.
 
-### Seal (Ed25519, mandatory)
+### Seal (Ed25519, on by default)
 
-Sealing requires an Ed25519 signature with the analyst key (`analyst.key`, created
+Sealing makes an Ed25519 signature with the analyst key (`analyst.key`, created
 on first seal, stored outside the case and database, and DPAPI-encrypted at rest
 on Windows). The signed preimage is domain-separated and covers the case id,
 sealing time, chain head, image SHA-256, report list, and the hash of the run
-records. An unsigned or old-version sealed package is rejected by
-`vexora-verify`.
+records. An old-version seal, or one whose signature is missing or wrong, is
+rejected by `vexora-verify`.
 
-### Package manifest (Ed25519, mandatory)
+The analyst can turn signing off for one seal. Such a seal records
+`signature=none` in the audit trail, its package carries no signature field at
+all, and both checkers accept it only as **unsigned** (`"unsigned": true` with
+`--json`; the exit code is still 0). It detects accidental change. It does not
+stop someone who edits the package and recomputes its hashes.
 
-Every case package carries `packageSignature` over the manifest (including all
+This also weakens signed packages against a determined editor: removing every
+signature and rebuilding the audit chain turns a signed package into an unsigned
+one. A partial removal, or one that leaves the audit trail as it was, is
+rejected. A recipient who expects a signed package must treat "unsigned" as a
+failure.
+
+### Package manifest (Ed25519)
+
+Every case package, except one around an unsigned seal, carries `packageSignature` over the manifest (including all
 file hashes, the seal fields, and the chain heads). Editing any file or metadata
 field in the ZIP invalidates the signature.
 
@@ -68,7 +80,7 @@ exported; export a new one after material case changes and at handover.
 
 ## Guarantees
 
-- Without the analyst private key, altering a sealed case, report, package file,
+- Without the analyst private key, altering a signed case, report, package file,
   manifest field, or checkpoint is detected by verification.
 - Partial database edits that leave the chain inconsistent are detected.
 - Rewriting the whole audit chain is detected only when compared with an external

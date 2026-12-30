@@ -52,6 +52,10 @@ struct Fixture {
 
 /// Builds a sealed case with one exported report and packages it.
 fn build_package(tag: &str) -> Fixture {
+    build_package_with(tag, true)
+}
+
+fn build_package_with(tag: &str, signed: bool) -> Fixture {
     let dir = std::env::temp_dir().join(format!("fs-package-{tag}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("case").join("reports")).unwrap();
@@ -88,7 +92,11 @@ fn build_package(tag: &str) -> Fixture {
     // A chain the verifier can walk: a creation, a run and the export.
     db::audit(&conn, Some(&record.id), "case.created", "sha256=dd").unwrap();
     db::audit(&conn, Some(&record.id), "plugin.run", "windows.info.Info").unwrap();
-    seal::seal(&conn, &record.id, Some(&dir)).unwrap();
+    if signed {
+        seal::seal(&conn, &record.id, Some(&dir)).unwrap();
+    } else {
+        seal::seal_unsigned(&conn, &record.id).unwrap();
+    }
     let package = seal::package(&conn, &record.id, &dir).unwrap();
     assert!(package.sealed);
 
@@ -131,6 +139,26 @@ fn the_independent_verifier_accepts_a_real_package_and_catches_edits() {
     assert!(
         text.contains("CRC") || text.contains("بصمته"),
         "the failure must name what broke:\n{text}"
+    );
+}
+
+#[test]
+fn the_independent_verifier_says_when_a_package_is_unsigned() {
+    let Some(bin) = verifier() else {
+        eprintln!("skipped: build verify/ first (cargo build --release --manifest-path verify/Cargo.toml)");
+        return;
+    };
+    let fixture = build_package_with("unsigned", false);
+    let (code, text) = run(&bin, &fixture.package);
+    assert_eq!(
+        code,
+        Some(0),
+        "verifier rejected an unsigned package:\n{text}"
+    );
+    assert!(text.contains("غير موقّعة"), "it must say so:\n{text}");
+    assert!(
+        !text.contains("سليم بمفتاح"),
+        "no signature to praise:\n{text}"
     );
 }
 

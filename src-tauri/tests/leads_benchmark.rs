@@ -133,6 +133,9 @@ fn as_mem_rows(corpus: &Corpus) -> Vec<MemRow> {
             protection: m.protection.clone(),
             start_vpn: m.start_vpn.clone(),
             end_vpn: m.end_vpn.clone(),
+            // None of the clean regions begins with MZ; see docs/LEADS-BENCHMARK.md.
+            starts_mz: false,
+            header_read: true,
             source_plugin: Some("windows.malware.malfind.Malfind".into()),
             source_line: Some(1),
         })
@@ -271,6 +274,8 @@ fn a_known_bad_sample_produces_the_expected_leads() {
         protection: "PAGE_EXECUTE_READWRITE".into(),
         start_vpn: "0x1f0000".into(),
         end_vpn: "0x1f1000".into(),
+        starts_mz: false,
+        header_read: true,
         source_plugin: Some("windows.malware.malfind.Malfind".into()),
         source_line: Some(1),
     }];

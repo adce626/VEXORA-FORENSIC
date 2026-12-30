@@ -199,6 +199,8 @@ fn valid_case_id(id: &str) -> bool {
 struct Report {
     checks: Vec<(String, bool, String)>,
     failures: Vec<String>,
+    /// Sealed, and declared to carry no signature.
+    unsigned: bool,
 }
 
 impl Report {
@@ -214,7 +216,58 @@ impl Report {
     }
 }
 
-fn verify_manifest_signature(manifest: &Value) -> (bool, String) {
+/// The fields a seal and its manifest carry when they are signed.
+const SEAL_SIGNATURE_FIELDS: [&str; 3] = ["signatureVersion", "signature", "publicKey"];
+const MANIFEST_SIGNATURE_FIELDS: [&str; 6] = [
+    "sealSignatureVersion",
+    "sealSignature",
+    "sealPublicKey",
+    "packageSignatureVersion",
+    "packageSignature",
+    "packagePublicKey",
+];
+
+/// Marks the audit row of a seal made without a signature.
+const UNSIGNED_MARK: &str = "signature=none";
+
+/// Whether the package was sealed without a signature, as opposed to having
+/// lost one: no field may hint at a signature, and the audit trail must not
+/// record a signed seal. An editor who also recomputes the audit chain passes,
+/// which is why an unsigned package is always reported as such.
+fn declared_unsigned(seal: &Value, manifest: &Value, audit: Option<&[u8]>) -> bool {
+    let sealed = |v: &Value| v.get("sealed").and_then(|x| x.as_bool()) == Some(true);
+    let absent = |v: &Value, keys: &[&str]| {
+        keys.iter()
+            .all(|k| v.get(k).unwrap_or(&Value::Null).is_null())
+    };
+    let audit_agrees = || {
+        let audit = audit.and_then(|raw| serde_json::from_slice::<Value>(raw).ok())?;
+        let rows = audit.get("rows")?.as_array()?;
+        // A restored case keeps its seal but starts a new trail, whose restore
+        // row says how the seal was made.
+        let last = rows.iter().rfind(|r| {
+            matches!(
+                r.get("action").and_then(|a| a.as_str()),
+                Some("case.sealed" | "case.restored")
+            )
+        });
+        Some(last.is_some_and(|r| {
+            r.get("detail")
+                .and_then(|d| d.as_str())
+                .is_some_and(|d| d.ends_with(UNSIGNED_MARK))
+        }))
+    };
+    sealed(seal)
+        && sealed(manifest)
+        && absent(seal, &SEAL_SIGNATURE_FIELDS)
+        && absent(manifest, &MANIFEST_SIGNATURE_FIELDS)
+        && audit_agrees() == Some(true)
+}
+
+fn verify_manifest_signature(manifest: &Value, unsigned: bool) -> (bool, String) {
+    if unsigned {
+        return (true, "الحزمة غير موقّعة، كما أُعلن عند ختمها.".to_string());
+    }
     if manifest
         .get("packageSignatureVersion")
         .and_then(|v| v.as_u64())
@@ -344,7 +397,13 @@ fn verify(bytes: &[u8]) -> Report {
     };
     let tool = text(&manifest, "tool").unwrap_or_else(|| "غير معروف".to_string());
     report.record("البيان", true, tool);
-    let (package_sig_ok, package_sig_detail) = verify_manifest_signature(&manifest);
+    let seal = by_name
+        .get("seal.json")
+        .and_then(|raw| serde_json::from_slice::<Value>(raw).ok())
+        .unwrap_or(Value::Null);
+    let unsigned = declared_unsigned(&seal, &manifest, by_name.get("audit.json").copied());
+    report.unsigned = unsigned;
+    let (package_sig_ok, package_sig_detail) = verify_manifest_signature(&manifest, unsigned);
     report.record("توقيع الحزمة", package_sig_ok, package_sig_detail);
 
     // The case id is used as a directory name on restore, so refuse unsafe
@@ -503,10 +562,6 @@ fn verify(bytes: &[u8]) -> Report {
     report.record("سلسلة التدقيق", chain_ok, chain_detail);
 
     // 4. The seal must point at this chain and at these reports.
-    let seal = by_name
-        .get("seal.json")
-        .and_then(|raw| serde_json::from_slice::<Value>(raw).ok())
-        .unwrap_or(Value::Null);
     let sealed = seal
         .get("sealed")
         .and_then(|v| v.as_bool())
@@ -572,14 +627,19 @@ fn verify(bytes: &[u8]) -> Report {
                 detail = "manifest runs hash differs from seal".to_string();
             }
         }
-        if ok && seal.get("signatureVersion").and_then(|v| v.as_u64()) != Some(3) {
+        if ok && !unsigned && seal.get("signatureVersion").and_then(|v| v.as_u64()) != Some(3) {
             ok = false;
             detail = "إصدار توقيع الختم غير مدعوم؛ أعد ختم القضية.".to_string();
         }
-        // A sealed package is accepted only with a valid signature.
+        // A seal must carry a valid signature unless it was declared unsigned.
         let signature = text(&seal, "signature");
         let public_key = text(&seal, "publicKey");
         let (sig_ok, sig_detail) = match (signature.as_deref(), public_key.as_deref()) {
+            _ if unsigned => (
+                true,
+                "التوقيع: الختم غير موقّع؛ يكشف التعديل العارض، ولا يمنع من يعيد حساب البصمات."
+                    .to_string(),
+            ),
             (Some(sig_hex), Some(pk_hex)) => {
                 let preimage = seal_preimage(
                     &case_id,
@@ -602,7 +662,7 @@ fn verify(bytes: &[u8]) -> Report {
             }
             _ => (
                 false,
-                "التوقيع: الختم مختوم بلا توقيع صالح؛ التوقيع إلزامي.".to_string(),
+                "التوقيع: الختم بلا توقيع صالح، ولم يُسجَّل أنه خُتم دون توقيع.".to_string(),
             ),
         };
         if !sig_ok {
@@ -619,7 +679,8 @@ fn verify(bytes: &[u8]) -> Report {
             let manifest_version_ok = manifest
                 .get("sealSignatureVersion")
                 .and_then(|v| v.as_u64())
-                == Some(3);
+                == Some(3)
+                || unsigned;
             if !manifest_sealed
                 || !manifest_version_ok
                 || manifest_sig != signature.clone().unwrap_or_default()
@@ -726,7 +787,7 @@ fn usage() {
          يفحص بلا قاعدة بيانات ولا محرك ولا شبكة: بصمات كل جزء في البيان،\n\
          سلسلة التدقيق رابطاً رابطاً، وبصمة الختم من مكوناتها.\n\
          \n\
-         رموز الخروج: 0 سليمة · 1 لا تصمد · 2 تعذّرت القراءة."
+         رموز الخروج: 0 سليمة (ويُذكر إن كانت غير موقّعة) · 1 لا تصمد · 2 تعذّرت القراءة."
     );
 }
 
@@ -759,6 +820,7 @@ fn main() -> ExitCode {
         let out = serde_json::json!({
             "file": path,
             "ok": report.ok(),
+            "unsigned": report.unsigned,
             "sha256": sha256_hex(&bytes),
             "checks": checks,
         });
@@ -767,9 +829,16 @@ fn main() -> ExitCode {
         println!("حزمة: {path}");
         println!("بصمة الملف: {}", sha256_hex(&bytes));
         for (name, ok, detail) in &report.checks {
-            println!("{} {name}: {detail}", if *ok { "✔" } else { "✘" });
+            let mark = match ok {
+                false => "✘",
+                true if report.unsigned && name.contains("توقيع") => "⚠",
+                true => "✔",
+            };
+            println!("{mark} {name}: {detail}");
         }
-        if report.ok() {
+        if report.ok() && report.unsigned {
+            println!("\nالنتيجة: الحزمة متماسكة لكنها غير موقّعة؛ لا يثبت ذلك أن أحدًا لم يعدّلها ويُعِد حساب بصماتها.");
+        } else if report.ok() {
             println!("\nالنتيجة: الحزمة سليمة؛ كل بصمة تُحسب وكل رابط يتصل.");
         } else {
             println!(
@@ -846,13 +915,13 @@ mod tests {
         head: String,
     }
 
-    fn chain() -> Fixture {
+    fn chain_with(sealed_detail: &str) -> Fixture {
         let mut prev = CHAIN_SEED.to_string();
         let mut rows = Vec::new();
         for (id, action, detail) in [
             (1i64, "case.created", "sha256=aa"),
             (2, "plugin.run", "windows.info.Info"),
-            (3, "report.export", "format=pdf"),
+            (3, "case.sealed", sealed_detail),
         ] {
             let hash = audit_hash(&prev, id, "2026-12-03T10:00:00Z", "FS-TEST", action, detail);
             rows.push(serde_json::json!({
@@ -879,19 +948,31 @@ mod tests {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
+    #[derive(Clone, Copy, PartialEq)]
+    enum Signing {
+        Full,
+        /// Claims a signature it does not carry.
+        SealMissing,
+        /// Declares no signature, as an unsigned seal does.
+        None,
+    }
+
     fn build(sealed: bool, report: &[u8]) -> Vec<u8> {
-        build_package(sealed, report, "FS-TEST", true)
+        build_package(sealed, report, "FS-TEST", Signing::Full)
     }
 
     /// Same package, but `case.json` carries a different id than the seal.
     fn build_with_case_id(sealed: bool, report: &[u8], case_id: &str) -> Vec<u8> {
-        build_package(sealed, report, case_id, true)
+        build_package(sealed, report, case_id, Signing::Full)
     }
 
-    /// Builds a complete package with v2 seal and package signatures. Setting
-    /// `seal_signed` to false leaves the seal unsigned (to test rejection).
-    fn build_package(sealed: bool, report: &[u8], case_id: &str, seal_signed: bool) -> Vec<u8> {
-        let chain = chain();
+    /// Builds a complete package, signed as `signing_mode` says.
+    fn build_package(sealed: bool, report: &[u8], case_id: &str, signing_mode: Signing) -> Vec<u8> {
+        let chain = chain_with(if signing_mode == Signing::None {
+            "reports=1 signature=none"
+        } else {
+            "reports=1"
+        });
         let signing = signing_key();
         let pk_hex = hex_of(&signing.verifying_key().to_bytes());
         let sealed_utc = "2026-12-03T10:05:00Z";
@@ -912,7 +993,7 @@ mod tests {
             &image_sha,
             &runs_sha,
         );
-        let (seal_sig, seal_pk) = if sealed && seal_signed {
+        let (seal_sig, seal_pk) = if sealed && signing_mode == Signing::Full {
             let preimage = seal_preimage(
                 "FS-TEST",
                 sealed_utc,
@@ -940,7 +1021,7 @@ mod tests {
             "sealHash": seal_hash_value,
             "runsSha256": runs_sha,
             "chainHead": chain.head,
-            "signatureVersion": if sealed { Some(3u32) } else { None },
+            "signatureVersion": if sealed && signing_mode != Signing::None { Some(3u32) } else { None },
             "signature": seal_sig,
             "publicKey": seal_pk,
             "reportsJson": reports_json,
@@ -979,15 +1060,18 @@ mod tests {
             "sealed": sealed,
             "sealHash": seal_hash_value,
             "runsSha256": runs_sha,
-            "sealSignatureVersion": if sealed { Some(3u32) } else { None },
+            "sealSignatureVersion": if sealed && signing_mode != Signing::None { Some(3u32) } else { None },
             "sealSignature": seal_sig,
             "sealPublicKey": seal_pk,
-            "packageSignatureVersion": 2u32,
+            "packageSignatureVersion": if signing_mode == Signing::None { None } else { Some(2u32) },
             "files": files,
         });
-        let msg = package_manifest_signing_bytes(&manifest).unwrap();
-        manifest["packageSignature"] = serde_json::json!(hex_of(&signing.sign(&msg).to_bytes()));
-        manifest["packagePublicKey"] = serde_json::json!(pk_hex);
+        if signing_mode != Signing::None {
+            let msg = package_manifest_signing_bytes(&manifest).unwrap();
+            manifest["packageSignature"] =
+                serde_json::json!(hex_of(&signing.sign(&msg).to_bytes()));
+            manifest["packagePublicKey"] = serde_json::json!(pk_hex);
+        }
         entries.push((
             "manifest.json".to_string(),
             manifest.to_string().into_bytes(),
@@ -1004,8 +1088,68 @@ mod tests {
     }
 
     #[test]
-    fn an_unsigned_seal_is_refused() {
-        let report = verify(&build_package(true, b"%PDF-1.4", "FS-TEST", false));
+    fn a_seal_declared_unsigned_is_accepted_and_reported() {
+        let report = verify(&build_package(true, b"%PDF-1.4", "FS-TEST", Signing::None));
+        assert!(report.ok(), "failures: {:?}", report.failures);
+        assert!(report.unsigned);
+        assert!(!verify(&build(true, b"%PDF-1.4")).unsigned);
+    }
+
+    #[test]
+    fn stripped_signatures_do_not_pass_as_unsigned() {
+        let clean = build(true, b"%PDF-1.4");
+        let mut entries: Vec<(String, Vec<u8>)> = read_zip(&clean)
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.name, e.data))
+            .collect();
+        let edit = |entries: &mut Vec<(String, Vec<u8>)>, name: &str, f: &dyn Fn(&mut Value)| {
+            let part = entries.iter_mut().find(|(n, _)| n == name).unwrap();
+            let mut value: Value = serde_json::from_slice(&part.1).unwrap();
+            f(&mut value);
+            part.1 = value.to_string().into_bytes();
+        };
+        edit(&mut entries, "seal.json", &|s| {
+            for key in ["signatureVersion", "signature", "publicKey"] {
+                s[key] = Value::Null;
+            }
+        });
+        let seal = entries
+            .iter()
+            .find(|(n, _)| n == "seal.json")
+            .unwrap()
+            .1
+            .clone();
+        edit(&mut entries, "manifest.json", &|m| {
+            for key in [
+                "sealSignatureVersion",
+                "sealSignature",
+                "sealPublicKey",
+                "packageSignatureVersion",
+                "packageSignature",
+                "packagePublicKey",
+            ] {
+                m[key] = Value::Null;
+            }
+            for file in m["files"].as_array_mut().unwrap() {
+                if file["path"] == "seal.json" {
+                    file["size"] = serde_json::json!(seal.len());
+                    file["sha256"] = serde_json::json!(sha256_hex(&seal));
+                }
+            }
+        });
+        let report = verify(&zip_store(&entries));
+        assert!(!report.ok() && !report.unsigned);
+    }
+
+    #[test]
+    fn a_seal_missing_its_claimed_signature_is_refused() {
+        let report = verify(&build_package(
+            true,
+            b"%PDF-1.4",
+            "FS-TEST",
+            Signing::SealMissing,
+        ));
         assert!(!report.ok());
         assert!(
             report.failures.iter().any(|f| f.contains("التوقيع")),

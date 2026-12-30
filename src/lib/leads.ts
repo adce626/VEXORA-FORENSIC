@@ -100,6 +100,10 @@ const NEXT: Record<string, { ar: string; en: string }> = {
     ar: "وحدة مدرجة في قائمة دون أخرى: قارن عنوانها ومسارها بملف القرص.",
     en: "Listed in one load list but not another: compare its address and path with the file on disk.",
   },
+  "MS-002": {
+    ar: "استخرج المنطقة بـ malfind مع --dump واحسب بصمتها، ثم قارن العنوان بنتيجة LdrModules.",
+    en: "Extract the region with malfind --dump and hash it, then compare its address with LdrModules.",
+  },
   "MS-001": {
     ar: "أكّد الحقن بقائمة وحدات العملية، لا بالحماية وحدها.",
     en: "Confirm injection with the module list, not the protection alone.",

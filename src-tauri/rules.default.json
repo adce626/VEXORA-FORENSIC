@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "note": "Editable detection rules. Evaluation only ever cites bytes that a plugin actually returned. 'weight' is added once per matched rule to the case score (capped at 100) and only rules with tone 'danger' contribute; tone 'review' findings are listed as observations and never raise the score. Disable a rule with \"enabled\": false. Kinds: cmd_contains, name_in, name_in_and_cmd_contains, masquerade, name_path_mismatch, user_writable_path, parent_name_in, public_remote, suspicious_port, listen_all, owner_flagged, injected_region.",
+  "version": 2,
+  "note": "Editable detection rules. Evaluation only ever cites bytes that a plugin actually returned. 'weight' is added once per matched rule to the case score (capped at 100) and only rules with tone 'danger' contribute; tone 'review' findings are listed as observations and never raise the score. Disable a rule with \"enabled\": false. Kinds: cmd_contains, name_in, name_in_and_cmd_contains, masquerade, name_path_mismatch, user_writable_path, parent_name_in, public_remote, suspicious_port, listen_all, owner_flagged, injected_region, injected_image.",
   "processRules": [
     {
       "id": "PS-001",
@@ -432,6 +432,17 @@
       "params": {},
       "evidence": "malfind reported {protection} at {start}–{end} inside {process} (PID {pid})",
       "note": "JIT engines and antivirus keep RWX pages legitimately, so an RWX region is a lead for the analyst, never raises the score by itself, and does not prove T1055 without further validation."
+    },
+    {
+      "id": "MS-002",
+      "kind": "injected_image",
+      "since": 2,
+      "title": "Executable image in writable, executable memory",
+      "tone": "danger",
+      "weight": 45,
+      "params": {},
+      "evidence": "malfind reported an executable image (MZ header) in {protection} memory at {start}–{end} inside {process} (PID {pid})",
+      "note": "malfind lists private memory that no file on disk backs. An executable header there means a program was placed in memory without the Windows loader, which packers and some security tools also do. It replaces MS-001 for the same region and stays unmapped to ATT&CK until the analyst validates it."
     }
   ]
 }

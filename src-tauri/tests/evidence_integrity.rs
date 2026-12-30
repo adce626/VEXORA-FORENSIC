@@ -1,7 +1,7 @@
 //! Drives `run_scan` with a scripted engine and asserts that what the case
 //! stores is what the plugins of that scan actually reported.
 
-use forensic_studio_lib::case::{run_scan_blocking, AppState, ScanInput};
+use forensic_studio_lib::case::{regrade_stored_cases, run_scan_blocking, AppState, ScanInput};
 use forensic_studio_lib::db::{self, CaseRecord};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -339,7 +339,8 @@ fn psxview_names_the_live_process_missing_from_the_active_list() {
     assert_eq!(found[0].source_plugin.as_deref(), Some(PSXVIEW));
     assert_eq!(found[0].source_line, Some(2));
     // An indicator to review must not raise the case score by itself.
-    assert_eq!(lab.read(|c| db::assessment(c, CASE)).unwrap().score, 0);
+    let scored = lab.read(|c| db::assessment(c, CASE));
+    assert_eq!(scored.map_or(0, |a| a.score), 0);
 }
 
 #[test]
@@ -464,4 +465,212 @@ fn a_failed_rerun_drops_the_listing_findings() {
     lab.scan(&[PSXVIEW]);
     assert!(lab.read(|c| db::findings(c, CASE)).is_empty());
     assert_eq!(answer(&lab, "hidden-processes").status, "unknown");
+}
+
+const MALFIND: &str = "windows.malware.malfind.Malfind";
+
+/// One malfind row in the shape Volatility 2.28 writes it.
+fn region(pid: i64, start: i64, protection: &str, bytes: &str) -> String {
+    format!("{{\"End VPN\":{},\"Hexdump\":\"{bytes}\",\"Notes\":null,\"PID\": {pid},\"PrivateMemory\":1,\"Process\":\"app.exe\",\"Protection\":\"{protection}\",\"Start VPN\":{start},\"Tag\":\"VadS\",\"__children\":[]}}\n", start + 4095)
+}
+
+const RWX: &str = "PAGE_EXECUTE_READWRITE";
+
+#[test]
+fn an_injected_executable_raises_the_score_and_cites_its_own_region() {
+    let lab = Lab::new();
+    let rows = [
+        region(66, 4096, RWX, "b8 35 00 00 00 e9"),
+        region(66, 8192, RWX, "4d 5a 90 00 03 00"),
+    ];
+    lab.script(MALFIND, "jsonl", &rows.concat());
+    lab.scan(&[MALFIND]);
+
+    let scored = lab.read(|c| db::assessment(c, CASE)).unwrap();
+    assert_eq!((scored.level.as_str(), scored.matched), ("sus", 1));
+    let found = lab.read(|c| db::findings(c, CASE));
+    let lines: Vec<_> = found
+        .iter()
+        .map(|f| (f.rule_id.as_str(), f.tone.as_str(), f.source_line))
+        .collect();
+    // One finding per region: the same bytes are not counted twice.
+    assert_eq!(
+        lines,
+        [("MS-001", "review", Some(1)), ("MS-002", "danger", Some(2))]
+    );
+}
+
+#[test]
+fn writable_code_without_an_executable_header_leaves_the_score_alone() {
+    let lab = Lab::new();
+    let rows = [
+        region(66, 4096, RWX, "55 8b ec 4d 5a 90"),
+        region(66, 8192, "PAGE_EXECUTE_READ", "4d 5a 90 00"),
+    ];
+    lab.script(MALFIND, "jsonl", &rows.concat());
+    lab.scan(&[MALFIND]);
+    let scored = lab.read(|c| db::assessment(c, CASE)).unwrap();
+    assert_eq!((scored.score, scored.level.as_str()), (0, "clean"));
+}
+
+#[test]
+fn a_scan_that_read_nothing_has_no_score() {
+    let lab = Lab::new();
+    for plugin in [PSLIST, NETSCAN, MALFIND] {
+        lab.script(plugin, "fail", "");
+    }
+    lab.scan(&[PSLIST, NETSCAN, MALFIND]);
+    assert!(lab.read(|c| db::assessment(c, CASE)).is_none());
+
+    // The archive reads the score through its own query.
+    let listed = lab.read(db::list_cases);
+    assert_eq!((listed[0].score, listed[0].level.as_deref()), (None, None));
+}
+
+#[test]
+fn a_score_does_not_outlive_the_evidence_it_was_counted_from() {
+    let lab = Lab::new();
+    lab.script(PSLIST, "jsonl", &process("a.exe"));
+    lab.scan(&[PSLIST]);
+    assert_eq!(lab.read(|c| db::assessment(c, CASE)).unwrap().score, 0);
+
+    lab.script(PSLIST, "fail", "");
+    lab.scan(&[PSLIST]);
+    assert!(lab.read(|c| db::assessment(c, CASE)).is_none());
+}
+
+#[test]
+fn one_plugin_that_read_the_image_is_enough_for_a_score() {
+    let lab = Lab::new();
+    lab.script(PSLIST, "jsonl", &process("a.exe"));
+    lab.script(NETSCAN, "fail", "");
+    lab.scan(&[PSLIST, NETSCAN]);
+    assert_eq!(lab.read(|c| db::assessment(c, CASE)).unwrap().score, 0);
+}
+
+const HEADER_REREAD: &str = "mem.headers_reread";
+
+/// A case scanned before the header check existed: the regions are stored, the
+/// header is not, and the score was counted without it. The image is gone, so
+/// only the saved raw output can answer.
+fn case_from_before_the_header_check() -> Lab {
+    let lab = Lab::new();
+    let rows = [
+        region(66, 4096, RWX, "b8 35 00 00 00 e9"),
+        region(66, 8192, RWX, "4d 5a 90 00 03 00"),
+    ];
+    lab.script(MALFIND, "jsonl", &rows.concat());
+    lab.scan(&[MALFIND]);
+    lab.read(|c| {
+        c.execute_batch(
+            "UPDATE mem SET starts_mz = 0, header_read = 0;
+             UPDATE assessments SET score = 0, level = 'clean', matched = 0;
+             DELETE FROM findings;",
+        )
+        .map_err(|e| e.to_string())
+    });
+    std::fs::remove_file(lab.dir.path().join("mem.raw")).unwrap();
+    lab
+}
+
+fn regrade(lab: &Lab) -> usize {
+    let state = lab.app.state::<AppState>();
+    let mut conn = state.conn.lock().unwrap();
+    regrade_stored_cases(lab.app.handle(), &mut conn).unwrap()
+}
+
+fn score(lab: &Lab) -> i64 {
+    lab.read(|c| db::assessment(c, CASE)).unwrap().score
+}
+
+fn rereads(lab: &Lab) -> Vec<String> {
+    lab.read(|c| db::audit_rows(c, CASE))
+        .into_iter()
+        .filter(|a| a.action == HEADER_REREAD)
+        .map(|a| a.detail)
+        .collect()
+}
+
+fn saved_malfind(lab: &Lab) -> PathBuf {
+    let raw = lab.dir.path().join("case").join("raw");
+    raw.join(format!("{MALFIND}.txt"))
+}
+
+#[test]
+fn an_old_case_is_regraded_from_its_saved_output_without_a_scan() {
+    let lab = case_from_before_the_header_check();
+    let raw = std::fs::read(saved_malfind(&lab)).unwrap();
+    assert_eq!(score(&lab), 0);
+
+    assert_eq!(regrade(&lab), 1);
+
+    assert_eq!(score(&lab), 45);
+    let found = lab.read(|c| db::findings(c, CASE));
+    assert!(found
+        .iter()
+        .any(|f| f.rule_id == "MS-002" && f.source_line == Some(2)));
+    assert_eq!(lab.read(|c| db::runs(c, CASE)).len(), 1);
+    // The audit trail names the exact file the new score was read from.
+    let logged = rereads(&lab);
+    assert_eq!(logged.len(), 1);
+    assert!(logged[0].contains(&forensic_studio_lib::hash::sha256_hex(&raw)));
+
+    assert_eq!(regrade(&lab), 0);
+    assert_eq!(rereads(&lab).len(), 1);
+}
+
+#[test]
+fn saved_output_that_does_not_match_the_stored_regions_changes_nothing() {
+    let other = [
+        region(66, 4096, RWX, "4d 5a 90 00"),
+        region(77, 8192, RWX, "4d 5a 90 00"),
+    ];
+    let longer = [
+        region(66, 4096, RWX, "4d 5a 90 00"),
+        region(66, 8192, RWX, "4d 5a 90 00"),
+        region(66, 12288, RWX, "4d 5a 90 00"),
+    ];
+    for replaced in [Some(other.concat()), Some(longer.concat()), None] {
+        let lab = case_from_before_the_header_check();
+        match replaced {
+            Some(text) => std::fs::write(saved_malfind(&lab), text).unwrap(),
+            None => std::fs::remove_file(saved_malfind(&lab)).unwrap(),
+        }
+        assert_eq!(regrade(&lab), 0);
+        assert_eq!(score(&lab), 0);
+        assert!(rereads(&lab).is_empty());
+        // Still marked as unread, so the screen can say so.
+        assert!(lab
+            .read(|c| db::mem(c, CASE))
+            .iter()
+            .all(|m| !m.header_read));
+    }
+}
+
+#[test]
+fn a_sealed_case_is_regraded_only_after_it_is_reopened() {
+    let lab = case_from_before_the_header_check();
+    let seal = |value: &str| {
+        lab.read(|c| {
+            c.execute_batch(&format!("UPDATE cases SET sealed_utc = {value}"))
+                .map_err(|e| e.to_string())
+        })
+    };
+    seal("'2026-12-20T00:00:00Z'");
+    assert_eq!(regrade(&lab), 0);
+    assert_eq!(score(&lab), 0);
+
+    seal("NULL");
+    assert_eq!(regrade(&lab), 1);
+    assert_eq!(score(&lab), 45);
+}
+
+#[test]
+fn a_new_scan_needs_no_regrade() {
+    let lab = Lab::new();
+    lab.script(MALFIND, "jsonl", &region(66, 4096, RWX, "4d 5a 90 00"));
+    lab.scan(&[MALFIND]);
+    assert!(lab.read(|c| db::mem(c, CASE))[0].header_read);
+    assert_eq!(regrade(&lab), 0);
+    assert!(rereads(&lab).is_empty());
 }
