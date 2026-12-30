@@ -20,7 +20,13 @@ const ITEMS: { route: Route; icon: IconName; key: string }[] = [
 ];
 
 /** Full sidebar (232px) used on every screen except Analysis. */
-export function Sidebar({ engineVersion }: { engineVersion: string | null }) {
+export function Sidebar({
+  engineVersion,
+  engineError,
+}: {
+  engineVersion: string | null;
+  engineError: string | null;
+}) {
   const { route, go, settings, lang } = useStore();
   const [missingPlugins, setMissingPlugins] = useState<number | null>(null);
   useEffect(() => {
@@ -76,9 +82,19 @@ export function Sidebar({ engineVersion }: { engineVersion: string | null }) {
         <div className="fs-engine-row">
           <span>Volatility</span>
           <span style={{ color: engineVersion ? "var(--accent-text)" : "var(--ink-3)" }}>
-            {engineVersion ? (t(lang, "ready")) : t(lang, "not-detected")}
+            {engineVersion
+              ? t(lang, "ready")
+              : t(lang, engineError ? "engine-unavailable" : "not-detected")}
           </span>
         </div>
+        {engineError ? (
+          <div
+            role="alert"
+            style={{ fontSize: 11, color: "var(--danger-2)", lineHeight: 1.6, overflowWrap: "anywhere" }}
+          >
+            {engineError}
+          </div>
+        ) : null}
         <div className="fs-engine-row">
           <span>{t(lang, "mode")}</span>
           <span>{settings.offline ? (t(lang, "offline")) : t(lang, "online")}</span>

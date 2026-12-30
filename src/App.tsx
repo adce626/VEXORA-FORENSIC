@@ -34,7 +34,7 @@ const TONE_OF: Record<string, "danger" | "warn" | "review"> = {
 
 function Shell() {
   const { route, lang } = useStore();
-  const { detail, cases, engine, openCase, refreshCases } = useCases();
+  const { detail, cases, engine, engineError, openCase, refreshCases } = useCases();
 
   useEffect(() => {
     if (route === "main" || route === "archive") void refreshCases();
@@ -162,7 +162,7 @@ function Shell() {
 
   const engineLabel = engine
     ? `Volatility ${engine.version}`
-    : `Volatility — ${t(lang, "engine-not-checked")}`;
+    : `Volatility — ${t(lang, engineError ? "engine-unavailable" : "engine-not-checked")}`;
 
   return (
     <>
@@ -172,7 +172,7 @@ function Shell() {
       <GlobalSearch />
       <TitleBar engine={engineLabel} />
       <div className="fs-shell">
-        {route === "analysis" ? <Rail /> : <Sidebar engineVersion={engine?.version ?? null} />}
+        {route === "analysis" ? <Rail /> : <Sidebar engineVersion={engine?.version ?? null} engineError={engineError} />}
         <main id="main-content" className={`fs-main${route === "analysis" ? "" : " dotted"}`}>
           {route === "main" ? <MainPage /> : null}
           {route === "analysis" ? <AnalysisPage data={data} detail={detail} /> : null}

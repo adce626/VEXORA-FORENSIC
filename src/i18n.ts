@@ -326,6 +326,7 @@ export const messages: Record<string, Entry> = {
   "enabled-in-profile": { ar: "المفعّلة في نمط الفحص: ", en: "Enabled in profile: " },
   "engine": { ar: "حالة المحرك", en: "Engine" },
   "engine-paths-appearance-and-evidence-safety": { ar: "المحرك والمسارات والمظهر وحماية الأدلة", en: "Engine, paths, appearance and evidence safety" },
+  "engine-unavailable": { ar: "غير متاح", en: "Unavailable" },
   "engine-status": { ar: "حالة المحرك", en: "Engine status" },
   "enter-indicators-and-choose-a-scope": { ar: "أدخل مؤشرات واختر نطاق البحث.", en: "Enter indicators and choose a scope." },
   "enter-indicators-ip-domain-filename-hash-one-per": { ar: "أدخل مؤشرات (IP، نطاق، اسم ملف، بصمة) — كل واحد في سطر أو مفصولة بفواصل", en: "Enter indicators (IP, domain, filename, hash) — one per line or comma separated" },
