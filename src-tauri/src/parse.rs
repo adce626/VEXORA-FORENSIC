@@ -56,6 +56,7 @@ pub struct MemRegion {
     pub protection: String,
     pub start_vpn: String,
     pub end_vpn: String,
+    pub starts_mz: bool,
     pub source: Option<String>,
     pub line: Option<usize>,
 }
@@ -69,6 +70,16 @@ fn pick(obj: &serde_json::Map<String, Value>, keys: &[&str]) -> String {
         }
     }
     String::new()
+}
+
+/// Whether a malfind hexdump ("4d 5a 90 00 ...") begins with `MZ`.
+fn starts_with_mz(hexdump: Option<&Value>) -> bool {
+    let mut bytes = hexdump
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .split_whitespace();
+    let mut next_is = |hex: &str| bytes.next().is_some_and(|b| b.eq_ignore_ascii_case(hex));
+    next_is("4d") && next_is("5a")
 }
 
 pub fn parse_malfind(rows: &[Value]) -> Vec<MemRegion> {
@@ -90,6 +101,7 @@ pub fn parse_malfind(rows: &[Value]) -> Vec<MemRegion> {
                 protection,
                 start_vpn,
                 end_vpn,
+                starts_mz: starts_with_mz(obj.get("Hexdump")),
                 source: None,
                 line: None,
             })
@@ -347,6 +359,8 @@ pub struct PsxEntry {
     pub psscan: bool,
     pub thrdscan: bool,
     pub csrss: bool,
+    /// The process has an exit time, so leaving the active list is normal.
+    pub exited: bool,
 }
 
 fn bool_field(obj: &serde_json::Map<String, Value>, key: &str) -> bool {
@@ -375,6 +389,7 @@ pub fn parse_psxview(rows: &[Value]) -> Vec<PsxEntry> {
                 psscan: bool_field(obj, "psscan"),
                 thrdscan: bool_field(obj, "thrdscan"),
                 csrss: bool_field(obj, "csrss"),
+                exited: text(obj.get("Exit Time")).is_some_and(|t| !t.trim().is_empty()),
             })
         })
         .collect()

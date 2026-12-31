@@ -53,6 +53,7 @@ export type CaseData = {
   sha256: string | null;
   engine: string | null;
   score: number | null;
+  level: string | null;
   scoreLevel: string | null;
   matched: number | null;
   rulesCount: number | null;
@@ -75,4 +76,6 @@ export type CaseSummary = {
   date: string;
   score: number | null;
   level: "high" | "sus" | "clean" | "pending";
+  /** False while a plugin of the scan failed or none has run. */
+  complete: boolean;
 };

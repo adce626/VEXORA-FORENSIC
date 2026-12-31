@@ -137,6 +137,11 @@ pub struct MemRow {
     pub protection: String,
     pub start_vpn: String,
     pub end_vpn: String,
+    /// The region begins with `MZ`, the header of a Windows executable.
+    pub starts_mz: bool,
+    /// The first bytes were looked at. False on rows stored before that check
+    /// existed, where `starts_mz` says nothing yet.
+    pub header_read: bool,
     pub source_plugin: Option<String>,
     pub source_line: Option<i64>,
 }
@@ -520,7 +525,7 @@ CREATE INDEX IF NOT EXISTS idx_flag_hits_case ON flag_hits(case_id);
 
 /// Schema version stored in `PRAGMA user_version`. Add a step to [`migrate`]
 /// and raise this together, never on its own.
-pub const SCHEMA_VERSION: i64 = 14;
+pub const SCHEMA_VERSION: i64 = 17;
 
 /// The chain starts from a fixed, all-zero link so the first row is verifiable
 /// without a special case in the walker.
@@ -554,6 +559,15 @@ const ADDED_COLUMNS: [(&str, &str, &str); 8] = [
     ("mem", "source_line", "INTEGER"),
     ("findings", "source_plugin", "TEXT"),
     ("findings", "source_line", "INTEGER"),
+];
+
+/// Analyzed plugins whose rows the scoring rules never read. A case where only
+/// these succeeded has not been checked by any rule.
+pub const UNSCORED_PLUGINS: [&str; 4] = [
+    "windows.info.Info",
+    "windows.cmdline.CmdLine",
+    "windows.malware.psxview.PsXView",
+    "windows.malware.ldrmodules.LdrModules",
 ];
 
 /// Brings a database up to [`SCHEMA_VERSION`] in place.
@@ -805,6 +819,45 @@ fn migrate(conn: &mut Connection) -> Result<(), String> {
             }
             14 => {
                 add_columns_to(&tx, &TRUNCATION_COLUMNS)?;
+            }
+            15 => {
+                // What PsXView and LdrModules reported. The case findings are
+                // rebuilt on every scan, so their source has to be stored.
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS listing_findings (
+                       case_id     TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+                       plugin      TEXT NOT NULL,
+                       seq         INTEGER NOT NULL,
+                       pid         INTEGER NOT NULL,
+                       rule_id     TEXT NOT NULL,
+                       tone        TEXT NOT NULL,
+                       evidence    TEXT NOT NULL,
+                       source_line INTEGER,
+                       PRIMARY KEY (case_id, plugin, seq)
+                     );",
+                )
+                .map_err(|e| format!("تعذر إنشاء جدول مقارنة القوائم: {e}"))?;
+            }
+            16 => {
+                // Whether a memory region begins with an executable header.
+                add_columns_to(&tx, &[("mem", "starts_mz", "INTEGER NOT NULL DEFAULT 0")])?;
+                // Earlier versions scored a case zero even when nothing had
+                // been read. A sealed case keeps what it was sealed with.
+                tx.execute(
+                    "DELETE FROM assessments WHERE score = 0
+                       AND case_id IN (SELECT id FROM cases WHERE sealed_utc IS NULL)
+                       AND case_id NOT IN (SELECT case_id FROM procs)
+                       AND case_id NOT IN (SELECT case_id FROM net)
+                       AND case_id NOT IN (SELECT case_id FROM mem)
+                       AND case_id NOT IN (SELECT case_id FROM plugin_runs
+                         WHERE ok = 1 AND analyzed = 1 AND plugin NOT IN (?1, ?2, ?3, ?4))",
+                    UNSCORED_PLUGINS,
+                )
+                .map_err(|e| format!("تعذر مسح درجات الفحوص الفاشلة: {e}"))?;
+            }
+            17 => {
+                // Tells a region without the header from one nobody checked.
+                add_columns_to(&tx, &[("mem", "header_read", "INTEGER NOT NULL DEFAULT 0")])?;
             }
             other => return Err(format!("ترحيل غير معروف: {other}")),
         }
@@ -1396,6 +1449,20 @@ pub fn insert_run_provenance(
     Ok(conn.last_insert_rowid())
 }
 
+/// The run that decides where each plugin stands now. `runs` is the history as
+/// [`runs`] returns it, oldest first; an earlier success does not outlive a
+/// later failure, whose re-run dropped the stored rows, nor the other way round.
+pub fn latest_runs(runs: &[PluginRunRow]) -> Vec<&PluginRunRow> {
+    let mut seen = std::collections::HashSet::new();
+    let mut latest: Vec<&PluginRunRow> = runs
+        .iter()
+        .rev()
+        .filter(|r| seen.insert(r.plugin.as_str()))
+        .collect();
+    latest.reverse();
+    latest
+}
+
 pub fn runs(conn: &Connection, case_id: &str) -> Result<Vec<PluginRunRow>, String> {
     let mut stmt = conn
         .prepare(
@@ -1484,6 +1551,12 @@ pub fn clear_plugin_results(conn: &Connection, case_id: &str, plugin: &str) -> R
     } else if lower == "windows.info.info" {
         conn.execute("DELETE FROM info_rows WHERE case_id = ?1", params![case_id])
             .map_err(|e| format!("تعذر مسح معلومات النظام القديمة: {e}"))?;
+    } else if lower.contains("psxview") || lower.contains("ldrmodules") {
+        conn.execute(
+            "DELETE FROM listing_findings WHERE case_id = ?1 AND plugin = ?2",
+            params![case_id, plugin],
+        )
+        .map_err(|e| format!("تعذر مسح نتائج مقارنة القوائم القديمة: {e}"))?;
     }
     Ok(())
 }
@@ -1548,9 +1621,27 @@ pub fn procs(conn: &Connection, case_id: &str) -> Result<Vec<ProcRow>, String> {
     Ok(rows)
 }
 
-pub fn replace_net(conn: &mut Connection, case_id: &str, rows: &[NetRow]) -> Result<(), String> {
+/// Replaces the sockets one plugin reported. Rows of other plugins stay: NetScan
+/// finds closed connections that NetStat never lists, so neither may overwrite
+/// the other. Rows with no recorded source predate that column and are replaced.
+pub fn replace_net(
+    conn: &mut Connection,
+    case_id: &str,
+    plugin: &str,
+    rows: &[NetRow],
+) -> Result<(), String> {
     let tx = conn.transaction().map_err(|e| e.to_string())?;
-    tx.execute("DELETE FROM net WHERE case_id = ?1", params![case_id])
+    tx.execute(
+        "DELETE FROM net WHERE case_id = ?1 AND (source_plugin = ?2 OR source_plugin IS NULL)",
+        params![case_id, plugin],
+    )
+    .map_err(|e| e.to_string())?;
+    let first: i64 = tx
+        .query_row(
+            "SELECT COALESCE(MAX(seq) + 1, 0) FROM net WHERE case_id = ?1",
+            params![case_id],
+            |row| row.get(0),
+        )
         .map_err(|e| e.to_string())?;
     {
         let mut stmt = tx
@@ -1562,7 +1653,7 @@ pub fn replace_net(conn: &mut Connection, case_id: &str, rows: &[NetRow]) -> Res
         for (i, r) in rows.iter().enumerate() {
             stmt.execute(params![
                 case_id,
-                i as i64,
+                first + i as i64,
                 r.owner,
                 r.pid,
                 r.proto,
@@ -1572,7 +1663,7 @@ pub fn replace_net(conn: &mut Connection, case_id: &str, rows: &[NetRow]) -> Res
                 r.foreign_port,
                 r.state,
                 r.created_utc,
-                r.source_plugin,
+                plugin,
                 r.source_line
             ])
             .map_err(|e| format!("تعذر حفظ اتصالات الشبكة: {e}"))?;
@@ -1581,6 +1672,9 @@ pub fn replace_net(conn: &mut Connection, case_id: &str, rows: &[NetRow]) -> Res
     tx.commit().map_err(|e| e.to_string())
 }
 
+/// The case's sockets. One reported identically by two plugins is returned once
+/// so it is not counted or scored twice; both rows stay stored, and repeats
+/// within a single plugin's output are kept as reported.
 pub fn net(conn: &Connection, case_id: &str) -> Result<Vec<NetRow>, String> {
     let mut stmt = conn
         .prepare(
@@ -1607,9 +1701,31 @@ pub fn net(conn: &Connection, case_id: &str) -> Result<Vec<NetRow>, String> {
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
-    Ok(rows)
+    let mut first_source: std::collections::HashMap<_, Option<String>> = Default::default();
+    Ok(rows
+        .into_iter()
+        .filter(|r: &NetRow| {
+            let socket = (
+                r.pid,
+                r.proto.clone(),
+                r.local_addr.clone(),
+                r.local_port,
+                r.foreign_addr.clone(),
+                r.foreign_port,
+                r.state.clone(),
+                r.created_utc.clone(),
+            );
+            let source = first_source
+                .entry(socket)
+                .or_insert_with(|| r.source_plugin.clone());
+            *source == r.source_plugin
+        })
+        .collect())
 }
 
+/// Replaces the process rows of the timeline. Imported event log rows are put
+/// back from `evtx_events` in the same transaction: a rescan of the image says
+/// nothing about them.
 pub fn replace_timeline(
     conn: &mut Connection,
     case_id: &str,
@@ -1631,6 +1747,7 @@ pub fn replace_timeline(
             .map_err(|e| format!("تعذر حفظ الخط الزمني: {e}"))?;
         }
     }
+    write_evtx_timeline(&tx, case_id)?;
     tx.commit().map_err(|e| e.to_string())
 }
 
@@ -1661,8 +1778,8 @@ pub fn replace_mem(conn: &mut Connection, case_id: &str, rows: &[MemRow]) -> Res
     {
         let mut stmt = tx
             .prepare(
-                "INSERT INTO mem (case_id, seq, pid, process, protection, start_vpn, end_vpn, source_plugin, source_line)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT INTO mem (case_id, seq, pid, process, protection, start_vpn, end_vpn, starts_mz, header_read, source_plugin, source_line)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             )
             .map_err(|e| e.to_string())?;
         for (i, r) in rows.iter().enumerate() {
@@ -1674,6 +1791,8 @@ pub fn replace_mem(conn: &mut Connection, case_id: &str, rows: &[MemRow]) -> Res
                 r.protection,
                 r.start_vpn,
                 r.end_vpn,
+                r.starts_mz,
+                r.header_read,
                 r.source_plugin,
                 r.source_line
             ])
@@ -1683,9 +1802,25 @@ pub fn replace_mem(conn: &mut Connection, case_id: &str, rows: &[MemRow]) -> Res
     tx.commit().map_err(|e| e.to_string())
 }
 
+/// Open cases holding regions whose first bytes were never looked at.
+pub fn cases_with_unread_headers(conn: &Connection) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT DISTINCT m.case_id FROM mem m JOIN cases c ON c.id = m.case_id
+             WHERE m.header_read = 0 AND c.sealed_utc IS NULL ORDER BY m.case_id",
+        )
+        .map_err(|e| e.to_string())?;
+    let ids = stmt
+        .query_map([], |row| row.get(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(ids)
+}
+
 pub fn mem(conn: &Connection, case_id: &str) -> Result<Vec<MemRow>, String> {
     let mut stmt = conn
-        .prepare("SELECT pid, process, protection, start_vpn, end_vpn, source_plugin, source_line FROM mem WHERE case_id = ?1 ORDER BY seq ASC")
+        .prepare("SELECT pid, process, protection, start_vpn, end_vpn, starts_mz, header_read, source_plugin, source_line FROM mem WHERE case_id = ?1 ORDER BY seq ASC")
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![case_id], |row| {
@@ -1695,8 +1830,10 @@ pub fn mem(conn: &Connection, case_id: &str) -> Result<Vec<MemRow>, String> {
                 protection: row.get(2)?,
                 start_vpn: row.get(3)?,
                 end_vpn: row.get(4)?,
-                source_plugin: row.get(5)?,
-                source_line: row.get(6)?,
+                starts_mz: row.get(5)?,
+                header_read: row.get(6)?,
+                source_plugin: row.get(7)?,
+                source_line: row.get(8)?,
             })
         })
         .map_err(|e| e.to_string())?
@@ -1706,30 +1843,103 @@ pub fn mem(conn: &Connection, case_id: &str) -> Result<Vec<MemRow>, String> {
 }
 
 /// Replaces the whole assessment: score, per-row findings and rule count.
+/// Replaces what one listing comparison (PsXView or LdrModules) reported.
+pub fn replace_listing_findings(
+    conn: &mut Connection,
+    case_id: &str,
+    plugin: &str,
+    rows: &[FindingRow],
+) -> Result<(), String> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    clear_plugin_results(&tx, case_id, plugin)?;
+    {
+        let mut stmt = tx
+            .prepare(
+                "INSERT INTO listing_findings (case_id, plugin, seq, pid, rule_id, tone, evidence, source_line)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )
+            .map_err(|e| e.to_string())?;
+        for (i, f) in rows.iter().enumerate() {
+            stmt.execute(params![
+                case_id,
+                plugin,
+                i as i64,
+                f.pid,
+                f.rule_id,
+                f.tone,
+                f.evidence,
+                f.source_line
+            ])
+            .map_err(|e| format!("تعذر حفظ نتائج مقارنة القوائم: {e}"))?;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())
+}
+
+pub fn listing_findings(conn: &Connection, case_id: &str) -> Result<Vec<FindingRow>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT pid, rule_id, tone, evidence, plugin, source_line
+             FROM listing_findings WHERE case_id = ?1 ORDER BY plugin DESC, seq ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![case_id], |row| {
+            Ok(FindingRow {
+                kind: "proc".into(),
+                pid: row.get(0)?,
+                rule_id: row.get(1)?,
+                tone: row.get(2)?,
+                state: "review".into(),
+                weight: 0,
+                evidence: row.get(3)?,
+                target: None,
+                source_plugin: row.get(4)?,
+                source_line: row.get(5)?,
+                attack_id: None,
+                attack_name: None,
+                attack_tactic: None,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
 pub fn replace_assessment(
     conn: &mut Connection,
     case_id: &str,
-    assessment: &AssessmentRow,
+    assessment: Option<&AssessmentRow>,
     findings: &[FindingRow],
 ) -> Result<(), String> {
     let tx = conn.transaction().map_err(|e| e.to_string())?;
-    tx.execute(
-        "INSERT INTO assessments (case_id, score, level, matched, evaluated_utc, rules_count, warning)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-         ON CONFLICT(case_id) DO UPDATE SET score = excluded.score, level = excluded.level,
-           matched = excluded.matched, evaluated_utc = excluded.evaluated_utc,
-           rules_count = excluded.rules_count, warning = excluded.warning",
-        params![
-            case_id,
-            assessment.score,
-            assessment.level,
-            assessment.matched,
-            assessment.evaluated_utc,
-            assessment.rules_count,
-            assessment.warning
-        ],
-    )
-    .map_err(|e| format!("تعذر حفظ التقييم: {e}"))?;
+    // No assessment means nothing was read: an old score must not outlive it.
+    if let Some(assessment) = assessment {
+        tx.execute(
+            "INSERT INTO assessments (case_id, score, level, matched, evaluated_utc, rules_count, warning)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(case_id) DO UPDATE SET score = excluded.score, level = excluded.level,
+               matched = excluded.matched, evaluated_utc = excluded.evaluated_utc,
+               rules_count = excluded.rules_count, warning = excluded.warning",
+            params![
+                case_id,
+                assessment.score,
+                assessment.level,
+                assessment.matched,
+                assessment.evaluated_utc,
+                assessment.rules_count,
+                assessment.warning
+            ],
+        )
+        .map_err(|e| format!("تعذر حفظ التقييم: {e}"))?;
+    } else {
+        tx.execute(
+            "DELETE FROM assessments WHERE case_id = ?1",
+            params![case_id],
+        )
+        .map_err(|e| format!("تعذر مسح التقييم السابق: {e}"))?;
+    }
     tx.execute("DELETE FROM findings WHERE case_id = ?1", params![case_id])
         .map_err(|e| e.to_string())?;
     {
@@ -2996,6 +3206,15 @@ pub fn merge_evtx_timeline(conn: &Connection, case_id: &str) -> Result<i64, Stri
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| format!("تعذر بدء دمج الأحداث: {e}"))?;
+    let events = write_evtx_timeline(&tx, case_id)?;
+    tx.commit()
+        .map_err(|e| format!("تعذر إنهاء دمج الأحداث: {e}"))?;
+    Ok(events)
+}
+
+/// Rewrites the timeline's event rows from `evtx_events`, after its other rows.
+/// Runs inside the caller's transaction.
+fn write_evtx_timeline(tx: &rusqlite::Transaction<'_>, case_id: &str) -> Result<i64, String> {
     tx.execute(
         "DELETE FROM timeline WHERE case_id = ?1 AND kind = 'event'",
         params![case_id],
@@ -3055,8 +3274,6 @@ pub fn merge_evtx_timeline(conn: &Connection, case_id: &str) -> Result<i64, Stri
                 .map_err(|e| format!("تعذر حفظ حدث في الخط الزمني: {e}"))?;
         }
     }
-    tx.commit()
-        .map_err(|e| format!("تعذر إنهاء دمج الأحداث: {e}"))?;
     Ok(events.len() as i64)
 }
 
@@ -3362,6 +3579,8 @@ mod tests {
         assert_eq!(version(&conn), SCHEMA_VERSION);
         assert!(has_column(&conn, "procs", "source_plugin"));
         assert!(has_column(&conn, "findings", "attack_tactic"));
+        assert!(has_column(&conn, "mem", "starts_mz"));
+        assert!(has_column(&conn, "mem", "header_read"));
         assert_eq!(list_cases(&conn).unwrap().len(), 1);
         let rows = procs(&conn, "FS-OLD").unwrap();
         assert_eq!(rows.len(), 1);
@@ -3372,6 +3591,40 @@ mod tests {
         // Reopening must not re-run anything or reset the version.
         drop(conn);
         assert_eq!(version(&open(&db).unwrap()), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn an_upgrade_drops_zero_scores_that_no_evidence_backs() {
+        let (conn, dir) = tmp_db("unread-scores");
+        for id in ["FS-UNREAD", "FS-READ", "FS-SEALED"] {
+            insert_case(&conn, &sample(id)).unwrap();
+            conn.execute(
+                "INSERT INTO assessments (case_id, score, level, matched, evaluated_utc, rules_count)
+                 VALUES (?1, 0, 'clean', 0, 't', 30)",
+                params![id],
+            )
+            .unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO plugin_runs (case_id, plugin, started_utc, ok, analyzed) VALUES
+               ('FS-UNREAD', 'windows.info.Info', 't', 1, 1),
+               ('FS-UNREAD', 'windows.pslist.PsList', 't', 0, 0),
+               ('FS-READ', 'windows.netscan.NetScan', 't', 1, 1);
+             UPDATE cases SET sealed_utc = 't' WHERE id = 'FS-SEALED';
+             ALTER TABLE mem DROP COLUMN starts_mz;
+             ALTER TABLE mem DROP COLUMN header_read;
+             PRAGMA user_version = 15;",
+        )
+        .unwrap();
+        let path = conn.path().unwrap().to_string();
+        drop(conn);
+
+        let conn = open(Path::new(&path)).unwrap();
+        let scored = |id: &str| assessment(&conn, id).unwrap().is_some();
+        assert!(!scored("FS-UNREAD"));
+        assert!(scored("FS-READ"));
+        assert!(scored("FS-SEALED"));
+        drop(dir);
     }
 
     #[test]
@@ -3601,6 +3854,19 @@ mod tests {
         assert!(!rows[0].raw_truncated);
         assert!(rows[0].engine_sha256.is_none());
         assert!(has_column(&conn, "case_seals", "runs_sha256"));
+    }
+
+    #[test]
+    fn migration_fifteen_adds_the_listing_table_to_an_existing_database() {
+        let (conn, dir) = tmp_db("v14-listing");
+        insert_case(&conn, &sample("FS-V14")).unwrap();
+        conn.execute_batch("DROP TABLE listing_findings;").unwrap();
+        conn.pragma_update(None, "user_version", 14).unwrap();
+        drop(conn);
+
+        let conn = open(&dir.join("test.db")).unwrap();
+        assert_eq!(version(&conn), SCHEMA_VERSION);
+        assert!(listing_findings(&conn, "FS-V14").unwrap().is_empty());
     }
 
     #[test]

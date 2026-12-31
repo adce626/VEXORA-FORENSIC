@@ -668,13 +668,13 @@ pub fn stop_flag_scan() {
 }
 
 /// Results saved with the case by the last completed scan.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn flag_hits(state: State<'_, AppState>, case_id: String) -> Result<Vec<FlagHit>, String> {
     let conn = lock(&state)?;
     db::flag_hits(&conn, &case_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn flag_export_csv(
     state: State<'_, AppState>,
     hits: Vec<FlagHit>,

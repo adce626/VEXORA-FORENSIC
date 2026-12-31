@@ -9,18 +9,24 @@ import { APP_NAME, APP_TAGLINE } from "../version";
 const ITEMS: { route: Route; icon: IconName; key: string }[] = [
   { route: "main", icon: "newCase", key: "nav-new-case" },
   { route: "analysis", icon: "analysis", key: "nav-analysis" },
-  { route: "questions", icon: "analysis", key: "nav-questions" },
+  { route: "questions", icon: "questions", key: "nav-questions" },
   { route: "archive", icon: "archive", key: "nav-archive" },
-  { route: "compare", icon: "archive", key: "nav-compare" },
-  { route: "ioc", icon: "archive", key: "nav-ioc" },
-  { route: "flags", icon: "analysis", key: "nav-flags" },
+  { route: "compare", icon: "compare", key: "nav-compare" },
+  { route: "ioc", icon: "ioc", key: "nav-ioc" },
+  { route: "flags", icon: "memory", key: "nav-flags" },
   { route: "plugins", icon: "plugins", key: "nav-plugins" },
   { route: "reports", icon: "reports", key: "nav-reports" },
   { route: "settings", icon: "settings", key: "nav-settings" },
 ];
 
 /** Full sidebar (232px) used on every screen except Analysis. */
-export function Sidebar({ engineVersion }: { engineVersion: string | null }) {
+export function Sidebar({
+  engineVersion,
+  engineError,
+}: {
+  engineVersion: string | null;
+  engineError: string | null;
+}) {
   const { route, go, settings, lang } = useStore();
   const [missingPlugins, setMissingPlugins] = useState<number | null>(null);
   useEffect(() => {
@@ -75,17 +81,27 @@ export function Sidebar({ engineVersion }: { engineVersion: string | null }) {
         <strong>{t(lang, "engine")}</strong>
         <div className="fs-engine-row">
           <span>Volatility</span>
-          <span style={{ color: engineVersion ? "var(--accent-text)" : "var(--ink-3)" }}>
-            {engineVersion ? (t(lang, "ready")) : t(lang, "not-detected")}
+          <span style={{ color: engineVersion ? "var(--ok)" : engineError ? "var(--danger-2)" : "var(--ink-3)" }}>
+            {engineVersion
+              ? t(lang, "ready")
+              : t(lang, engineError ? "engine-unavailable" : "not-detected")}
           </span>
         </div>
+        {engineError ? (
+          <div
+            role="alert"
+            style={{ fontSize: "var(--fs-xs)", color: "var(--danger-2)", lineHeight: 1.6, overflowWrap: "anywhere" }}
+          >
+            {engineError}
+          </div>
+        ) : null}
         <div className="fs-engine-row">
           <span>{t(lang, "mode")}</span>
           <span>{settings.offline ? (t(lang, "offline")) : t(lang, "online")}</span>
         </div>
         <div className="fs-engine-row">
           <span>{t(lang, "unloaded-plugins")}</span>
-          <span style={{ color: "var(--amber-2)" }}>
+          <span style={{ color: missingPlugins ? "var(--amber-2)" : "var(--ink-3)" }}>
             {missingPlugins === null ? "—" : missingPlugins}
           </span>
         </div>

@@ -17,6 +17,7 @@ import { t } from "./i18n";
 import { CaseProvider, useCases } from "./state/caseStore";
 import type { AttackCard, CaseData, CaseSummary } from "./types";
 import type { FindingRow } from "./lib/ipc";
+import { pluginStatus } from "./lib/runs";
 
 const LEVEL_LABEL: Record<string, string> = {
   high: "level-high",
@@ -33,7 +34,7 @@ const TONE_OF: Record<string, "danger" | "warn" | "review"> = {
 
 function Shell() {
   const { route, lang } = useStore();
-  const { detail, cases, engine, openCase, refreshCases } = useCases();
+  const { detail, cases, engine, engineError, openCase, refreshCases } = useCases();
 
   useEffect(() => {
     if (route === "main" || route === "archive") void refreshCases();
@@ -82,6 +83,7 @@ function Shell() {
   );
 
   const level = detail?.assessment?.level ?? null;
+  const plugins = pluginStatus(detail?.runs ?? []);
   const data: CaseData | null = detail
     ? {
         id: detail.record.id,
@@ -90,16 +92,15 @@ function Shell() {
         sha256: detail.record.sha256,
         engine: detail.record.volVersion,
         score: detail.assessment?.score ?? null,
+        level,
         scoreLevel: level ? t(lang, LEVEL_LABEL[level]) : null,
         matched: detail.assessment?.matched ?? null,
         rulesCount: detail.assessment?.rulesCount ?? null,
         findingsCount: detail.findings.length,
-        pluginsRun: Array.from(new Set(detail.runs.filter((r) => r.ok && r.analyzed).map((r) => r.plugin))),
-        pluginsFailed: Array.from(new Set(detail.runs.filter((r) => !r.ok).map((r) => r.plugin))),
-        pluginsRawOnly: Array.from(new Set(detail.runs.filter((r) => r.ok && !r.analyzed).map((r) => r.plugin))),
-        pluginsTruncated: Array.from(
-          new Set(detail.runs.filter((r) => r.rowsTruncated || r.rawTruncated).map((r) => r.plugin)),
-        ),
+        pluginsRun: plugins.run,
+        pluginsFailed: plugins.failed,
+        pluginsRawOnly: plugins.rawOnly,
+        pluginsTruncated: plugins.truncated,
         procs: detail.procs.map((p) => ({
           pid: p.pid,
           ppid: p.ppid,
@@ -158,11 +159,12 @@ function Shell() {
     date: c.createdUtc.slice(0, 10),
     score: c.score,
     level: (c.level ?? "pending") as CaseSummary["level"],
+    complete: c.status === "scan_done",
   }));
 
   const engineLabel = engine
     ? `Volatility ${engine.version}`
-    : `Volatility — ${t(lang, "engine-not-checked")}`;
+    : `Volatility — ${t(lang, engineError ? "engine-unavailable" : "engine-not-checked")}`;
 
   return (
     <>
@@ -170,9 +172,9 @@ function Shell() {
         {lang === "ar" ? "تخطّ إلى المحتوى" : "Skip to content"}
       </a>
       <GlobalSearch />
-      <TitleBar engine={engineLabel} />
+      <TitleBar engine={engineLabel} state={engine ? "ready" : engineError ? "refused" : "unchecked"} />
       <div className="fs-shell">
-        {route === "analysis" ? <Rail /> : <Sidebar engineVersion={engine?.version ?? null} />}
+        {route === "analysis" ? <Rail /> : <Sidebar engineVersion={engine?.version ?? null} engineError={engineError} />}
         <main id="main-content" className={`fs-main${route === "analysis" ? "" : " dotted"}`}>
           {route === "main" ? <MainPage /> : null}
           {route === "analysis" ? <AnalysisPage data={data} detail={detail} /> : null}

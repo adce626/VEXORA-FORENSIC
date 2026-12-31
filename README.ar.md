@@ -13,7 +13,7 @@
 التحقق منها دون تطبيقك.
 
 [![CI](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml/badge.svg)](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml)
-![version](https://img.shields.io/badge/version-2.1.1-6f2a8f)
+![version](https://img.shields.io/badge/version-2.1.2-6f2a8f)
 ![tests](https://img.shields.io/badge/tests-230%20passing-3EF0C0)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0a7ea4)
 ![engine](https://img.shields.io/badge/engine-Volatility%203.2.28.2-111111)
@@ -71,7 +71,7 @@ VEXORA يحفظ الأربعة أشياء التي يُسأل عنها المح�
 
 **🔍 التحليل**
 
-- 34 معرّف إضافة مسموحاً (32 إضافة مكتبة + 2 YARA)؛ 13 إضافة مكتبة لها محلّل صفوف مُنمَّطة، والباقي خام فقط (raw only) ولا يُقرأ كنتيجة نظيفة
+- 34 معرّف إضافة مسموحاً (32 إضافة مكتبة + 2 YARA)؛ 15 إضافة مكتبة لها محلّل صفوف مُنمَّطة، والباقي خام فقط (raw only) ولا يُقرأ كنتيجة نظيفة
 - تشغيل متوازي أو تسلسلي، مهلة لكل إضافة، إيقاف قسري لشجرة العمليات
 - YARA على كامل فضاء العنوان (`VadYaraScan`) أو مقاطع خام (`Yarascan`)، محدودة و**مُعلَّمة** بدل التقطيع الصامت
 - تفريغ عمليات مع تجزئة تلقائية
@@ -183,7 +183,7 @@ engine=\\?\D:\…\target\debug\engine sha256=ae5e5a63…1344e
 - التثبيت على VM نظيفة تماماً (بدون WebView2، بدون Rust، بدون Node)
 - وضع browserless
 - تسليم court-style حقيقي: ختم قضية حية وفتح حزمتها على جهاز آخر
-- **هوية** الخاتم: الختم موقّع بمفتاح Ed25519 يُنشأ على هذا الجهاز وتحمل الحزمة مفتاحه العام، فأي إعادة ختم في مكان آخر تُكشف؛ لكن التوقيع لا يسمّي المحلل (لا شهادة هوية خلف المفتاح)
+- **هوية** الخاتم: الختم موقّع افتراضيًا بمفتاح Ed25519 يُنشأ على هذا الجهاز وتحمل الحزمة مفتاحه العام، فأي إعادة ختم في مكان آخر تُكشف؛ لكن التوقيع لا يسمّي المحلل (لا شهادة هوية خلف المفتاح)
 
 </details>
 
@@ -338,6 +338,6 @@ publication.
 
 <div align="center">
 
-**VEXORA — FORENSIC INTELLIGENCE STUDIO** · v2.1.1 · Windows 10/11 x64
+**VEXORA — FORENSIC INTELLIGENCE STUDIO** · v2.1.2 · Windows 10/11 x64
 
 </div>

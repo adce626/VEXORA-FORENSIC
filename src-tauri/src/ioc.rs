@@ -460,7 +460,7 @@ fn search_case(
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ioc_search(
     state: State<'_, AppState>,
 
@@ -579,7 +579,7 @@ fn decode_text(bytes: &[u8]) -> String {
 
 /// Reads an external IOC list (UTF-8 or UTF-16), capped so a stray binary file
 /// cannot be pulled into the UI as one huge string.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_text_file(state: State<'_, AppState>, path: String) -> Result<String, String> {
     const MAX: u64 = 4 * 1024 * 1024;
 
@@ -607,7 +607,7 @@ pub fn read_text_file(state: State<'_, AppState>, path: String) -> Result<String
 /// Writes the hits of one IOC search as CSV so they can be shared or imported
 /// elsewhere. The rows come from the UI's current result set: the search limit
 /// still applies, and `truncated` stays visible in the page next to the button.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ioc_export_csv(
     state: State<'_, AppState>,
     hits: Vec<IocHit>,

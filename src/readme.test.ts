@@ -18,7 +18,7 @@ describe("README consistency", () => {
     const total = PLUGINS.length;
     const symbols = PLUGINS.filter((p) => p.symbols).length;
     const rawOnly = PLUGINS.filter((p) => p.rawOnly).length;
-    expect({ total, symbols, rawOnly }).toEqual({ total: 32, symbols: 31, rawOnly: 19 });
+    expect({ total, symbols, rawOnly }).toEqual({ total: 32, symbols: 31, rawOnly: 17 });
     expect(readme).toContain(`${symbols}/${total}`);
     expect(readme).toContain(`${rawOnly}/${total}`);
   });

@@ -55,6 +55,9 @@ pub struct Rule {
     pub params: Params,
     #[serde(default)]
     pub attack: Option<Attack>,
+    /// Version of the shipped rules that introduced this one.
+    #[serde(default)]
+    pub since: u32,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -103,6 +106,23 @@ impl Rules {
     }
 }
 
+/// Adds the rules shipped after `file` was written. The file on disk is the
+/// analyst's and is not edited: rules they removed stay removed, and listing a
+/// new rule there (for example with `"enabled": false`) takes precedence.
+fn add_newer_rules(file: &mut RulesFile, shipped: RulesFile) {
+    let since = file.version;
+    let merge = |own: &mut Vec<Rule>, shipped: Vec<Rule>| {
+        for rule in shipped {
+            if rule.since > since && !own.iter().any(|r| r.id == rule.id) {
+                own.push(rule);
+            }
+        }
+    };
+    merge(&mut file.process_rules, shipped.process_rules);
+    merge(&mut file.network_rules, shipped.network_rules);
+    merge(&mut file.memory_rules, shipped.memory_rules);
+}
+
 /// Reads `rules.json` from the config folder, seeding the shipped defaults once.
 pub fn load(dir: &Path) -> Result<Rules, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("تعذر إنشاء مجلد القواعد: {e}"))?;
@@ -111,18 +131,21 @@ pub fn load(dir: &Path) -> Result<Rules, String> {
         std::fs::write(&path, DEFAULT_RULES).map_err(|e| format!("تعذر كتابة rules.json: {e}"))?;
     }
     let text = std::fs::read_to_string(&path).map_err(|e| format!("تعذر قراءة rules.json: {e}"))?;
+    let shipped: RulesFile = serde_json::from_str(DEFAULT_RULES)
+        .map_err(|e| format!("ملف القواعد المرفق غير صالح: {e}"))?;
     match serde_json::from_str::<RulesFile>(&text) {
-        Ok(file) => Ok(Rules {
-            file,
-            path,
-            warning: None,
-        }),
-        Err(err) => {
-            // A broken edit must not silently fall back: the analyst has to see it.
-            let file: RulesFile = serde_json::from_str(DEFAULT_RULES)
-                .map_err(|e| format!("ملف القواعد المرفق غير صالح: {e}"))?;
+        Ok(mut file) => {
+            add_newer_rules(&mut file, shipped);
             Ok(Rules {
                 file,
+                path,
+                warning: None,
+            })
+        }
+        Err(err) => {
+            // A broken edit must not silently fall back: the analyst has to see it.
+            Ok(Rules {
+                file: shipped,
                 path,
                 warning: Some(format!(
                     "rules.json غير صالح ({err}); استُخدمت القواعد المرفقة."
@@ -444,28 +467,36 @@ pub fn evaluate(
         }
     }
 
-    for region in mem {
-        let protection = region.protection.to_ascii_uppercase();
-        for rule in file.memory_rules.iter().filter(|r| r.enabled).filter(|r| {
+    let memory_rules: Vec<&Rule> = file
+        .memory_rules
+        .iter()
+        .filter(|r| r.enabled)
+        .filter(|r| {
             r.os.as_deref().map_or(true, |o| {
                 os_family.is_some_and(|f| f.eq_ignore_ascii_case(o))
             })
-        }) {
-            let values: Option<Vec<(&str, String)>> = match rule.kind.as_str() {
-                "injected_region" => (protection.contains("EXECUTE")
-                    && (protection.contains("WRITE") || protection.contains("WRITECOPY")))
-                .then(|| {
-                    vec![
-                        ("pid", region.pid.to_string()),
-                        ("process", region.process.clone()),
-                        ("protection", region.protection.clone()),
-                        ("start", region.start_vpn.clone()),
-                        ("end", region.end_vpn.clone()),
-                    ]
-                }),
-                _ => None,
+        })
+        .collect();
+    let images_ruled = memory_rules.iter().any(|r| r.kind == "injected_image");
+
+    for region in mem {
+        let protection = region.protection.to_ascii_uppercase();
+        let writable_code = protection.contains("EXECUTE") && protection.contains("WRITE");
+        for &rule in &memory_rules {
+            // A region is reported once, by the more specific rule.
+            let matched = match rule.kind.as_str() {
+                "injected_image" => writable_code && region.starts_mz,
+                "injected_region" => writable_code && !(region.starts_mz && images_ruled),
+                _ => false,
             };
-            if let Some(values) = values {
+            if matched {
+                let values = [
+                    ("pid", region.pid.to_string()),
+                    ("process", region.process.clone()),
+                    ("protection", region.protection.clone()),
+                    ("start", region.start_vpn.clone()),
+                    ("end", region.end_vpn.clone()),
+                ];
                 let evidence = if rule.evidence.trim().is_empty() {
                     format!("{}: {}", rule.id, rule.title)
                 } else {
@@ -474,7 +505,10 @@ pub fn evaluate(
                 if rule.tone == "danger" && !scored.contains(&rule.id) {
                     scored.push(rule.id.clone());
                 }
-                findings.push(finding("mem", region.pid, rule, "flagged", evidence));
+                let mut row = finding("mem", region.pid, rule, "flagged", evidence);
+                row.source_plugin = region.source_plugin.clone();
+                row.source_line = region.source_line;
+                findings.push(row);
             }
         }
     }
@@ -690,5 +724,30 @@ mod tests {
             .unwrap()
             .attack
             .is_none());
+    }
+
+    /// `rules.json` is written once and then belongs to the analyst, so an
+    /// existing install only sees a new rule if loading adds it.
+    #[test]
+    fn a_rules_file_from_an_older_version_still_gets_the_new_rule() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rules.json");
+        let state = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            let file = load(dir.path()).unwrap().file;
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "not edited");
+            let rules = file.memory_rules.iter().chain(&file.process_rules);
+            rules.map(|r| (r.id.clone(), r.enabled)).collect::<Vec<_>>()
+        };
+        let new = |on: bool| vec![("MS-002".to_string(), on)];
+        // PS-001 and the rest were deleted by the analyst: they stay deleted.
+        assert_eq!(state(r#"{"version": 1, "memoryRules": []}"#), new(true));
+        assert_eq!(
+            state(
+                r#"{"version": 1, "memoryRules": [{"id": "MS-002", "kind": "injected_image", "enabled": false}]}"#
+            ),
+            new(false)
+        );
+        assert!(state(r#"{"version": 2, "memoryRules": []}"#).is_empty());
     }
 }

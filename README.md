@@ -10,7 +10,7 @@ Hashed intake. A verified engine. An audit trail chained by hash. Reports a thir
 <br/>
 
 [![CI](https://img.shields.io/github/actions/workflow/status/adce626/VEXORA-FORENSIC/ci.yml?style=flat-square&label=CI&labelColor=0b0f1a)](https://github.com/adce626/VEXORA-FORENSIC/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-2.1.1-8b5cf6?style=flat-square&labelColor=0b0f1a)
+![Version](https://img.shields.io/badge/version-2.1.2-8b5cf6?style=flat-square&labelColor=0b0f1a)
 ![Tests](https://img.shields.io/badge/tests-230%20passing-3ef0c0?style=flat-square&labelColor=0b0f1a)
 ![Engine](https://img.shields.io/badge/Volatility-3.2.28.2-5d6890?style=flat-square&labelColor=0b0f1a)
 ![Network](https://img.shields.io/badge/network-offline%20by%20default-5d6890?style=flat-square&labelColor=0b0f1a)
@@ -51,7 +51,7 @@ Risk score with gauge, process, network and memory cards, the process tree with 
 
 <img src="docs/screenshots/plugins-ar.png" alt="Plugin library" width="100%" />
 
-The allow-listed Volatility 3 plugin library, grouped by category, locked or unlocked per scan profile. The **needs symbols** badge marks the 31/32 library plugins that resolve kernel structures; the **raw only** badge counts the 19/32 library plugins whose output is stored under `raw/` but not parsed into typed rows. Plugin names are never typed by the user. Only exact allow-listed names reach the engine.
+The allow-listed Volatility 3 plugin library, grouped by category, locked or unlocked per scan profile. The **needs symbols** badge marks the 31/32 library plugins that resolve kernel structures; the **raw only** badge counts the 17/32 library plugins whose output is stored under `raw/` but not parsed into typed rows. Plugin names are never typed by the user. Only exact allow-listed names reach the engine.
 
 ### 4. Reports
 
@@ -76,7 +76,7 @@ Memory forensics is often a folder of shell history, screenshots and a hand-buil
 | | |
 |:--|:--|
 | **Acquire** | SHA-256 with progress, re-verified before export. One workspace folder per case. Symbols downloaded once, then fully offline. |
-| **Analyse** | 34 allow-listed plugin ids (32 library plugins plus 2 YARA scanners). 13 library plugins have typed row parsers; the rest are explicitly marked **raw only** (stored under `raw/`, not analyzed) and never read as a clean result. Parallel or serial runs, per-plugin timeout, hard kill of the process tree. YARA over the whole address space or raw segments, capped and **flagged**, never silently truncated. |
+| **Analyse** | 34 allow-listed plugin ids (32 library plugins plus 2 YARA scanners). 15 library plugins have typed row parsers; the rest are explicitly marked **raw only** (stored under `raw/`, not analyzed) and never read as a clean result. Parallel or serial runs, per-plugin timeout, hard kill of the process tree. YARA over the whole address space or raw segments, capped and **flagged**, never silently truncated. |
 | **Correlate** | Seven investigation questions answered from stored results, with `unknown`/not-analyzed when the plugin did not run or ran raw-only. Injection lab (RWX, hidden and unlinked modules) in one scored list. `.evtx` linked to PIDs, with PID reuse marked *before-process*. MITRE ATT&CK mapping. IOC and full-text search, Arabic included. |
 | **Report** | Three templates, DOCX, PDF, JSON, STIX 2.1 and MISP, generated locally. |
 | **Hand over** | Audit trail chained by SHA-256, a seal that freezes the case and binds the report list, image hash and run provenance, and a package with chain, seal, runs and reports. `vexora-verify` recomputes everything with no database, engine or network. |
@@ -87,7 +87,7 @@ Memory forensics is often a folder of shell history, screenshots and a hand-buil
 
 <img src="docs/brand/flow.svg" width="100%" alt="Case flow from image to third-party verification" />
 
-The gate is enforced before every plugin run, not only once at startup. The engine manifest is signed with a release key pinned in the binary; an unsigned or rewritten manifest is refused before its file list is trusted. If one byte of `engine/` changes, verification names the file and every run is refused until the engine is rebuilt and signed with the release key.
+The gate is enforced before every engine start, not only once at startup. The engine manifest is signed with a release key pinned in the binary; an unsigned or rewritten manifest is refused before its file list is trusted. If one byte of `engine/` changes, verification names the file and every run is refused until the engine is rebuilt and signed with the release key. Python bytecode is not trusted either: `__pycache__` folders are deleted before every run, none are written, and any other `.pyc` is refused.
 
 ```text
 Scan stopped: bundled engine files do not match the manifest (modified 1 · missing 0 · extra 0).
@@ -143,7 +143,7 @@ A claim without a test is not a result, so these are listed plainly.
 - Installation on a clean VM (no WebView2, Rust or Node)
 - Browserless mode and case-archive restore
 - A real handover: sealing a live case and opening its package on another machine
-- **Who** sealed it. The seal is signed with an Ed25519 key created on this machine and the package carries its public key, so re-sealing a copy elsewhere is detectable; the signature does not name the examiner (there is no certificate or identity behind the key)
+- **Who** sealed it. The seal is signed by default with an Ed25519 key created on this machine and the package carries its public key, so re-sealing a copy elsewhere is detectable; the signature does not name the examiner (there is no certificate or identity behind the key)
 
 </details>
 

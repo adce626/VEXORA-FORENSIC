@@ -57,7 +57,7 @@ jobs:
       - name: Engine sanity
         shell: powershell
         run: |
-          ./engine/python/python.exe ./engine/vol.py -q -h
+          ./engine/python/python.exe -B ./engine/vol.py -q -h
           if ($LASTEXITCODE -ne 0) { throw "the bundled engine did not start" }
 
       - name: Install frontend dependencies
@@ -98,6 +98,12 @@ jobs:
 
       - name: Rust dependency audit (cargo)
         working-directory: src-tauri
+        run: cargo audit --color never
+
+      # vexora-verify has its own lockfile and opens packages from other people,
+      # so its libraries are checked too.
+      - name: Verifier dependency audit (cargo)
+        working-directory: verify
         run: cargo audit --color never
 
       # i18n and the IPC bridge; no Tauri runtime needed.

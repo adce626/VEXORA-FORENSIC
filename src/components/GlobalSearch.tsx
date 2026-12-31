@@ -113,14 +113,14 @@ export function GlobalSearch() {
             border: "1px solid var(--line-3)",
             background: "var(--well)",
             color: "var(--ink)",
-            fontSize: 14,
+            fontSize: "var(--fs-md)",
           }}
         />
         <div style={{ marginTop: 10, maxHeight: "50vh", overflowY: "auto", display: "flex", flexDirection: "column", gap: 6 }}>
           {loading ? (
-            <div style={{ color: "var(--ink-3)", fontSize: 12 }}>{t(lang, "searching")}</div>
+            <div style={{ color: "var(--ink-3)", fontSize: "var(--fs-sm)" }}>{t(lang, "searching")}</div>
           ) : results.length === 0 ? (
-            <div style={{ color: "var(--ink-3)", fontSize: 12 }}>{query.trim() ? (t(lang, "no-results")) : (t(lang, "type-to-search"))}</div>
+            <div style={{ color: "var(--ink-3)", fontSize: "var(--fs-sm)" }}>{query.trim() ? (t(lang, "no-results")) : (t(lang, "type-to-search"))}</div>
           ) : (
             results.map((r, i) => (
               <button
@@ -143,7 +143,7 @@ export function GlobalSearch() {
                   cursor: "pointer",
                 }}
               >
-                <div style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12 }}>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", fontSize: "var(--fs-sm)" }}>
                   <span style={{ padding: "2px 8px", borderRadius: 99, background: "#1A2443", color: "var(--ink-2)" }}>
                     {kindLabel[r.kind] ?? r.kind}
                   </span>
@@ -152,14 +152,14 @@ export function GlobalSearch() {
                   </span>
                   <b style={{ marginInlineStart: "auto" }}>{r.title}</b>
                 </div>
-                <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)", overflowWrap: "anywhere" }}>
+                <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ink-4)", overflowWrap: "anywhere" }}>
                   {r.detail}
                 </div>
               </button>
             ))
           )}
         </div>
-        <div style={{ marginTop: 8, fontSize: 11, color: "var(--ink-4)" }}>
+        <div style={{ marginTop: 8, fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}>
           {t(lang, "ctrl-k-to-open-esc-to-close")}
         </div>
       </div>

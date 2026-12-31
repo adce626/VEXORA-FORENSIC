@@ -1,4 +1,5 @@
-import { t } from "../i18n";
+import { TONE_COLOR } from "../lib/tone";
+import { ltr, t } from "../i18n";
 import { useEffect, useState } from "react";
 import { useStore } from "../state/store";
 import {
@@ -30,6 +31,13 @@ const TEMPLATES: { id: Tpl; key: string; descKey: string; titleKey: string }[] =
   { id: "tech", key: "tpl-tech", descKey: "tpl-tech-desc", titleKey: "tpl-tech-title" },
   { id: "custody", key: "tpl-custody", descKey: "tpl-custody-desc", titleKey: "tpl-custody-title" },
 ];
+
+/** Badge colours on the white report preview; zero stays neutral. */
+const PAPER_QUIET = { background: "#E3E8F5", color: "#3A4466" };
+const PAPER_TONE: Record<string, typeof PAPER_QUIET> = {
+  high: { background: "#FFE1E5", color: "#9C1530" },
+  sus: { background: "#FFEFD0", color: "#7A4A00" },
+};
 
 export function ReportsPage({ data }: { data: CaseData | null }) {
   const { lang, settings } = useStore();
@@ -84,6 +92,8 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
     }
   };
   const [reason, setReason] = useState("");
+  // Signing is the default for every case; turning it off lasts for one seal.
+  const [signSeal, setSignSeal] = useState(true);
   const [sealBusy, setSealBusy] = useState(false);
   const [sealError, setSealError] = useState<string | null>(null);
 
@@ -96,17 +106,28 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
     return () => unlisten?.();
   }, []);
 
-  // Chain health and seal state are read from the case itself, not cached.
+  // Chain health and seal state are read from the case itself, not cached. The
+  // app rebuilds `data` on every render, so the effect follows the case id and
+  // the exports made here, which add reports and chain entries.
+  const caseId = data?.id;
+  useEffect(() => setSignSeal(true), [caseId]);
   useEffect(() => {
-    if (!data) {
+    if (!caseId) {
       setSealInfo(null);
       return;
     }
-    const id = data.id;
-    void sealState(id)
-      .then(setSealInfo)
-      .catch(() => setSealInfo(null));
-  }, [data]);
+    let cancelled = false;
+    void sealState(caseId)
+      .then((info) => {
+        if (!cancelled) setSealInfo(info);
+      })
+      .catch(() => {
+        if (!cancelled) setSealInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [caseId, exported, pkg, checkpoint]);
 
   const refreshChain = async () => {
     if (!data) return;
@@ -134,7 +155,8 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
     setSealBusy(true);
     setSealError(null);
     try {
-      setSealInfo(await sealCase(data.id));
+      setSealInfo(await sealCase(data.id, signSeal));
+      setSignSeal(true);
     } catch (e) {
       setSealError(String(e));
     } finally {
@@ -245,15 +267,15 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
                 >
                   <b>{t(lang, item.key)}</b>
                   <br />
-                  <span style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, item.descKey)}</span>
+                  <span style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>{t(lang, item.descKey)}</span>
                 </button>
               );
             })}
           </div>
 
-          <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12 }}>
+          <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: "var(--fs-sm)" }}>
             {t(lang, "report-language")}
-            <select value={reportLang} onChange={(e) => setReportLang(e.currentTarget.value as "ar" | "en")} style={{ padding: "4px 8px", borderRadius: 8 }}>
+            <select value={reportLang} onChange={(e) => setReportLang(e.currentTarget.value as "ar" | "en")} style={{ padding: "4px 8px", borderRadius: 8, background: "var(--panel)", color: "var(--ink)", border: "1px solid var(--line-3)" }}>
               <option value="ar">العربية</option>
               <option value="en">English</option>
             </select>
@@ -298,7 +320,7 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
               <span>
                 {t(lang, "full-image-hash-verification")}
                 <br />
-                <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
+                <span style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>
                   {t(lang, "re-hashes-the-image-at-export-time-slow-on-large")}
                 </span>
               </span>
@@ -330,7 +352,7 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 6, borderTop: "1px solid var(--line-2)", paddingTop: 10 }}>
-            <div style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "interchange-formats")}</div>
+            <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>{t(lang, "interchange-formats")}</div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
               {([
                 { fmt: "stix" as ExportFormat, label: t(lang, "stix-bundle") },
@@ -349,11 +371,11 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
                 </button>
               ))}
             </div>
-            <div style={{ fontSize: 11, color: "var(--ink-4)" }}>{t(lang, "stix-misp-hint")}</div>
+            <div style={{ fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}>{t(lang, "stix-misp-hint")}</div>
           </div>
           {exporting && hashPercent !== null ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <div style={{ fontSize: 11, color: "var(--ink-3)" }}>
+              <div style={{ fontSize: "var(--fs-xs)", color: "var(--ink-3)" }}>
                 {t(lang, "verifying-image-hash")} {Math.round(hashPercent)}%
               </div>
               <div
@@ -370,19 +392,19 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
           {exported ? (
             <div
               role="status"
-              style={{ padding: 12, borderRadius: 12, background: "#0F2C29", border: "1px solid #225E52", fontSize: 12 }}
+              style={{ padding: 12, borderRadius: 12, background: "#0F2C29", border: "1px solid #225E52", fontSize: "var(--fs-sm)" }}
             >
               <b style={{ color: "var(--accent-text)" }}>{t(lang, "exported")}</b>
-              <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "#9FF5DA", overflowWrap: "anywhere", marginTop: 4 }}>
+              <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "#9FF5DA", overflowWrap: "anywhere", marginTop: 4 }}>
                 {exported.path}
               </div>
-              <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)", overflowWrap: "anywhere" }}>
+              <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ink-4)", overflowWrap: "anywhere" }}>
                 {exported.bytes} bytes · sha256 {exported.sha256.slice(0, 16)}…
               </div>
             </div>
           ) : null}
           {exportError ? (
-            <div role="alert" style={{ padding: 12, borderRadius: 12, background: "#2A1218", border: "1px solid #6B2C3E", fontSize: 12, color: "#FF9DA8", lineHeight: 1.7 }}>
+            <div role="alert" style={{ padding: 12, borderRadius: 12, background: "#2A1218", border: "1px solid #6B2C3E", fontSize: "var(--fs-sm)", color: "var(--danger-2)", lineHeight: 1.7 }}>
               {exportError}
             </div>
           ) : null}
@@ -406,17 +428,17 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
         >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, paddingBottom: 14, borderBottom: "4px solid #121A33" }}>
             <div>
-              <div style={{ fontSize: 22, fontWeight: 700 }}>{t(lang, current.titleKey)}</div>
-              <div style={{ fontSize: 13, color: "#4A5578" }}>{data ? `${data.id} · ${data.image}` : `${t(lang, "case-3")} — · —`}</div>
+              <div style={{ fontSize: "var(--fs-xl)", fontWeight: 700 }}>{t(lang, current.titleKey)}</div>
+              <div style={{ fontSize: "var(--fs-md)", color: "#4A5578" }}>{data ? `${data.id} · ${data.image}` : `${t(lang, "case-3")} — · —`}</div>
             </div>
-            <span style={{ padding: "6px 14px", borderRadius: 99, background: "#FFE1E5", color: "#9C1530", fontWeight: 700 }}>
+            <span style={{ padding: "6px 14px", borderRadius: 99, fontWeight: 700, ...PAPER_TONE[data?.level ?? ""] ?? PAPER_QUIET }}>
               {data?.score !== null && data ? `${data.score} · ${data.scoreLevel}` : t(lang, "no-results-2")}
             </span>
           </div>
 
           <section>
             <h3 className="fs-h3">{t(lang, "summary")}</h3>
-            <p style={{ margin: 0, fontSize: 14 }}>
+            <p style={{ margin: 0, fontSize: "var(--fs-md)" }}>
               {data
                 ? t(lang, "report-summary", {
                     rules: data.rulesCount ?? "—",
@@ -428,7 +450,7 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
             </p>
           </section>
 
-          <section style={{ fontSize: 13 }}>
+          <section style={{ fontSize: "var(--fs-md)" }}>
             <h3 className="fs-h3">{t(lang, "evidence-integrity")}</h3>
             <div dir="ltr" style={{ fontFamily: "var(--mono)", textAlign: lang === "ar" ? "right" : "left" }}>
               SHA-256: {data?.sha256 ?? "—"}
@@ -448,7 +470,7 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
               <h3 className="fs-h3">{t(lang, "process-chain")}</h3>
               <div
                 dir="ltr"
-                style={{ padding: 12, borderRadius: 8, background: "#E6EBF8", fontFamily: "var(--mono)", fontSize: 13 }}
+                style={{ padding: 12, borderRadius: 8, background: "#E6EBF8", fontFamily: "var(--mono)", fontSize: "var(--fs-md)" }}
               >
                 {data?.procs.length
                   ? data.procs
@@ -465,21 +487,21 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
             <section>
               <h3 className="fs-h3">{t(lang, "candidate-att-ck-techniques-needs-review")}</h3>
               {data?.attack.length ? (
-                <ul style={{ margin: 0, paddingInlineStart: 18, fontSize: 13, display: "flex", flexDirection: "column", gap: 8 }}>
+                <ul style={{ margin: 0, paddingInlineStart: 18, fontSize: "var(--fs-md)", display: "flex", flexDirection: "column", gap: 8 }}>
                   {data.attack.map((a) => (
                     <li key={a.id}>
                       <span dir="ltr" style={{ fontFamily: "var(--mono)", fontWeight: 700 }}>
                         {a.id}
                       </span>{" "}
                       {a.name} · {a.tactic}
-                      <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 12, color: "#4A5578", textAlign: lang === "ar" ? "right" : "left" }}>
+                      <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-sm)", color: "#4A5578", textAlign: lang === "ar" ? "right" : "left" }}>
                         {a.evidence.join(" | ")}
                       </div>
                     </li>
                   ))}
                 </ul>
               ) : (
-                <p style={{ margin: 0, fontSize: 13, color: "#4A5578" }}>
+                <p style={{ margin: 0, fontSize: "var(--fs-md)", color: "#4A5578" }}>
                   {t(lang, "no-card-is-shown-without-plugin-evidence")}
                 </p>
               )}
@@ -489,13 +511,13 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
           {ioc ? (
             <section>
               <h3 className="fs-h3">{t(lang, "indicators")}</h3>
-              <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 13, textAlign: lang === "ar" ? "right" : "left" }}>
+              <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-md)", textAlign: lang === "ar" ? "right" : "left" }}>
                 {data?.net.filter((n) => n.suspicious).map((n) => `${n.foreign}:${n.foreignPort}`).join(" · ") || "—"}
               </div>
             </section>
           ) : null}
 
-          <footer style={{ paddingTop: 12, borderTop: "1px solid #C5CDE3", fontSize: 13, color: "#4A5578" }}>
+          <footer style={{ paddingTop: 12, borderTop: "1px solid #C5CDE3", fontSize: "var(--fs-md)", color: "#4A5578" }}>
             {t(lang, "analyst")}
             {settings.analyst || (t(lang, "analyst-2"))} · {t(lang, "time-zone")}
             {settings.timezone}
@@ -509,17 +531,17 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
       >
         <div>
           <h2 className="fs-h2" style={{ margin: 0 }}>{t(lang, "readiness")}</h2>
-          <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--ink-3)" }}>
+          <p style={{ margin: "4px 0 0", fontSize: "var(--fs-md)", color: "var(--ink-3)" }}>
             {t(lang, "readiness-sub")}
           </p>
         </div>
 
         {sealInfo ? (
           <>
-            <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "baseline", fontSize: 13 }}>
+            <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "baseline", fontSize: "var(--fs-md)" }}>
               <span>
                 <b>{t(lang, "audit-chain")}: </b>
-                <span style={{ color: sealInfo.chainOk ? "var(--accent-text)" : "#FF9DA8" }}>
+                <span style={{ color: sealInfo.chainOk ? "var(--ok)" : "var(--danger-2)" }}>
                   {sealInfo.chainOk
                     ? t(lang, "chain-ok", { n: sealInfo.chainEntries })
                     : t(lang, "chain-broken", { id: sealInfo.brokenAt ?? 0 })}
@@ -541,27 +563,31 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
               </button>
             </div>
             <div
-              dir="ltr"
-              style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)", overflowWrap: "anywhere" }}
+              style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ink-4)", overflowWrap: "anywhere" }}
             >
-              {t(lang, "chain-head")}: {sealInfo.chainHead.slice(0, 32)}…
+              {t(lang, "chain-head")}: <span dir="ltr">{`${sealInfo.chainHead.slice(0, 32)}…`}</span>
             </div>
 
-            <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "baseline", fontSize: 13 }}>
+            <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "baseline", fontSize: "var(--fs-md)" }}>
               <span>
                 {sealInfo.sealed && sealInfo.sealedUtc
-                  ? t(lang, "case-sealed", { utc: sealInfo.sealedUtc })
+                  ? t(lang, "case-sealed", { utc: ltr(sealInfo.sealedUtc) })
                   : t(lang, "case-not-sealed")}
               </span>
               {sealInfo.sealed ? (
-                <span style={{ color: sealInfo.reportsMatch ? "var(--accent-text)" : "#FF9DA8" }}>
+                <span style={{ color: sealInfo.reportsMatch ? "var(--ok)" : "var(--danger-2)" }}>
                   {sealInfo.reportsMatch
                     ? t(lang, "reports-match")
                     : t(lang, "reports-changed")}
                 </span>
               ) : null}
+              {sealInfo.sealed ? (
+                <span style={{ color: sealInfo.signature ? "var(--ok)" : TONE_COLOR.warn }}>
+                  {t(lang, sealInfo.signature ? "seal-signed" : "seal-unsigned")}
+                </span>
+              ) : null}
               {sealInfo.sealed && sealInfo.sealHashMatches !== null ? (
-                <span style={{ color: sealInfo.sealHashMatches ? "var(--accent-text)" : "#FF9DA8" }}>
+                <span style={{ color: sealInfo.sealHashMatches ? "var(--ok)" : "var(--danger-2)" }}>
                   {sealInfo.sealHashMatches
                     ? t(lang, "seal-hash-matches")
                     : t(lang, "seal-hash-mismatch")}
@@ -569,8 +595,8 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
               ) : null}
             </div>
             {sealInfo.sealed && sealInfo.sealHash ? (
-              <div dir="ltr" style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--ink-4)" }}>
-                {t(lang, "seal-hash")}: {sealInfo.sealHash.slice(0, 32)}…
+              <div style={{ fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ink-4)" }}>
+                {t(lang, "seal-hash")}: <span dir="ltr">{`${sealInfo.sealHash.slice(0, 32)}…`}</span>
               </div>
             ) : null}
 
@@ -585,9 +611,18 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
                 >
                   {t(lang, "seal-now")}
                 </button>
-                <span style={{ fontSize: 12, color: "var(--ink-4)" }}>
+                <span style={{ fontSize: "var(--fs-sm)", color: "var(--ink-4)" }}>
                   {sealInfo.reports.length ? "" : t(lang, "seal-needs-report")}
                 </span>
+                <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: "var(--fs-sm)" }}>
+                  <input type="checkbox" checked={signSeal} onChange={(e) => setSignSeal(e.target.checked)} />
+                  {t(lang, "seal-sign")}
+                </label>
+                {signSeal ? null : (
+                  <div style={{ flexBasis: "100%", fontSize: "var(--fs-sm)", color: TONE_COLOR.warn }}>
+                    {t(lang, "seal-unsigned-warning")}
+                  </div>
+                )}
               </div>
             ) : (
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -610,15 +645,15 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
             )}
 
             {checkpoint ? (
-              <div dir="ltr" style={{ fontSize: 12, color: "var(--accent-text)", overflowWrap: "anywhere" }}>
+              <div style={{ fontSize: "var(--fs-sm)", color: "var(--accent-text)", overflowWrap: "anywhere" }}>
                 {t(lang, "checkpoint-done", {
                   entries: checkpoint.globalEntries,
-                  path: checkpoint.path,
+                  path: ltr(checkpoint.path),
                 })}
               </div>
             ) : null}
             {pkg ? (
-              <div style={{ fontSize: 12, color: "var(--accent-text)", overflowWrap: "anywhere" }}>
+              <div style={{ fontSize: "var(--fs-sm)", color: "var(--accent-text)", overflowWrap: "anywhere" }}>
                 <div dir="ltr" style={{ fontFamily: "var(--mono)" }}>{pkg.path}</div>
                 {t(lang, "package-done", {
                   files: pkg.files,
@@ -636,7 +671,7 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
               </button>
             </div>
             {verifyRes ? (
-              <div style={{ fontSize: 12, marginTop: 6, color: verifyRes.ok ? "var(--accent-text)" : "#FF9DA8" }}>
+              <div style={{ fontSize: "var(--fs-sm)", marginTop: 6, color: !verifyRes.ok ? "var(--danger-2)" : verifyRes.unsigned ? TONE_COLOR.warn : "var(--ok)" }}>
                 {verifyRes.message}
                 {verifyRes.missing.length
                   ? ` · ${t(lang, "missing-files")}: ${verifyRes.missing.join(", ")}`
@@ -645,9 +680,9 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
                   ? ` · ${t(lang, "extra-files")}: ${verifyRes.extra.join(", ")}`
                   : ""}
                 {verifyRes.checks.length ? (
-                  <div style={{ marginTop: 4, color: "var(--ink-3)", fontSize: 11 }}>
+                  <div style={{ marginTop: 4, color: "var(--ink-3)", fontSize: "var(--fs-xs)" }}>
                     {verifyRes.checks.map((c) => (
-                      <div key={c.name} style={{ color: c.ok ? "var(--ink-3)" : "#FF9DA8" }}>
+                      <div key={c.name} style={{ color: c.ok ? "var(--ink-3)" : "var(--danger-2)" }}>
                         {c.ok ? "✔" : "✘"} {c.name}: {c.detail}
                       </div>
                     ))}
@@ -656,15 +691,15 @@ export function ReportsPage({ data }: { data: CaseData | null }) {
               </div>
             ) : null}
             {restoreRes ? (
-              <div style={{ fontSize: 12, marginTop: 6, color: "var(--accent-text)" }}>
+              <div style={{ fontSize: "var(--fs-sm)", marginTop: 6, color: "var(--accent-text)" }}>
                 {t(lang, "archive-restored", { id: restoreRes.caseId, files: restoreRes.files })}
               </div>
             ) : null}
-            {archiveError ? <div style={{ fontSize: 12, color: "#FF9DA8" }}>{archiveError}</div> : null}
-            {sealError ? <div style={{ fontSize: 12, color: "#FF9DA8" }}>{sealError}</div> : null}
+            {archiveError ? <div style={{ fontSize: "var(--fs-sm)", color: "var(--danger-2)" }}>{archiveError}</div> : null}
+            {sealError ? <div style={{ fontSize: "var(--fs-sm)", color: "var(--danger-2)" }}>{sealError}</div> : null}
           </>
         ) : (
-          <div style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "no-open-case")}</div>
+          <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>{t(lang, "no-open-case")}</div>
         )}
       </section>
     </div>

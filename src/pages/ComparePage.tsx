@@ -9,22 +9,22 @@ import { EmptyState } from "../components/Bits";
 function DiffTable({ title, items, ar }: { title: string; items: DiffItem[]; ar: boolean }) {
   const lang = ar ? "ar" : "en";
   const color = (s: string) =>
-    s === "added" ? "var(--accent-text)" : s === "removed" ? "#FF9DA8" : "var(--amber-2)";
+    s === "added" ? "var(--accent-text)" : s === "removed" ? "var(--danger-2)" : "var(--amber-2)";
   const label = (s: string) =>
     s === "added" ? (t(lang, "added")) : s === "removed" ? (t(lang, "removed")) : t(lang, "changed");
   return (
     <section style={{ padding: 16, borderRadius: "var(--r-xl)", background: "var(--card)", border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <h2 className="fs-h2">{title}</h2>
-        <span style={{ fontSize: 12, color: "var(--ink-3)" }}>
+        <span style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>
           {items.length} {t(lang, "diffs")}
         </span>
       </div>
       {items.length === 0 ? (
-        <div style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "no-differences")}</div>
+        <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>{t(lang, "no-differences")}</div>
       ) : (
         <div className="table-wrap">
-          <table dir="ltr" style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--mono)", fontSize: 12, textAlign: "left" }}>
+          <table dir="ltr" style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--mono)", fontSize: "var(--fs-sm)", textAlign: "left" }}>
             <thead>
               <tr style={{ color: "var(--ink-4)" }}>
                 <th className="th">{t(lang, "status-2")}</th>
@@ -92,14 +92,14 @@ export function ComparePage() {
     }
   };
 
-  const selectStyle = { padding: "6px 10px", borderRadius: 8, border: "1px solid var(--line-3)", background: "var(--well)", color: "var(--ink)", fontSize: 12, minWidth: 220 };
+  const selectStyle = { padding: "6px 10px", borderRadius: 8, border: "1px solid var(--line-3)", background: "var(--well)", color: "var(--ink)", fontSize: "var(--fs-sm)", minWidth: 220 };
 
   return (
     <div className="fs-page tight">
       <header className="fs-between" style={{ gap: 14 }}>
         <div>
           <h1 className="fs-h1 sm">{t(lang, "memory-image-comparison")}</h1>
-          <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
+          <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>
             {t(lang, "show-new-processes-services-and-connections-matc")}
           </div>
         </div>
@@ -107,13 +107,13 @@ export function ComparePage() {
 
       <section style={{ padding: 16, borderRadius: "var(--r-xl)", background: "var(--card)", border: "1px solid var(--line-2)", display: "flex", flexDirection: "column", gap: 10 }}>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-          <label style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "baseline-before-reference")}</label>
+          <label style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>{t(lang, "baseline-before-reference")}</label>
           <select value={baseId} onChange={(e) => setBaseId(e.target.value)} style={selectStyle}>
             {cases.map((c) => (
               <option key={c.id} value={c.id}>{c.id} · {c.imageName}</option>
             ))}
           </select>
-          <label style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "target-after-suspicious")}</label>
+          <label style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>{t(lang, "target-after-suspicious")}</label>
           <select value={targetId} onChange={(e) => setTargetId(e.target.value)} style={selectStyle}>
             {cases.map((c) => (
               <option key={c.id} value={c.id}>{c.id} · {c.imageName}</option>
@@ -123,15 +123,15 @@ export function ComparePage() {
             {busy ? (t(lang, "running")) : t(lang, "compare")}
           </button>
         </div>
-        {error ? <div style={{ color: "#FF9DA8", fontSize: 12 }}>{error}</div> : null}
+        {error ? <div style={{ color: "var(--danger-2)", fontSize: "var(--fs-sm)" }}>{error}</div> : null}
         {cases.length < 2 ? (
-          <div style={{ fontSize: 12, color: "var(--ink-3)" }}>{t(lang, "need-at-least-two-cases")}</div>
+          <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>{t(lang, "need-at-least-two-cases")}</div>
         ) : null}
       </section>
 
       {result ? (
         <>
-          <div style={{ fontSize: 12, color: "var(--ink-3)" }}>
+          <div style={{ fontSize: "var(--fs-sm)", color: "var(--ink-3)" }}>
             {result.baselineImage} → {result.targetImage} ·{" "}
             {t(lang, "procs")} {result.processes.length} · {t(lang, "conns")} {result.connections.length} · {t(lang, "tasks")} {result.tasks.length}
           </div>

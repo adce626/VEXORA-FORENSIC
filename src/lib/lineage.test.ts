@@ -42,6 +42,30 @@ describe("buildLineage", () => {
     expect(report.rows[0].evidence).toContain("Windows starts svchost.exe under services.exe");
   });
 
+  it("judges the parent of dwm.exe by the Windows version", () => {
+    const under = (parent: string) => [
+      proc({ pid: 848, ppid: 4, name: parent, created: utc(0) }),
+      proc({ pid: 1992, ppid: 848, name: "dwm.exe", created: utc(30) }),
+    ];
+    const signals = (parent: string, os?: string | null) =>
+      buildLineage(under(parent), os).rows.filter((r) => r.pid === 1992).map((r) => r.signal);
+    // Up to Windows 7 a service inside svchost.exe starts it.
+    expect(signals("svchost.exe", "Windows NT 6.1")).toEqual([]);
+    expect(signals("svchost.exe", "Windows NT 6.0")).toEqual([]);
+    expect(signals("winlogon.exe", "Windows NT 6.1")).toEqual(["wrong-parent"]);
+    expect(signals("svchost.exe", "7601.24214.x86fre.win7sp1_ldr")).toEqual([]);
+    // From Windows 8 on it is winlogon.exe.
+    expect(signals("svchost.exe", "Windows NT 6.2")).toEqual(["wrong-parent"]);
+    expect(signals("svchost.exe", "Windows NT 10.0")).toEqual(["wrong-parent"]);
+    expect(signals("winlogon.exe", "Windows NT 10.0")).toEqual([]);
+    expect(signals("svchost.exe", "22000.1.amd64fre.co_release")).toEqual(["wrong-parent"]);
+    // Version not read: both are possible, and anything else is still wrong.
+    expect(signals("svchost.exe", null)).toEqual([]);
+    expect(signals("winlogon.exe")).toEqual([]);
+    expect(signals("explorer.exe", null)).toEqual(["wrong-parent"]);
+    expect(signals("explorer.exe", "Windows NT 6.1")).toEqual(["wrong-parent"]);
+  });
+
   it("calls a parent that appeared later a reused number, not an alert", () => {
     const report = buildLineage([
       proc({ pid: 480, ppid: 4, name: "csrss.exe", created: utc(0) }),

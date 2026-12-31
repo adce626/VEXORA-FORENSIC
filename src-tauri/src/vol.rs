@@ -690,6 +690,10 @@ pub(crate) fn run_captured(
 
 fn hidden_command(engine: &Engine) -> Command {
     let mut cmd = Command::new(&engine.program);
+    if !engine.prefix.is_empty() {
+        // A Python engine: never leave bytecode the signed manifest cannot cover.
+        cmd.arg("-B");
+    }
     cmd.args(&engine.prefix)
         .env("PYTHONUTF8", "1")
         .env("PYTHONIOENCODING", "utf-8")
@@ -822,10 +826,45 @@ fn rel_of(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+/// Everything but the manifest itself. Bytecode counts too: Python runs a
+/// `.pyc` without comparing it to the source file the manifest vouches for.
 fn shipped_file(rel: &str) -> bool {
     rel != "manifest.json"
-        && !rel.split('/').any(|part| part == "__pycache__")
-        && !rel.ends_with(".pyc")
+}
+
+/// Deletes every `__pycache__` under the engine. The caches are derived from
+/// the verified sources, are never signed, and are left by older versions of
+/// the app; Python simply recompiles without them.
+fn remove_bytecode_caches(dir: &Path) -> Result<(), String> {
+    // The startup check and a scan may both get here at once.
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    remove_caches_under(dir)
+}
+
+fn remove_caches_under(dir: &Path) -> Result<(), String> {
+    let failed = |path: &Path, e: std::io::Error| {
+        format!(
+            "تعذر حذف ملفات Python المؤقتة من مجلد المحرك {}: {e}. \
+             شغّل VEXORA مرة واحدة كمسؤول ليحذفها، أو احذف مجلدات __pycache__ من مجلد المحرك يدوياً.",
+            path.display()
+        )
+    };
+    for entry in std::fs::read_dir(dir).map_err(|e| failed(dir, e))? {
+        let entry = entry.map_err(|e| failed(dir, e))?;
+        // `file_type` does not follow links, so nothing outside the engine
+        // folder is ever touched.
+        if !entry.file_type().map_err(|e| failed(dir, e))?.is_dir() {
+            continue;
+        }
+        let path = entry.path();
+        if entry.file_name() == "__pycache__" {
+            std::fs::remove_dir_all(&path).map_err(|e| failed(&path, e))?;
+        } else {
+            remove_caches_under(&path)?;
+        }
+    }
+    Ok(())
 }
 
 fn collect_shipped(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
@@ -835,9 +874,7 @@ fn collect_shipped(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<()
         let entry = entry.map_err(|e| format!("تعذر قراءة {}: {e}", dir.display()))?;
         let path = entry.path();
         if path.is_dir() {
-            if entry.file_name() != "__pycache__" {
-                collect_shipped(root, &path, out)?;
-            }
+            collect_shipped(root, &path, out)?;
         } else if shipped_file(&rel_of(root, &path)) {
             out.push(path);
         }
@@ -968,7 +1005,8 @@ pub fn verify_bundled_in_background() {
 }
 
 fn check_integrity(engine: &Engine) -> IntegrityReport {
-    match verify_engine(Path::new(&engine.label)) {
+    let dir = Path::new(&engine.label);
+    match remove_bytecode_caches(dir).and_then(|()| verify_engine(dir)) {
         Ok(report) => report,
         Err(e) => IntegrityReport {
             ok: false,
@@ -1052,6 +1090,7 @@ fn check_engine_dir(dir: &Path, pubkey_hex: &str) -> Result<(), String> {
     };
     let (aggregate, signature, _) =
         read_signed_manifest(dir, pubkey_hex).map_err(|e| format!("تم إيقاف الفحص: {e}"))?;
+    remove_bytecode_caches(dir).map_err(|e| format!("تم إيقاف الفحص: {e}"))?;
     let snapshot = stat_snapshot(dir).map_err(|e| format!("تم إيقاف الفحص: {e}"))?;
     let mut guard = GATE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(cache) = guard.as_ref() {
@@ -1131,13 +1170,14 @@ pub fn engine_id(engine: &Engine) -> String {
     }
 }
 
-/// Runs a short engine helper with bounded output and a hard timeout, killing
+/// Runs a short engine helper, behind the same gate as a scan, with bounded output and a hard timeout, killing
 /// its process tree if it hangs.
 fn capture_helper(
     engine: &Engine,
     args: &[&str],
     timeout: Duration,
 ) -> Result<CapturedRun, String> {
+    integrity_gate(engine)?;
     let mut cmd = hidden_command(engine);
     cmd.args(args);
     let out = run_captured(&mut cmd, timeout, None)?;
@@ -1233,7 +1273,13 @@ pub fn discover_plugins(configured: &str) -> Result<PluginDiscovery, String> {
 }
 
 #[tauri::command]
-pub fn vol_plugins(vol_path: String) -> Result<PluginDiscovery, String> {
+pub async fn vol_plugins(vol_path: String) -> Result<PluginDiscovery, String> {
+    tauri::async_runtime::spawn_blocking(move || vol_plugins_blocking(vol_path))
+        .await
+        .map_err(|e| format!("فشل قراءة إضافات المحرك: {e}"))?
+}
+
+fn vol_plugins_blocking(vol_path: String) -> Result<PluginDiscovery, String> {
     discover_plugins(&vol_path)
 }
 
@@ -1873,17 +1919,103 @@ mod tests {
         assert_eq!(report.added, vec!["c.txt".to_string()]);
     }
 
+    /// Python runs a cached `.pyc` in place of the source the manifest covers,
+    /// so bytecode is never "just a cache" to the verifier.
     #[test]
-    fn integrity_ignores_bytecode_caches() {
+    fn integrity_reports_bytecode_as_added() {
         let dir = fixture("fs-integrity-cache");
         std::fs::create_dir_all(dir.join("__pycache__")).unwrap();
+        std::fs::write(dir.join("__pycache__").join("a.cpython-312.pyc"), "x").unwrap();
+        std::fs::write(dir.join("sub").join("mod.pyc"), "x").unwrap();
+        let mut report = verify_fixture(&dir).unwrap();
+        assert!(!report.ok);
+        report.added.sort();
+        assert_eq!(
+            report.added,
+            vec![
+                "__pycache__/a.cpython-312.pyc".to_string(),
+                "sub/mod.pyc".to_string()
+            ]
+        );
+    }
+
+    /// A standard user cannot delete what an elevated older version left in a
+    /// read-only install, so the refusal has to say what does clear it.
+    #[cfg(windows)]
+    #[test]
+    fn a_cache_that_cannot_be_deleted_is_refused_with_the_way_out() {
+        let dir = fixture("fs-integrity-locked-cache");
+        let cache = dir.join("sub").join("__pycache__");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("b.cpython-312.pyc"), "left behind").unwrap();
+        let icacls = |path: &Path, args: &[&str]| {
+            let out = Command::new("icacls").arg(path).args(args).output();
+            assert!(out.unwrap().status.success());
+        };
+        // Everyone (S-1-1-0) loses delete and delete-child, as under Program Files.
+        icacls(&dir.join("sub"), &["/deny", "*S-1-1-0:(OI)(CI)(DE,DC)"]);
+
+        let refused = check_engine_dir(&dir, &test_pubkey_hex());
+
+        icacls(&dir.join("sub"), &["/remove:d", "*S-1-1-0"]);
+        let message = refused.unwrap_err();
+        assert!(message.contains("__pycache__"), "{message}");
+        assert!(message.contains("كمسؤول"), "{message}");
+        check_engine_dir(&dir, &test_pubkey_hex()).unwrap();
+        assert!(!cache.exists());
+    }
+
+    #[test]
+    fn gate_removes_planted_bytecode_caches_before_every_run() {
+        let dir = fixture("fs-integrity-gate-cache");
+        let key = test_pubkey_hex();
+        check_engine_dir(&dir, &key).unwrap();
+        let cache = dir.join("sub").join("__pycache__");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("b.cpython-312.pyc"), "planted").unwrap();
+
+        check_engine_dir(&dir, &key).unwrap();
+
+        assert!(!cache.exists());
+    }
+
+    #[test]
+    fn gate_refuses_sourceless_bytecode() {
+        let dir = fixture("fs-integrity-gate-pyc");
+        let key = test_pubkey_hex();
+        check_engine_dir(&dir, &key).unwrap();
+        std::fs::write(dir.join("sub").join("mod.pyc"), "planted").unwrap();
+        assert!(check_engine_dir(&dir, &key).is_err());
+    }
+
+    #[test]
+    fn engine_runs_write_no_bytecode() {
+        let Some((engine, dir)) = script_engine("no-bytecode", "") else {
+            return;
+        };
+        // A developer machine may set this globally and hide a regression.
+        std::env::remove_var("PYTHONDONTWRITEBYTECODE");
+        std::fs::write(dir.join("helper.py"), "print('{\"A\": 1}')\n").unwrap();
+        // The embeddable Python ignores the script folder, so name it.
         std::fs::write(
-            dir.join("__pycache__").join("a.cpython-312.pyc"),
-            "bytecode",
+            dir.join("fake.py"),
+            format!(
+                "import sys\nsys.path.insert(0, r'{}')\nimport helper\n",
+                dir.display()
+            ),
         )
         .unwrap();
-        let report = verify_fixture(&dir).unwrap();
-        assert!(report.ok, "{}", report.detail);
+        let out = run_plugin(
+            &engine,
+            "windows.pslist.PsList",
+            &dir.join("image.raw"),
+            &RunOpts::default(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(out.rows, 1, "{}", out.stderr);
+        assert!(!dir.join("__pycache__").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2278,6 +2410,8 @@ mod tests {
             eprintln!("skipped: no engine manifest ({})", dir.display());
             return;
         }
+        // As the gate does; an engine built or run elsewhere may carry caches.
+        remove_bytecode_caches(&dir).unwrap();
         let report = verify_engine(&dir).unwrap();
         assert!(report.ok, "{}", report.detail);
         assert!(report.checked > 100, "only {} files listed", report.checked);

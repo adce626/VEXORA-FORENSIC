@@ -84,6 +84,26 @@ const NEXT: Record<string, { ar: string; en: string }> = {
     ar: "اربط الاتصال بالعملية المصنّفة، ثم افحص استمراريته.",
     en: "Tie the connection to the flagged process, then check persistence.",
   },
+  "XV-001": {
+    ar: "قارن PsScan مع PsList لهذا الرقم، ثم افحص اتصالات العملية وذاكرتها.",
+    en: "Compare PsScan with PsList for this PID, then check its connections and memory.",
+  },
+  "LM-001": {
+    ar: "افتح المنطقة في malfind عند العنوان نفسه قبل الحكم بالحقن.",
+    en: "Look at the same address in malfind before calling it injection.",
+  },
+  "LM-002": {
+    ar: "استخرج الملف واحسب بصمته، وتحقق أنه ليس مفتوحًا كبيانات فقط.",
+    en: "Extract and hash the file, and check it is not just open as data.",
+  },
+  "LM-003": {
+    ar: "وحدة مدرجة في قائمة دون أخرى: قارن عنوانها ومسارها بملف القرص.",
+    en: "Listed in one load list but not another: compare its address and path with the file on disk.",
+  },
+  "MS-002": {
+    ar: "استخرج المنطقة بـ malfind مع --dump واحسب بصمتها، ثم قارن العنوان بنتيجة LdrModules.",
+    en: "Extract the region with malfind --dump and hash it, then compare its address with LdrModules.",
+  },
   "MS-001": {
     ar: "أكّد الحقن بقائمة وحدات العملية، لا بالحماية وحدها.",
     en: "Confirm injection with the module list, not the protection alone.",

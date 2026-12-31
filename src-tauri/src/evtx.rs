@@ -277,7 +277,7 @@ pub async fn import_evtx(app: AppHandle, input: EvtxImportInput) -> Result<EvtxI
         .map_err(|e| format!("فشل استيراد EVTX: {e}"))?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn evtx_events(
     state: State<'_, AppState>,
     case_id: String,

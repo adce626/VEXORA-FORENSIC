@@ -35,7 +35,7 @@ pub struct SymbolCache {
 }
 
 /// Read-only view of the symbol cache, used by Settings before a scan.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn symbols_cache(symbols_dir: String) -> Result<SymbolCache, String> {
     let dir = vol::symbols_dir(Some(&symbols_dir))
         .ok_or_else(|| "تعذر تحديد مجلد الرموز؛ اختر مجلداً أولاً.".to_string())?;
@@ -62,7 +62,20 @@ pub fn symbols_cache(symbols_dir: String) -> Result<SymbolCache, String> {
 
 /// Downloads the symbols an image needs and stores them in a reusable folder.
 #[tauri::command]
-pub fn prepare_symbols(
+pub async fn prepare_symbols(
+    image: String,
+    vol_path: String,
+    symbols_dir: String,
+    timeout_secs: Option<u64>,
+) -> Result<SymbolPrep, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        prepare_symbols_blocking(image, vol_path, symbols_dir, timeout_secs)
+    })
+    .await
+    .map_err(|e| format!("فشل تجهيز الرموز: {e}"))?
+}
+
+fn prepare_symbols_blocking(
     image: String,
     vol_path: String,
     symbols_dir: String,

@@ -1,7 +1,8 @@
 //! Forensic readiness: the audit chain, the case package, and the seal that
 //! freezes a case once it has been exported.
 //!
-//! The seal is signed with the analyst's Ed25519 key and binds the case, the
+//! The seal is signed with the analyst's Ed25519 key, unless the analyst turns
+//! signing off for that seal, and binds the case, the
 //! moment of sealing, the audit chain head, the image fingerprint and the
 //! exported report hashes. Packages carry a second signature over the manifest
 //! so every included file and metadata field is covered as well.
@@ -135,7 +136,7 @@ fn reports_dir(record: &CaseRecord) -> PathBuf {
 
 /// Domain separators keep a signature made for one structure from being
 /// replayed as a signature for another.
-const SEAL_HASH_DOMAIN: &str = "VEXORA-SEAL-HASH-V3";
+pub const SEAL_HASH_DOMAIN: &str = "VEXORA-SEAL-HASH-V3";
 const SEAL_DOMAIN: &str = "VEXORA-SEAL-V3";
 const PACKAGE_DOMAIN: &str = "VEXORA-PACKAGE-V2";
 const CHECKPOINT_DOMAIN: &str = "VEXORA-AUDIT-CHECKPOINT-V1";
@@ -263,6 +264,20 @@ pub fn state(conn: &Connection, case_id: &str) -> Result<SealInfo, String> {
 /// investigated rather than frozen — so both are refused with a message that
 /// says which one it is.
 pub fn seal(conn: &Connection, case_id: &str, key_dir: Option<&Path>) -> Result<SealInfo, String> {
+    // Never fall back to an unsigned seal because the key is missing: that has
+    // to be the analyst's choice, made through `seal_unsigned`.
+    let key_dir = key_dir.ok_or_else(|| "مفتاح Analyst غير متاح لتوقيع الختم.".to_string())?;
+    seal_with(conn, case_id, Some(key_dir))
+}
+
+/// Freezes a case without signing the seal. The seal still binds the reports,
+/// the runs and the image, but anyone who edits the package can recompute it,
+/// so the audit trail, the package and both checkers all say it is unsigned.
+pub fn seal_unsigned(conn: &Connection, case_id: &str) -> Result<SealInfo, String> {
+    seal_with(conn, case_id, None)
+}
+
+fn seal_with(conn: &Connection, case_id: &str, key_dir: Option<&Path>) -> Result<SealInfo, String> {
     let record =
         db::get_case(conn, case_id)?.ok_or_else(|| format!("القضية غير موجودة: {case_id}"))?;
     if record.sealed_utc.is_some() {
@@ -282,12 +297,11 @@ pub fn seal(conn: &Connection, case_id: &str, key_dir: Option<&Path>) -> Result<
         ));
     }
 
-    // Check for the signing key before touching the audit chain: a failed
-    // seal must not leave a `case.sealed` event behind without a seal.
-    let key_dir = key_dir.ok_or_else(|| "مفتاح Analyst غير متاح لتوقيع الختم.".to_string())?;
-    // Load or create the key before the audit row is written so a missing or
-    // unreadable key cannot leave a case.sealed event without a seal.
-    crate::sign::load_or_create(key_dir).map_err(|e| format!("تعذر تحميل مفتاح Analyst: {e}"))?;
+    // Load or create the key before the audit row is written, so a missing or
+    // unreadable key cannot leave a `case.sealed` event without a seal.
+    if let Some(dir) = key_dir {
+        crate::sign::load_or_create(dir).map_err(|e| format!("تعذر تحميل مفتاح Analyst: {e}"))?;
+    }
     let reports_json =
         serde_json::to_string(&reports).map_err(|e| format!("تعذر تسجيل التقارير: {e}"))?;
     let runs_hash = runs_sha256(conn, case_id)?;
@@ -298,7 +312,10 @@ pub fn seal(conn: &Connection, case_id: &str, key_dir: Option<&Path>) -> Result<
         conn,
         Some(case_id),
         "case.sealed",
-        &format!("reports={}", reports.len()),
+        &match key_dir {
+            Some(_) => format!("reports={}", reports.len()),
+            None => format!("reports={} {UNSIGNED_MARK}", reports.len()),
+        },
     )?;
     let hash = seal_hash(
         case_id,
@@ -308,8 +325,6 @@ pub fn seal(conn: &Connection, case_id: &str, key_dir: Option<&Path>) -> Result<
         &record.sha256,
         &runs_hash,
     );
-    // A sealed case must be signed. Never fall back to an unsigned seal
-    // silently: stripping the signature would otherwise make it unverifiable.
     let preimage = seal_preimage(
         case_id,
         &sealed_utc,
@@ -318,9 +333,14 @@ pub fn seal(conn: &Connection, case_id: &str, key_dir: Option<&Path>) -> Result<
         &record.sha256,
         &runs_hash,
     );
-    let (sig, pk) = crate::sign::sign(key_dir, preimage.as_bytes())
-        .map_err(|e| format!("تعذر توقيع الختم: {e}"))?;
-    let (signature, public_key) = (Some(hex::encode(sig)), Some(hex::encode(pk)));
+    let (signature, public_key) = match key_dir {
+        Some(dir) => {
+            let (sig, pk) = crate::sign::sign(dir, preimage.as_bytes())
+                .map_err(|e| format!("تعذر توقيع الختم: {e}"))?;
+            (Some(hex::encode(sig)), Some(hex::encode(pk)))
+        }
+        None => (None, None),
+    };
     db::insert_seal(
         conn,
         case_id,
@@ -390,6 +410,17 @@ pub fn package(conn: &Connection, case_id: &str, key_dir: &Path) -> Result<Packa
     let chain = db::verify_chain(conn)?;
     let seal = db::open_seal(conn, case_id)?;
     let reports = report_files(&reports_dir(&record));
+    // A seal whose signature was deleted from the database is not an unsigned
+    // one: the audit trail of the sealing tells them apart.
+    let unsigned = match &seal {
+        Some(s) if s.signature.is_none() && s.public_key.is_none() => {
+            db::audit_case_chain_rows(conn, case_id)?
+                .iter()
+                .rfind(|row| matches!(row.action.as_str(), "case.sealed" | "case.restored"))
+                .is_some_and(|row| row.detail.ends_with(UNSIGNED_MARK))
+        }
+        _ => false,
+    };
     // A sealed package must carry exactly the reports the seal signed. Fail
     // here instead of producing a package that can never verify.
     if let Some(s) = &seal {
@@ -433,7 +464,7 @@ pub fn package(conn: &Connection, case_id: &str, key_dir: &Path) -> Result<Packa
             &record.sha256,
             &s.runs_sha256,
         ) == s.seal_hash;
-        if !hash_ok || !crate::sign::verify(preimage.as_bytes(), &sig, &pk) {
+        if !hash_ok || !(unsigned || crate::sign::verify(preimage.as_bytes(), &sig, &pk)) {
             return Err(
                 "الختم الحالي لا يطابق بيانات القضية أو ليس موقّعاً بالإصدار 3؛ أعد فتح القضية ثم أعد ختمها قبل تصدير الحزمة."
                     .to_string(),
@@ -491,7 +522,7 @@ pub fn package(conn: &Connection, case_id: &str, key_dir: &Path) -> Result<Packa
         "sealHash": seal.as_ref().map(|s| &s.seal_hash),
         "runsSha256": seal.as_ref().map(|s| &s.runs_sha256),
         "chainHead": seal.as_ref().map(|s| &s.chain_head),
-        "signatureVersion": seal.as_ref().map(|_| 3u32),
+        "signatureVersion": seal.as_ref().filter(|_| !unsigned).map(|_| 3u32),
         "signature": seal.as_ref().and_then(|s| s.signature.clone()),
         "publicKey": seal.as_ref().and_then(|s| s.public_key.clone()),
         // The exact string the seal hash was computed over; a pretty-printed
@@ -556,26 +587,30 @@ pub fn package(conn: &Connection, case_id: &str, key_dir: &Path) -> Result<Packa
         "sealed": seal.is_some(),
         "sealHash": seal.as_ref().map(|s| &s.seal_hash),
         "runsSha256": seal.as_ref().map(|s| &s.runs_sha256),
-        "sealSignatureVersion": seal.as_ref().map(|_| 3u32),
+        "sealSignatureVersion": seal.as_ref().filter(|_| !unsigned).map(|_| 3u32),
         "sealSignature": seal.as_ref().and_then(|s| s.signature.clone()),
         "sealPublicKey": seal.as_ref().and_then(|s| s.public_key.clone()),
-        "packageSignatureVersion": 2u32,
+        "packageSignatureVersion": (!unsigned).then_some(2u32),
         "files": files,
     });
     // Sign every manifest field (case, image, chain head, file hashes, seal
     // fields) and, through those hashes, every byte in the package.
-    let signing_bytes = package_manifest_signing_bytes(&manifest)?;
-    let (pkg_sig, pkg_pk) = crate::sign::sign(key_dir, &signing_bytes)
-        .map_err(|e| format!("تعذر توقيع بيان الحزمة: {e}"))?;
-    if let Some(obj) = manifest.as_object_mut() {
-        obj.insert(
-            "packageSignature".to_string(),
-            serde_json::json!(hex::encode(pkg_sig)),
-        );
-        obj.insert(
-            "packagePublicKey".to_string(),
-            serde_json::json!(hex::encode(pkg_pk)),
-        );
+    // A package around an unsigned seal is unsigned too: signing it would read
+    // as a guarantee the analyst chose not to give.
+    if !unsigned {
+        let signing_bytes = package_manifest_signing_bytes(&manifest)?;
+        let (pkg_sig, pkg_pk) = crate::sign::sign(key_dir, &signing_bytes)
+            .map_err(|e| format!("تعذر توقيع بيان الحزمة: {e}"))?;
+        if let Some(obj) = manifest.as_object_mut() {
+            obj.insert(
+                "packageSignature".to_string(),
+                serde_json::json!(hex::encode(pkg_sig)),
+            );
+            obj.insert(
+                "packagePublicKey".to_string(),
+                serde_json::json!(hex::encode(pkg_pk)),
+            );
+        }
     }
     let manifest_bytes =
         serde_json::to_vec_pretty(&manifest).map_err(|e| format!("تعذر بناء بيان الحزمة: {e}"))?;
@@ -653,6 +688,9 @@ pub struct PackageVerifyResult {
     pub chain_ok: bool,
     pub seal_ok: bool,
     pub signature_ok: bool,
+    /// The case was sealed without a signature: nothing here was altered by
+    /// accident, but whoever edits the package can recompute it.
+    pub unsigned: bool,
     pub files: Vec<PackageVerifyFile>,
     pub missing: Vec<String>,
     pub extra: Vec<String>,
@@ -706,6 +744,7 @@ fn build_result(
         chain_ok: flag(&checks, "سلسلة التدقيق"),
         seal_ok: flag(&checks, "الختم"),
         signature_ok: flag(&checks, "التوقيع"),
+        unsigned: false,
         files,
         missing,
         extra,
@@ -846,9 +885,64 @@ fn verify_package_chain(
     (ok, head, detail)
 }
 
+/// The fields a seal and its manifest carry when they are signed.
+const SEAL_SIGNATURE_FIELDS: [&str; 3] = ["signatureVersion", "signature", "publicKey"];
+const MANIFEST_SIGNATURE_FIELDS: [&str; 6] = [
+    "sealSignatureVersion",
+    "sealSignature",
+    "sealPublicKey",
+    "packageSignatureVersion",
+    "packageSignature",
+    "packagePublicKey",
+];
+
+/// Marks the audit row of a seal made without a signature.
+const UNSIGNED_MARK: &str = "signature=none";
+
+/// Whether the package was sealed without a signature, as opposed to having
+/// lost one: no field may hint at a signature, and the audit trail must not
+/// record a signed seal. An editor who also recomputes the audit chain passes,
+/// which is why an unsigned package is always reported as such.
+fn declared_unsigned(
+    seal: &serde_json::Value,
+    manifest: &serde_json::Value,
+    audit: Option<&[u8]>,
+) -> bool {
+    let sealed = |v: &serde_json::Value| v.get("sealed").and_then(|x| x.as_bool()) == Some(true);
+    let absent = |v: &serde_json::Value, keys: &[&str]| {
+        keys.iter()
+            .all(|k| v.get(k).unwrap_or(&serde_json::Value::Null).is_null())
+    };
+    let audit_agrees = || {
+        let audit = audit.and_then(|raw| serde_json::from_slice::<serde_json::Value>(raw).ok())?;
+        let rows = audit.get("rows")?.as_array()?;
+        // A restored case keeps its seal but starts a new trail, whose restore
+        // row says how the seal was made.
+        let last = rows.iter().rfind(|r| {
+            matches!(
+                r.get("action").and_then(|a| a.as_str()),
+                Some("case.sealed" | "case.restored")
+            )
+        });
+        Some(last.is_some_and(|r| {
+            r.get("detail")
+                .and_then(|d| d.as_str())
+                .is_some_and(|d| d.ends_with(UNSIGNED_MARK))
+        }))
+    };
+    sealed(seal)
+        && sealed(manifest)
+        && absent(seal, &SEAL_SIGNATURE_FIELDS)
+        && absent(manifest, &MANIFEST_SIGNATURE_FIELDS)
+        && audit_agrees() == Some(true)
+}
+
 /// Verifies the package-level Ed25519 signature over the manifest. It covers
 /// every manifest field and, through the file hashes, every byte in the ZIP.
-fn verify_manifest_signature(manifest: &serde_json::Value) -> (bool, String) {
+fn verify_manifest_signature(manifest: &serde_json::Value, unsigned: bool) -> (bool, String) {
+    if unsigned {
+        return (true, "الحزمة غير موقّعة، كما أُعلن عند ختمها.".to_string());
+    }
     if manifest
         .get("packageSignatureVersion")
         .and_then(|v| v.as_u64())
@@ -890,6 +984,7 @@ fn verify_package_seal(
     seal: &serde_json::Value,
     manifest: &serde_json::Value,
     _chain_head: &str,
+    unsigned: bool,
 ) -> (bool, bool, String, String) {
     let sealed = seal
         .get("sealed")
@@ -986,14 +1081,19 @@ fn verify_package_seal(
             detail = "بصمة سجل التشغيل في الحزمة لا تطابق الختم.".to_string();
         }
     }
-    if ok && seal.get("signatureVersion").and_then(|v| v.as_u64()) != Some(3) {
+    if ok && !unsigned && seal.get("signatureVersion").and_then(|v| v.as_u64()) != Some(3) {
         ok = false;
         detail = "إصدار توقيع الختم غير مدعوم؛ أعد ختم القضية.".to_string();
     }
-    // A sealed package is valid only when its seal carries a valid signature.
+    // A seal must carry a valid signature unless it was declared unsigned.
     let signature = seal.get("signature").and_then(|v| v.as_str());
     let public_key = seal.get("publicKey").and_then(|v| v.as_str());
     let (signature_ok, signature_detail) = match (signature, public_key) {
+        _ if unsigned => (
+            true,
+            "التوقيع: الختم غير موقّع؛ يكشف التعديل العارض، ولا يمنع من يعيد حساب البصمات."
+                .to_string(),
+        ),
         (Some(sig_hex), Some(pk_hex)) => {
             let preimage = seal_preimage(
                 &case_id,
@@ -1019,7 +1119,7 @@ fn verify_package_seal(
         }
         _ => (
             false,
-            "التوقيع: الختم مختوم بلا توقيع صالح؛ التوقيع إلزامي.".to_string(),
+            "التوقيع: الختم بلا توقيع صالح، ولم يُسجَّل أنه خُتم دون توقيع.".to_string(),
         ),
     };
     if !signature_ok {
@@ -1042,7 +1142,8 @@ fn verify_package_seal(
         let manifest_version_ok = manifest
             .get("sealSignatureVersion")
             .and_then(|v| v.as_u64())
-            == Some(3);
+            == Some(3)
+            || unsigned;
         if !manifest_sealed
             || !manifest_version_ok
             || manifest_sig != signature.unwrap_or_default()
@@ -1199,7 +1300,17 @@ fn verify_package_bytes(bytes: &[u8]) -> Result<PackageVerifyResult, String> {
         .and_then(|v| v.as_str())
         .unwrap_or("غير معروف");
     push_check(&mut checks, "البيان", true, tool.to_string());
-    let (package_signature_ok, package_signature_detail) = verify_manifest_signature(&manifest);
+    let seal = map
+        .get("seal.json")
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(raw).ok())
+        .unwrap_or(serde_json::Value::Null);
+    let unsigned = declared_unsigned(
+        &seal,
+        &manifest,
+        map.get("audit.json").map(|v| v.as_slice()),
+    );
+    let (package_signature_ok, package_signature_detail) =
+        verify_manifest_signature(&manifest, unsigned);
     push_check(
         &mut checks,
         "توقيع الحزمة",
@@ -1312,13 +1423,9 @@ fn verify_package_bytes(bytes: &[u8]) -> Result<PackageVerifyResult, String> {
         verify_package_chain(map.get("audit.json").map(|v| v.as_slice()), &manifest);
     push_check(&mut checks, "سلسلة التدقيق", chain_ok, chain_detail);
 
-    // 6. The seal must point at this chain and carry a valid signature.
-    let seal = map
-        .get("seal.json")
-        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(raw).ok())
-        .unwrap_or(serde_json::Value::Null);
+    // 6. The seal must point at this chain, and its signature must hold.
     let (seal_ok, signature_ok, seal_detail, signature_detail) =
-        verify_package_seal(&seal, &manifest, &chain_head);
+        verify_package_seal(&seal, &manifest, &chain_head, unsigned);
     push_check(&mut checks, "التوقيع", signature_ok, signature_detail);
     push_check(&mut checks, "الختم", seal_ok, seal_detail);
     let (reports_ok, reports_detail) = verify_sealed_reports(&seal, &map);
@@ -1396,7 +1503,15 @@ fn verify_package_bytes(bytes: &[u8]) -> Result<PackageVerifyResult, String> {
         },
     );
 
-    Ok(build_result(checks, files, missing, extra))
+    let mut result = build_result(checks, files, missing, extra);
+    result.unsigned = unsigned;
+    if unsigned && result.ok {
+        result.message = format!(
+            "الأرشيف متماسك لكنه غير موقّع: {} ملفات مطابقة، ولا يثبت ذلك أن أحدًا لم يعدّلها ويُعِد حساب بصماتها.",
+            result.files.len()
+        );
+    }
+    Ok(result)
 }
 
 /// Case ids become directory names and are supplied by an untrusted package.
@@ -1566,7 +1681,16 @@ pub fn restore_package(
         conn,
         Some(&new_id),
         "case.restored",
-        &format!("from={} files={}", path, map.len() + 2),
+        &format!(
+            "from={} files={}{}",
+            path,
+            map.len() + 2,
+            if verify.unsigned {
+                format!(" {UNSIGNED_MARK}")
+            } else {
+                String::new()
+            }
+        ),
     );
 
     Ok(RestoreResult {
@@ -2194,7 +2318,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unsigned_seal_is_refused_by_the_checker() {
+    fn a_seal_missing_its_claimed_signature_is_refused_by_the_checker() {
         let image_sha = "a".repeat(64);
         let case_id = "FS-UNSIGNED";
         let sealed_utc = "2026-12-15T10:00:00Z";
@@ -2228,7 +2352,7 @@ mod tests {
             "signatureVersion": 3,
         });
         let (seal_ok, sig_ok, seal_detail, sig_detail) =
-            verify_package_seal(&seal, &manifest, chain_head);
+            verify_package_seal(&seal, &manifest, chain_head, false);
         assert!(!seal_ok && !sig_ok, "unsigned seal must be refused");
         assert!(
             seal_detail.contains("التوقيع") && sig_detail.contains("التوقيع"),
@@ -2458,5 +2582,170 @@ mod tests {
         let check = verify_package(hostile.to_str().unwrap()).unwrap();
         assert!(!check.ok, "a bad signature must fail the check");
         assert!(!check.signature_ok, "{}", check.message);
+    }
+
+    /// A real unsigned package and the folder of a key nobody should create.
+    fn unsigned_package(tag: &str) -> (Connection, CaseRecord, PathBuf, PackageResult) {
+        let (conn, record) = temp_case(tag);
+        write_report(&record, &format!("FS-{tag}-tech-1.pdf"), b"%PDF-1.4 test");
+        let key = test_key(tag);
+        let _ = std::fs::remove_dir_all(&key);
+        let info = seal_unsigned(&conn, &record.id).unwrap();
+        assert!(info.sealed && info.signature.is_none() && info.public_key.is_none());
+        let built = package(&conn, &record.id, &key).unwrap();
+        (conn, record, key, built)
+    }
+
+    fn edit_json(
+        map: &mut std::collections::BTreeMap<String, Vec<u8>>,
+        name: &str,
+        edit: impl FnOnce(&mut serde_json::Value),
+    ) {
+        let mut value: serde_json::Value = serde_json::from_slice(&map[name]).unwrap();
+        edit(&mut value);
+        map.insert(name.to_string(), serde_json::to_vec_pretty(&value).unwrap());
+    }
+
+    fn strip_signatures(map: &mut std::collections::BTreeMap<String, Vec<u8>>) {
+        edit_json(map, "seal.json", |s| {
+            for key in ["signatureVersion", "signature", "publicKey"] {
+                s[key] = serde_json::Value::Null;
+            }
+        });
+        edit_json(map, "manifest.json", |m| {
+            for key in [
+                "sealSignatureVersion",
+                "sealSignature",
+                "sealPublicKey",
+                "packageSignatureVersion",
+                "packageSignature",
+                "packagePublicKey",
+            ] {
+                m[key] = serde_json::Value::Null;
+            }
+        });
+    }
+
+    #[test]
+    fn an_unsigned_seal_is_accepted_and_says_so_everywhere() {
+        let (conn, record, key, built) = unsigned_package("unsigned");
+        assert!(!key.exists(), "sealing unsigned must not create a key");
+        assert!(db::ensure_open(&conn, &record.id).is_err(), "still frozen");
+        let audit = db::audit_rows(&conn, &record.id).unwrap();
+        let sealed = audit.iter().find(|a| a.action == "case.sealed").unwrap();
+        assert!(sealed.detail.contains("signature=none"));
+
+        let check = verify_package(&built.path).unwrap();
+        assert!(check.ok && check.unsigned, "{}", check.message);
+        assert!(check.message.contains("غير موقّع"), "{}", check.message);
+
+        // It travels: restored elsewhere it is sealed, unsigned, and packable.
+        let fresh = std::env::temp_dir().join("fs-seal-unsigned-fresh");
+        let _ = std::fs::remove_dir_all(&fresh);
+        std::fs::create_dir_all(&fresh).unwrap();
+        let other = db::open(&fresh.join("case.db")).unwrap();
+        let restored = restore_package(&other, &built.path, &fresh).unwrap();
+        let info = state(&other, &restored.case_id).unwrap();
+        assert!(info.sealed && info.signature.is_none());
+        assert_eq!(info.seal_hash_matches, Some(true));
+        let again = package(&other, &restored.case_id, &key).unwrap();
+        assert!(verify_package(&again.path).unwrap().unsigned);
+    }
+
+    #[test]
+    fn a_signed_package_is_not_reported_as_unsigned() {
+        let (conn, record) = temp_case("signedflag");
+        write_report(&record, "FS-signedflag-tech-1.pdf", b"%PDF-1.4 test");
+        let key = test_key("signedflag");
+        seal(&conn, &record.id, Some(&key)).unwrap();
+        let built = package(&conn, &record.id, &key).unwrap();
+        let check = verify_package(&built.path).unwrap();
+        assert!(check.ok && check.signature_ok && !check.unsigned);
+    }
+
+    #[test]
+    fn an_edited_unsigned_package_still_fails() {
+        let (_conn, _record, _key, built) = unsigned_package("unsignededit");
+        let entries = crate::report::zip_read(&std::fs::read(&built.path).unwrap()).unwrap();
+        for part in ["results.json", "seal.json", "case.json", "audit.json"] {
+            let mut changed = entries.clone();
+            changed
+                .iter_mut()
+                .find(|(name, _)| name == part)
+                .unwrap()
+                .1
+                .push(b' ');
+            let check = verify_package_bytes(&crate::report::zip_store(&changed)).unwrap();
+            assert!(!check.ok, "changing {part} must fail");
+        }
+        // `repack` recomputes the manifest, as a careful editor would. The
+        // seal still binds the reports.
+        let hostile = repack(Path::new(&built.path), "unsignedreport", |map| {
+            let mut reports = map.iter_mut().filter(|(k, _)| k.starts_with("reports/"));
+            reports.next().unwrap().1.push(b'!');
+        });
+        assert!(!verify_package(hostile.to_str().unwrap()).unwrap().ok);
+        // What nothing binds without a signature. This is the price of an
+        // unsigned seal, and why the result is never shown as plainly intact.
+        let hostile = repack(Path::new(&built.path), "unsignedresults", |map| {
+            map.get_mut("results.json").unwrap().push(b' ');
+        });
+        let check = verify_package(hostile.to_str().unwrap()).unwrap();
+        assert!(check.ok && check.unsigned);
+        assert!(check.message.contains("غير موقّع"));
+    }
+
+    #[test]
+    fn removing_the_signatures_of_a_signed_package_is_caught() {
+        let (conn, record) = temp_case("strip");
+        write_report(&record, "FS-strip-tech-1.pdf", b"%PDF-1.4 test");
+        let key = test_key("strip");
+        seal(&conn, &record.id, Some(&key)).unwrap();
+        let built = package(&conn, &record.id, &key).unwrap();
+
+        // Everything removed: the audit trail still says it was signed.
+        let hostile = repack(Path::new(&built.path), "strip-all", strip_signatures);
+        let check = verify_package(hostile.to_str().unwrap()).unwrap();
+        assert!(!check.ok && !check.unsigned, "{}", check.message);
+
+        // The same after a round trip through another workspace.
+        let fresh = std::env::temp_dir().join("fs-seal-strip-fresh");
+        let _ = std::fs::remove_dir_all(&fresh);
+        std::fs::create_dir_all(&fresh).unwrap();
+        let other = db::open(&fresh.join("case.db")).unwrap();
+        let restored = restore_package(&other, &built.path, &fresh).unwrap();
+        let again = package(&other, &restored.case_id, &key).unwrap();
+        assert!(verify_package(&again.path).unwrap().ok);
+        let hostile = repack(Path::new(&again.path), "strip-restored", strip_signatures);
+        assert!(!verify_package(hostile.to_str().unwrap()).unwrap().ok);
+
+        // Only one of the two removed.
+        let hostile = repack(Path::new(&built.path), "strip-package", |map| {
+            edit_json(map, "manifest.json", |m| {
+                for key in [
+                    "packageSignatureVersion",
+                    "packageSignature",
+                    "packagePublicKey",
+                ] {
+                    m[key] = serde_json::Value::Null;
+                }
+            });
+        });
+        let check = verify_package(hostile.to_str().unwrap()).unwrap();
+        assert!(!check.ok && !check.unsigned, "{}", check.message);
+    }
+
+    #[test]
+    fn a_signature_deleted_from_the_database_is_not_packaged_as_unsigned() {
+        let (conn, record) = temp_case("dbstrip");
+        write_report(&record, "FS-dbstrip-tech-1.pdf", b"%PDF-1.4 test");
+        let key = test_key("dbstrip");
+        seal(&conn, &record.id, Some(&key)).unwrap();
+        conn.execute(
+            "UPDATE case_seals SET signature = NULL, public_key = NULL",
+            [],
+        )
+        .unwrap();
+        assert!(package(&conn, &record.id, &key).is_err());
     }
 }

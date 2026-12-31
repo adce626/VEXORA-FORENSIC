@@ -31,7 +31,11 @@ export const messages: Record<string, Entry> = {
   "accent-blue": { ar: "أزرق", en: "Blue" },
   "accent-violet": { ar: "بنفسجي", en: "Violet" },
   "accent-amber": { ar: "كهرماني", en: "Amber" },
-  "level-pending": { ar: "بانتظار المراجعة", en: "pending review" },
+  "score-headers-unread": {
+    ar: "لم تُفحص مناطق الذاكرة بحثًا عن ملف تنفيذي؛ أعد تشغيل malfind",
+    en: "Memory regions were not checked for an executable; run malfind again",
+  },
+  "level-pending": { ar: "بلا درجة", en: "not scored" },
   "tpl-exec": { ar: "تقرير تنفيذي", en: "Executive report" },
   "tpl-exec-desc": { ar: "ملخص مختصر للإدارة", en: "Short summary for management" },
   "tpl-exec-title": { ar: "التقرير التنفيذي", en: "Executive report" },
@@ -113,6 +117,7 @@ export const messages: Record<string, Entry> = {
   },
   "open-a-case-to-answer": { ar: "افتح قضية لعرض أسئلتها.", en: "Open a case to see its questions." },
   "question-flagged": { ar: "يحتاج انتباهاً", en: "needs a look" },
+  "question-usual": { ar: "ضمن المعتاد", en: "within the usual" },
   "question-clear": { ar: "لا مؤشرات", en: "clear" },
   "question-unknown": { ar: "لا يمكن الإجابة", en: "cannot answer" },
   "needs-plugin": { ar: "يتطلب: {plugin}", en: "needs: {plugin}" },
@@ -155,6 +160,13 @@ export const messages: Record<string, Entry> = {
   "seal-hash-mismatch": { ar: "بصمة الختم لا تطابق", en: "seal hash mismatch" },
   "reports-match": { ar: "التقارير مطابقة للختم", en: "reports match the seal" },
   "reports-changed": { ar: "تغيّرت التقارير بعد الختم", en: "reports changed after sealing" },
+  "seal-sign": { ar: "وقّع الختم بمفتاح هذا الجهاز", en: "Sign the seal with this machine's key" },
+  "seal-unsigned-warning": {
+    ar: "دون توقيع، من يعدّل الحزمة يستطيع إعادة حساب بصماتها، وسيظهر أنها غير موقّعة عند فحصها.",
+    en: "Without a signature, whoever edits the package can recompute its hashes. Checking it will show it as unsigned.",
+  },
+  "seal-signed": { ar: "موقّعة", en: "signed" },
+  "seal-unsigned": { ar: "غير موقّعة", en: "not signed" },
   "seal-now": { ar: "اختم القضية", en: "Seal the case" },
   "reopen-case": { ar: "أعد الفتح", en: "Reopen" },
   "reopen-reason": { ar: "سبب إعادة الفتح", en: "Reason for reopening" },
@@ -326,6 +338,7 @@ export const messages: Record<string, Entry> = {
   "enabled-in-profile": { ar: "المفعّلة في نمط الفحص: ", en: "Enabled in profile: " },
   "engine": { ar: "حالة المحرك", en: "Engine" },
   "engine-paths-appearance-and-evidence-safety": { ar: "المحرك والمسارات والمظهر وحماية الأدلة", en: "Engine, paths, appearance and evidence safety" },
+  "engine-unavailable": { ar: "غير متاح", en: "Unavailable" },
   "engine-status": { ar: "حالة المحرك", en: "Engine status" },
   "enter-indicators-and-choose-a-scope": { ar: "أدخل مؤشرات واختر نطاق البحث.", en: "Enter indicators and choose a scope." },
   "enter-indicators-ip-domain-filename-hash-one-per": { ar: "أدخل مؤشرات (IP، نطاق، اسم ملف، بصمة) — كل واحد في سطر أو مفصولة بفواصل", en: "Enter indicators (IP, domain, filename, hash) — one per line or comma separated" },
@@ -740,6 +753,9 @@ export function t(lang: Lang, key: string, vars?: Record<string, string | number
     name in vars ? String(vars[name]) : match,
   );
 }
+
+/** Keeps a date or a path in its own order when it sits inside Arabic text. */
+export const ltr = (text: string): string => `\u2066${text}\u2069`;
 
 /** Picks the active side of data tables that still carry both languages. */
 export function pick(lang: Lang, entry: { ar: string; en: string }): string {
